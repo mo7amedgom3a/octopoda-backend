@@ -16,3 +16,6 @@ services:
   worker:
     <<: *runtime
     command: ["python", "-m", "app.worker.main"]
+  # No file-watching migrations outside local dev: `migrate` runs once per deploy.
+  migrate-watch:
+    profiles: ["dev-only"]

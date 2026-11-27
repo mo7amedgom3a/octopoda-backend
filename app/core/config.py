@@ -52,8 +52,15 @@ class Settings(BaseSettings):
     # object keys only, so changing this never requires a data migration.
     assets_cdn_base_url: str | None = None
 
+    # Cloudflare AI Gateway (routes LLM calls; account + token reuse the fields above).
+    cloudflare_gateway_id: str | None = None
+
     # LLM
     openai_api_key: str | None = None
+    # Gateway model: "{provider}/{model}" or "dynamic/{route}" (see agents/infrastructure/llm.py).
+    llm_model: str = "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    llm_max_tokens: int = 4096
+    llm_timeout_seconds: float = 120
 
 
 @lru_cache

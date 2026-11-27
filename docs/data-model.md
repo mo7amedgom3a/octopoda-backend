@@ -388,8 +388,9 @@ hash-partitioned by `org_id` with the same keys.
 
 1. Edit the module's `domain/value_objects.py` / `domain/entities.py`, then
    `infrastructure/models.py`, and register the row in `infrastructure/mappers.py::ROW_FOR`.
-2. `uv run alembic revision --autogenerate -m "…"`. In the generated file, replace `sa.Enum(...)`
-   with `sa.String(length=32)` and add `CREATE SCHEMA` for any new schema.
+2. `uv run alembic revision --autogenerate -m "…"` (enum columns are rendered as
+   `sa.String(length=32)` automatically). Add `CREATE SCHEMA` for any new schema. With the
+   stack running, `migrate-watch` applies the new revision as soon as the file is saved.
 3. `uv run alembic upgrade head && uv run alembic check` (must report no pending operations).
 4. `uv run pytest` runs the DB rule guard tests plus the integration tests against a migrated DB.
 5. `uv run python -m scripts.schema_reference > docs/data-model-reference.md` and `make schema-dump`.

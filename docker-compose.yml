@@ -115,6 +115,26 @@ services:
       postgres: { condition: service_healthy }
     restart: "no"
 
+  # Dev: applies new migration revisions as soon as they appear in migrations/versions/.
+  # `alembic upgrade head` is incremental (only pending revisions; a no-op at head) and runs under
+  # a Postgres advisory lock, so it never races `migrate` or a manual upgrade.
+  migrate-watch:
+    <<: *backend
+    command:
+      - watchfiles
+      - --filter
+      - python
+      - --sigint-timeout
+      - "120"
+      - alembic upgrade head
+      - migrations/versions
+    environment:
+      ENVIRONMENT: local
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-octopoda}:${POSTGRES_PASSWORD:-octopoda}@postgres:5432/${POSTGRES_DB:-octopoda}
+      WATCHFILES_FORCE_POLLING: "true"  # reliable on macOS/Windows bind mounts
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
   api:
     <<: *backend
     ports: ["${API_PORT:-8000}:8000"]
