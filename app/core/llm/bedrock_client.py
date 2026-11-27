@@ -1,0 +1,1 @@
+"""Amazon Bedrock client factory."""

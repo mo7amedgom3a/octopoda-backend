@@ -1,0 +1,153 @@
+# Octopoda local stack.  Usage: cp .env.example .env && docker compose up -d --build
+name: octopoda
+
+x-backend: &backend
+  build:
+    context: .
+    target: dev
+  image: octopoda-backend:dev
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    ENVIRONMENT: local
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-octopoda}:${POSTGRES_PASSWORD:-octopoda}@postgres:5432/${POSTGRES_DB:-octopoda}
+    REDIS_URL: redis://redis:6379/0
+    TEMPORAL_HOST: temporal:7233
+    TEMPORAL_NAMESPACE: default
+    S3_ENDPOINT_URL: http://localstack:4566
+  volumes:
+    - ./app:/app/app
+    - ./migrations:/app/migrations
+  restart: unless-stopped
+
+x-temporal-db-env: &temporal-db-env
+  DB: postgres12
+  DB_PORT: 5432
+  POSTGRES_SEEDS: postgres
+  POSTGRES_USER: ${POSTGRES_USER:-octopoda}
+  POSTGRES_PWD: ${POSTGRES_PASSWORD:-octopoda}
+
+services:
+  # ---------------------------------------------------------------- data
+  postgres:
+    # Postgres 17 + pgvector (Debian). Same major as before, so the data volume stays compatible.
+    image: pgvector/pgvector:0.8.7-pg17-trixie
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-octopoda}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-octopoda}
+      POSTGRES_DB: ${POSTGRES_DB:-octopoda}
+    # Published on localhost only, for DB clients on the host (VS Code, psql, DBeaver).
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.8.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["${REDIS_PORT:-6379}:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- temporal
+  temporal-schema:
+    image: temporalio/admin-tools:1.32.2
+    environment: *temporal-db-env
+    volumes: [./docker/temporal/scripts:/scripts:ro]
+    entrypoint: ["/bin/sh", "/scripts/setup-schema.sh"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  temporal:
+    image: temporalio/server:1.32.2
+    environment:
+      <<: *temporal-db-env
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+      SKIP_SCHEMA_SETUP: "true"
+      BIND_ON_IP: 0.0.0.0
+      TEMPORAL_BROADCAST_ADDRESS: 127.0.0.1
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
+    volumes:
+      - ./docker/temporal/dynamicconfig:/etc/temporal/config/dynamicconfig:ro
+    ports: ["${TEMPORAL_PORT:-7233}:7233"]
+    depends_on:
+      temporal-schema: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  temporal-namespace:
+    image: temporalio/admin-tools:1.32.2
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      DEFAULT_NAMESPACE: default
+    volumes: [./docker/temporal/scripts:/scripts:ro]
+    entrypoint: ["/bin/sh", "/scripts/create-namespace.sh"]
+    depends_on: [temporal]
+    restart: "no"
+
+  temporal-ui:
+    image: temporalio/ui:2.58.1
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000
+    ports: ["${TEMPORAL_UI_PORT:-8080}:8080"]
+    depends_on: [temporal]
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- backend
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    <<: *backend
+    ports: ["${API_PORT:-8000}:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+      temporal-namespace: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    <<: *backend
+    command: ["watchfiles", "--filter", "python", "python -m app.worker.main", "app"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+      temporal-namespace: { condition: service_completed_successfully }
+
+  # ---------------------------------------------------------------- optional AWS emulation
+  localstack:
+    image: localstack/localstack:2026.11.1
+    profiles: [aws]
+    environment:
+      SERVICES: s3
+    ports: ["${LOCALSTACK_PORT:-4566}:4566"]
+    volumes: [localstack-data:/var/lib/localstack]
+
+volumes:
+  postgres-data:
+  redis-data:
+  localstack-data:

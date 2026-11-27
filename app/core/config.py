@@ -1,0 +1,61 @@
+"""Application settings loaded from environment variables (see .env.example)."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", populate_by_name=True
+    )
+
+    # App
+    app_name: str = "octopoda"
+    environment: Literal["local", "test", "staging", "production"] = "local"
+    debug: bool = False
+    log_level: str = "INFO"
+    log_json: bool = False
+    api_prefix: str = "/v1"
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+
+    # Postgres
+    database_url: str = "postgresql+asyncpg://octopoda:octopoda@localhost:5432/octopoda"
+    database_pool_size: int = 10
+    database_echo: bool = False
+
+    # Redis
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Temporal
+    temporal_host: str = "localhost:7233"
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "octopoda-main"
+
+    # Object storage (LocalStack locally)
+    s3_endpoint_url: str | None = None
+    s3_bucket: str = "octopoda-artifacts"
+    aws_region: str = "me-central-1"
+
+    # Cloudflare / R2 (public catalog assets: icons). Env names kept as configured in .env.
+    cloudflare_account_id: str | None = Field(default=None, validation_alias="ACCOUNT_ID")
+    cloudflare_api_token: SecretStr | None = None
+    r2_endpoint_url: str | None = Field(default=None, validation_alias="R2_API_ENDPOINT")
+    r2_access_key_id: str | None = Field(default=None, validation_alias="CLOUDFLARE_R2_ACCESS_KEY_ID")
+    r2_secret_access_key: SecretStr | None = Field(
+        default=None, validation_alias="CLOUDFLARE_SECRET_ACCESS_KEY"
+    )
+    r2_assets_bucket: str = "octopoda-catalog-assets"
+    # Public base URL for catalog assets (r2.dev today, a custom domain later). The catalog stores
+    # object keys only, so changing this never requires a data migration.
+    assets_cdn_base_url: str | None = None
+
+    # LLM
+    openai_api_key: str | None = None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

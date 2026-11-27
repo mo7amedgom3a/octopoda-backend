@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Generated
+openapi.json
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
