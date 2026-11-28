@@ -1,0 +1,45 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_subnet
+  provider: aws
+  service: vpc
+  canonicalKind: subnet
+  displayName: Subnet
+  description: Address range inside a VPC, bound to one availability zone and a tier.
+  icon: aws/group/private-subnet
+  scopeLevel: zone
+
+placement:
+  container: true
+  allowedParents:
+    - {kind: aws_vpc, via: vpc_id, required: true}
+
+ui:
+  shape: container
+  defaultSize: {width: 280, height: 180}
+  color: {background: "#F1F7EE", border: "#5A8F3C"}
+  fieldOrder: [tier, cidr_block, availability_zone, map_public_ip_on_launch]
+  fields:
+    tier: {label: Tier, widget: select}
+    cidr_block: {label: CIDR block, widget: text, placeholder: "10.0.1.0/24"}
+    availability_zone: {label: Availability zone, widget: select}
+    map_public_ip_on_launch: {label: Auto-assign public IP}
+
+schema:
+  extra:
+    tier:
+      type: string
+      enum: [public, private]
+      default: private
+      description: Octopoda-only hint that drives icons, NAT routing and the default security posture.
+  defaults: {map_public_ip_on_launch: false}
+  enums: {tier: [public, private]}
+
+terraform:
+  resource: aws_subnet
+  template: templates/aws/subnet.tf.tmpl
+  importFrom: [aws_subnet]
+
+replaceOn: [vpc_id, availability_zone, cidr_block]

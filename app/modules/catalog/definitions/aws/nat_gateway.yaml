@@ -1,0 +1,33 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_nat_gateway
+  provider: aws
+  service: vpc
+  canonicalKind: nat_gateway
+  displayName: NAT gateway
+  description: Outbound-only internet access for resources in a private subnet.
+  icon: aws/resource/amazon-vpc/nat-gateway
+  scopeLevel: zone
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_subnet, via: subnet_id, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+  fieldOrder: [connectivity_type, subnet_id, allocation_id]
+
+schema:
+  require: [subnet_id]
+  enums: {connectivity_type: [public, private]}
+
+terraform:
+  resource: aws_nat_gateway
+  template: templates/aws/nat_gateway.tf.tmpl
+  importFrom: [aws_nat_gateway]
+
+replaceOn: [subnet_id, connectivity_type]

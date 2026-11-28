@@ -1,0 +1,35 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_security_group
+  provider: aws
+  service: vpc
+  canonicalKind: security_group
+  displayName: Security group
+  description: Stateful packet filter for the resources it is attached to.
+  icon: aws/resource/amazon-vpc/network-access-control-list
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_vpc, via: vpc_id}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [name, description, vpc_id]
+  fields:
+    name: {label: Name}
+    description: {label: Description, widget: textarea}
+
+schema:
+  defaults: {description: Managed by Octopoda}
+
+terraform:
+  resource: aws_security_group
+  template: templates/aws/security_group.tf.tmpl
+  importFrom: [aws_security_group]
+
+replaceOn: [name, name_prefix]

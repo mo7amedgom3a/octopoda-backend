@@ -1,0 +1,550 @@
+{
+  "typeKey": "aws_lb",
+  "provider": "aws",
+  "role": "primary",
+  "terraformSource": "hashicorp/aws",
+  "sourceVersion": "6.36.0",
+  "providerSchemaVersion": 0,
+  "description": null,
+  "attributes": {
+    "arn": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "arn_suffix": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "client_keep_alive": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "customer_owned_ipv4_pool": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "desync_mitigation_mode": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "dns_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "dns_record_client_routing_policy": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "drop_invalid_header_fields": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enable_cross_zone_load_balancing": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enable_deletion_protection": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enable_http2": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enable_tls_version_and_cipher_suite_headers": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enable_waf_fail_open": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enable_xff_client_port": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enable_zonal_shift": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enforce_security_group_inbound_rules_on_private_link_traffic": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "id": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "idle_timeout": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "internal": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "ip_address_type": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "load_balancer_type": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "name_prefix": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "preserve_host_header": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "region": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": "Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider…"
+    },
+    "secondary_ips_auto_assigned_per_subnet": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "security_groups": {
+      "tfType": [
+        "set",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "subnets": {
+      "tfType": [
+        "set",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags_all": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "vpc_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "xff_header_processing_mode": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "zone_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    }
+  },
+  "blocks": {
+    "access_logs": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "bucket": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "enabled": {
+          "tfType": "bool",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "prefix": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "connection_logs": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "bucket": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "enabled": {
+          "tfType": "bool",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "prefix": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "health_check_logs": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "bucket": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "enabled": {
+          "tfType": "bool",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "prefix": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "ipam_pools": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "ipv4_ipam_pool_id": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "minimum_load_balancer_capacity": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "capacity_units": {
+          "tfType": "number",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "subnet_mapping": {
+      "nesting": "set",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "allocation_id": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "ipv6_address": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "outpost_id": {
+          "tfType": "string",
+          "required": false,
+          "optional": false,
+          "computed": true,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "private_ipv4_address": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "subnet_id": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "timeouts": {
+      "nesting": "single",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "create": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "delete": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "update": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    }
+  },
+  "sourceSha256": "725fae42b25cddd4624e47674c539d918519060dca7990f5b75c60a612999952"
+}

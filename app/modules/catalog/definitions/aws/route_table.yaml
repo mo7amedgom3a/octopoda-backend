@@ -1,0 +1,28 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_route_table
+  provider: aws
+  service: vpc
+  canonicalKind: route_table
+  displayName: Route table
+  description: Routing rules that decide where subnet traffic goes.
+  icon: aws/resource/amazon-vpc/router
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_vpc, via: vpc_id, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+
+terraform:
+  resource: aws_route_table
+  template: templates/aws/route_table.tf.tmpl
+  importFrom: [aws_route_table]
+
+replaceOn: [vpc_id]

@@ -1,0 +1,22 @@
+{
+  "typeKey": "aws_lambda_function",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "architectures": [
+      "x86_64"
+    ],
+    "package_type": "Zip",
+    "publish": false,
+    "replace_security_groups_on_destroy": false,
+    "skip_destroy": false
+  },
+  "enums": {
+    "package_type": [
+      "Zip",
+      "Image"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

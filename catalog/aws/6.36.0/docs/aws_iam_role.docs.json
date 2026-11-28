@@ -1,0 +1,11 @@
+{
+  "typeKey": "aws_iam_role",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "force_detach_policies": false
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

@@ -1,6 +1,7 @@
 """Pydantic request/response schemas (API contract, exported to OpenAPI)."""
 
 from datetime import date
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -39,4 +40,48 @@ class IconOut(ApiModel):
 
 class IconPageOut(ApiModel):
     data: list[IconOut]
+    next_cursor: str | None
+
+
+class KindConnectionOut(ApiModel):
+    direction: str
+    kind: str
+    intents: list[str]
+    actions: list[str]
+    compiles: list[str]
+
+
+class KindSummaryOut(ApiModel):
+    """Palette-sized payload: everything needed to draw a kind, nothing that bloats the list."""
+
+    type_key: str
+    display_name: str
+    provider: str
+    service: str
+    category: str | None
+    canonical_kind: str | None
+    scope_level: str
+    role: str
+    is_container: bool
+    kind_version: int
+    source_version: str
+    icon_key: str | None
+    icon_url: str | None
+    required_attrs: list[str]
+    shape: str | None = None
+    default_size: dict[str, int] | None = None
+    color: dict[str, str] | None = None
+
+
+class KindOut(KindSummaryOut):
+    defaults: dict[str, Any]
+    ui_hints: dict[str, Any]
+    allowed_parents: list[str]
+    companions: list[str]
+    connections: list[KindConnectionOut]
+    json_schema: dict[str, Any] | None
+
+
+class KindPageOut(ApiModel):
+    data: list[KindSummaryOut]
     next_cursor: str | None

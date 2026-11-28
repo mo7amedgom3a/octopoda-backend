@@ -1,0 +1,30 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_lb_listener
+  provider: aws
+  service: elb
+  canonicalKind: load_balancer_listener
+  displayName: Listener
+  description: Port and protocol binding on a load balancer, with its default action.
+  icon: aws/service/networking-content-delivery/elastic-load-balancing
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_lb, via: load_balancer_arn, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+  fieldOrder: [port, protocol, certificate_arn]
+
+schema:
+  enums: {protocol: [HTTP, HTTPS]}
+
+terraform:
+  resource: aws_lb_listener
+  template: templates/aws/lb_listener.tf.tmpl
+  importFrom: [aws_lb_listener]

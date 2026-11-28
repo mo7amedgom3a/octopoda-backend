@@ -1,0 +1,46 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_sqs_queue
+  provider: aws
+  service: sqs
+  canonicalKind: message_queue
+  displayName: SQS queue
+  description: Durable queue. A dead-letter queue is another queue wired through redrive_policy.
+  icon: aws/resource/amazon-simple-queue-service/queue
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [name, fifo_queue, visibility_timeout_seconds, message_retention_seconds, sqs_managed_sse_enabled]
+  fields:
+    name: {label: Name}
+    fifo_queue: {label: FIFO}
+    visibility_timeout_seconds: {label: Visibility timeout (s), widget: number}
+    message_retention_seconds: {label: Retention (s), widget: number}
+
+schema:
+  defaults:
+    delay_seconds: 0
+    message_retention_seconds: 345600
+    receive_wait_time_seconds: 0
+    visibility_timeout_seconds: 30
+
+connections:
+  outbound:
+    - to: aws_lambda_function
+      intents: [triggers]
+      compiles: [event_source_mapping]
+
+terraform:
+  resource: aws_sqs_queue
+  template: templates/aws/sqs_queue.tf.tmpl
+  importFrom: [aws_sqs_queue]
+
+replaceOn: [name, fifo_queue]

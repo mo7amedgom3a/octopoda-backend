@@ -1,0 +1,34 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_s3_bucket
+  provider: aws
+  service: s3
+  canonicalKind: object_storage
+  displayName: S3 bucket
+  description: Durable object storage. Encryption, versioning and policy are separate resources.
+  icon: aws/resource/amazon-simple-storage-service/bucket
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [bucket, force_destroy]
+  fields:
+    bucket: {label: Bucket name, widget: text, placeholder: "orders-invoices"}
+    force_destroy: {label: Allow destroy with objects}
+
+schema:
+  defaults: {force_destroy: false}
+
+terraform:
+  resource: aws_s3_bucket
+  template: templates/aws/s3_bucket.tf.tmpl
+  importFrom: [aws_s3_bucket]
+
+replaceOn: [bucket, bucket_prefix]

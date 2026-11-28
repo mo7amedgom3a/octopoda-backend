@@ -1,8 +1,10 @@
 # `catalog` module
 
-> **Status: scaffold.** Registered as the `catalog` context. The eight AWS definition files
-> under [`definitions/aws/`](definitions/aws/) exist but are **empty**, and no loader, schema
-> validation or API is implemented. This README is the design contract.
+> **Status: kinds implemented (28 Nov 2026).** 18 AWS kinds (8 MVP + 10 companions) are defined
+> under [`definitions/`](definitions/), generated from the **Terraform AWS provider schema**
+> (`hashicorp/aws` 6.36.0), validated and seeded with `make seed-catalog`. `CatalogPort`,
+> `GET /v1/catalog/kinds` and `GET /v1/catalog/kinds/{typeKey}` are live. Icons were already
+> implemented. What remains is the DSL/warehouse consumers and non-AWS providers.
 
 > **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
 > documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,

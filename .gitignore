@@ -21,3 +21,6 @@ openapi.json
 .DS_Store
 .idea/
 .vscode/
+
+# Local caches (provider schema, docs, terraform scratch root)
+.cache/

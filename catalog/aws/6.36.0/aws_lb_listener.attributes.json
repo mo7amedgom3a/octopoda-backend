@@ -1,0 +1,820 @@
+{
+  "typeKey": "aws_lb_listener",
+  "provider": "aws",
+  "role": "attachment",
+  "terraformSource": "hashicorp/aws",
+  "sourceVersion": "6.36.0",
+  "providerSchemaVersion": 0,
+  "description": null,
+  "attributes": {
+    "alpn_policy": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "arn": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "certificate_arn": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "id": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "load_balancer_arn": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "port": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "protocol": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "region": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": "Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider…"
+    },
+    "routing_http_request_x_amzn_mtls_clientcert_header_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_request_x_amzn_mtls_clientcert_issuer_header_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_request_x_amzn_mtls_clientcert_leaf_header_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_request_x_amzn_mtls_clientcert_serial_number_header_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_request_x_amzn_mtls_clientcert_subject_header_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_request_x_amzn_mtls_clientcert_validity_header_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_request_x_amzn_tls_cipher_suite_header_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_request_x_amzn_tls_version_header_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_access_control_allow_credentials_header_value": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_access_control_allow_headers_header_value": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_access_control_allow_methods_header_value": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_access_control_allow_origin_header_value": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_access_control_expose_headers_header_value": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_access_control_max_age_header_value": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_content_security_policy_header_value": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_server_enabled": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_strict_transport_security_header_value": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_x_content_type_options_header_value": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "routing_http_response_x_frame_options_header_value": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "ssl_policy": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags_all": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tcp_idle_timeout_seconds": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    }
+  },
+  "blocks": {
+    "default_action": {
+      "nesting": "list",
+      "minItems": 1,
+      "maxItems": null,
+      "attributes": {
+        "order": {
+          "tfType": "number",
+          "required": false,
+          "optional": true,
+          "computed": true,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "target_group_arn": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "type": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {
+        "authenticate_cognito": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": 1,
+          "attributes": {
+            "authentication_request_extra_params": {
+              "tfType": [
+                "map",
+                "string"
+              ],
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "on_unauthenticated_request": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": true,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "scope": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": true,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "session_cookie_name": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": true,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "session_timeout": {
+              "tfType": "number",
+              "required": false,
+              "optional": true,
+              "computed": true,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "user_pool_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "user_pool_client_id": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "user_pool_domain": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        },
+        "authenticate_oidc": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": 1,
+          "attributes": {
+            "authentication_request_extra_params": {
+              "tfType": [
+                "map",
+                "string"
+              ],
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "authorization_endpoint": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "client_id": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "client_secret": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": true,
+              "deprecated": false,
+              "description": null
+            },
+            "issuer": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "on_unauthenticated_request": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": true,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "scope": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": true,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "session_cookie_name": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": true,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "session_timeout": {
+              "tfType": "number",
+              "required": false,
+              "optional": true,
+              "computed": true,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "token_endpoint": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "user_info_endpoint": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        },
+        "fixed_response": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": 1,
+          "attributes": {
+            "content_type": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "message_body": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "status_code": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": true,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        },
+        "forward": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": 1,
+          "attributes": {},
+          "blocks": {
+            "stickiness": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": 1,
+              "attributes": {
+                "duration": {
+                  "tfType": "number",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "enabled": {
+                  "tfType": "bool",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            },
+            "target_group": {
+              "nesting": "set",
+              "minItems": 1,
+              "maxItems": 5,
+              "attributes": {
+                "arn": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "weight": {
+                  "tfType": "number",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "jwt_validation": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": 1,
+          "attributes": {
+            "issuer": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "jwks_endpoint": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "additional_claim": {
+              "nesting": "set",
+              "minItems": 0,
+              "maxItems": 10,
+              "attributes": {
+                "format": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "name": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "values": {
+                  "tfType": [
+                    "set",
+                    "string"
+                  ],
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "redirect": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": 1,
+          "attributes": {
+            "host": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "path": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "port": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "protocol": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "query": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "status_code": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        }
+      }
+    },
+    "mutual_authentication": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "advertise_trust_store_ca_names": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": true,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "ignore_client_certificate_expiry": {
+          "tfType": "bool",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "mode": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "trust_store_arn": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "timeouts": {
+      "nesting": "single",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "create": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "update": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    }
+  },
+  "sourceSha256": "725fae42b25cddd4624e47674c539d918519060dca7990f5b75c60a612999952"
+}

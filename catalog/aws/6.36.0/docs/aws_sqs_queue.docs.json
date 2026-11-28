@@ -1,0 +1,18 @@
+{
+  "typeKey": "aws_sqs_queue",
+  "sourceVersion": "6.36.0",
+  "defaults": {},
+  "enums": {
+    "deduplication_scope": [
+      "messageGroup",
+      "queue"
+    ],
+    "fifo_throughput_limit": [
+      "perQueue",
+      "perMessageGroupId"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

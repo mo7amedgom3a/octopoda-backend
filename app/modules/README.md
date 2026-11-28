@@ -482,7 +482,7 @@ Module-specific test focus is in each README. Cross-cutting strategy is in
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | identity | yes | entities | stub | yes | stub | empty | no auth yet |
 | projects | yes | entities | stub | yes | stub | empty | |
-| catalog | yes | entities | stub | yes | stub | empty | 8 empty YAML definitions |
+| catalog | yes | entities | **kinds live** | yes | **icons + kinds** | **kinds API** | 18 AWS kinds seeded from provider schema |
 | warehouse | yes | entities + change-set ops | stub | yes | stub | empty | catalog adapter stub |
 | layout | yes | entities | stub | yes | stub | empty | |
 | versions | yes | entities | stub | yes | stub | empty | workflow stubs |

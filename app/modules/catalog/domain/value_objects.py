@@ -7,6 +7,12 @@ from app.shared.entity import Document
 
 
 class ValueType(StrEnum):
+    """Shape of a catalog attribute value.
+
+    ``ARRAY``/``MAP``/``OBJECT`` describe container attributes generated from the provider schema
+    (``resource_attributes.value_type`` is a varchar, so adding members needs no migration).
+    """
+
     INT = "int"
     NUMBER = "number"
     BOOL = "bool"
@@ -14,6 +20,9 @@ class ValueType(StrEnum):
     ENUM = "enum"
     DURATION = "duration"
     SIZE = "size"
+    ARRAY = "array"
+    MAP = "map"
+    OBJECT = "object"
 
 
 class ProviderStatus(StrEnum):

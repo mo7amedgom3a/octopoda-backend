@@ -179,7 +179,7 @@ class ResourceAttributeRow(Base):
     resource_type_id: Mapped[UUID] = mapped_column(sa.Uuid(), primary_key=True)
     path: Mapped[str] = mapped_column(sa.Text(), primary_key=True)
     value_type: Mapped[ValueType] = mapped_column(str_enum(ValueType))
-    default_value: Mapped[Any] = mapped_column(JSONB)
+    default_value: Mapped[Any | None] = mapped_column(JSONB)
     sensitive: Mapped[bool] = mapped_column(sa.Boolean())
     forces_replacement: Mapped[bool] = mapped_column(sa.Boolean())
     canonical_attribute_id: Mapped[str | None] = mapped_column(sa.String(64))

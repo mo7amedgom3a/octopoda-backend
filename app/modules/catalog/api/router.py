@@ -5,11 +5,20 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 
 from app.core.errors import NotFoundError
-from app.modules.catalog.api.dependencies import get_icon_queries
-from app.modules.catalog.api.schemas import IconOut, IconPageOut
-from app.modules.catalog.application.queries import MAX_PAGE, IconQueries
+from app.modules.catalog.api.dependencies import get_icon_queries, get_kind_queries
+from app.modules.catalog.api.schemas import (
+    IconOut,
+    IconPageOut,
+    KindConnectionOut,
+    KindOut,
+    KindPageOut,
+    KindSummaryOut,
+)
+from app.modules.catalog.application.queries import MAX_KIND_PAGE, MAX_PAGE, IconQueries, KindQueries
 from app.modules.catalog.domain.icons import IconSet
 from app.modules.catalog.domain.repositories import IconFilter
+from app.modules.catalog.domain.value_objects import ResourceShape
+from app.modules.catalog.ports.inbound import KindDTO
 
 router = APIRouter(tags=["catalog"])
 
@@ -51,3 +60,92 @@ async def get_icon(key: str, queries: Queries) -> IconOut:
     if icon is None:
         raise NotFoundError(f"Icon {key!r} not found", code="OCTO_CATALOG_ICON_NOT_FOUND")
     return IconOut.model_validate(icon)
+
+
+@router.get(
+    "/catalog/kinds",
+    response_model=KindPageOut,
+    response_model_by_alias=True,
+    summary="List resource kinds (palette-sized summaries)",
+)
+async def list_kinds(
+    queries: Annotated[KindQueries, Depends(get_kind_queries)],
+    *,
+    provider: Annotated[str, Query(max_length=16)] = "aws",
+    category: Annotated[str | None, Query(max_length=64)] = None,
+    canonical: Annotated[str | None, Query(max_length=64)] = None,
+    shape: ResourceShape | None = None,
+    q: Annotated[str | None, Query(max_length=100, description="search type key or name")] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_KIND_PAGE)] = 100,
+    cursor: str | None = None,
+) -> KindPageOut:
+    page = await queries.list_kinds(
+        provider=provider,
+        category=category,
+        shape=shape.value if shape else None,
+        canonical_kind=canonical,
+        search=q,
+        cursor=cursor,
+        limit=limit,
+    )
+    return KindPageOut(
+        data=[_summary(item) for item in page.data],
+        next_cursor=page.next_cursor,
+    )
+
+
+@router.get(
+    "/catalog/kinds/{type_key}",
+    response_model=KindOut,
+    response_model_by_alias=True,
+    summary="Get one resource kind with its config schema (e.g. aws_lambda_function)",
+)
+async def get_kind(type_key: str, queries: Annotated[KindQueries, Depends(get_kind_queries)]) -> KindOut:
+    kind = await queries.get_kind(type_key)
+    if kind is None:
+        raise NotFoundError(f"Kind {type_key!r} not found", code="OCTO_CATALOG_KIND_NOT_FOUND")
+    return _detail(kind)
+
+
+def _summary(kind: KindDTO) -> KindSummaryOut:
+    hints = kind.ui_hints
+    return KindSummaryOut(
+        type_key=kind.type_key,
+        display_name=kind.display_name,
+        provider=kind.provider,
+        service=kind.service,
+        category=kind.category,
+        canonical_kind=kind.canonical_kind,
+        scope_level=kind.scope_level,
+        role=kind.role,
+        is_container=kind.is_container,
+        kind_version=kind.kind_version,
+        source_version=kind.source_version,
+        icon_key=kind.icon_key,
+        icon_url=kind.icon_url,
+        required_attrs=kind.required_attrs,
+        shape=hints.get("shape"),
+        default_size=hints.get("defaultSize"),
+        color=hints.get("color"),
+    )
+
+
+def _detail(kind: KindDTO) -> KindOut:
+    return KindOut(
+        **_summary(kind).model_dump(),
+        defaults=kind.defaults,
+        ui_hints=kind.ui_hints,
+        allowed_parents=kind.allowed_parents,
+        companions=kind.companions,
+        connections=[
+            KindConnectionOut(
+                direction=connection.direction,
+                kind=connection.kind,
+                intents=connection.intents,
+                actions=connection.actions,
+                compiles=connection.compiles,
+            )
+            for connection in kind.connections
+        ],
+        json_schema=kind.json_schema,
+    )

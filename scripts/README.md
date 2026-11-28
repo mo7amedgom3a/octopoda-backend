@@ -6,6 +6,10 @@ thin, driven by settings, and safe to run locally.
 | Script | Purpose | Status |
 | --- | --- | --- |
 | `export_openapi.py` | Write the FastAPI OpenAPI schema to JSON for frontend codegen | implemented |
+| `catalog_schema.py` | Fetch + trim the pinned Terraform provider schema (network) | implemented |
+| `catalog_generate.py` | Parse provider docs into defaults/enums snapshots; validate schemas | implemented |
+| `seed_catalog.py` | Validate + upsert `catalog.*` from the definitions (idempotent) | implemented |
+| `catalog_icons.py` | Suggest `catalog.icons` keys for a kind (curation helper) | implemented |
 | *(future)* `seed_dev.py` | Seed a local org/project/catalog sample | planned |
 | *(future)* `check_links.py` | Validate docs links in CI | planned |
 | *(future)* `migrate_check.py` | Verify a clean DB migrates and downgrades | planned |

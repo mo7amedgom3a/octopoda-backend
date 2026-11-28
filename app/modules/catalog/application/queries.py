@@ -2,7 +2,15 @@
 
 from app.modules.catalog.application.dto import IconDTO, IconPage, IconVariantDTO
 from app.modules.catalog.domain.icons import IconTheme
-from app.modules.catalog.domain.repositories import IconFilter, IconRepository, IconWithVariants
+from app.modules.catalog.domain.repositories import (
+    IconFilter,
+    IconRepository,
+    IconWithVariants,
+    KindFilter,
+    KindRecord,
+    KindRepository,
+)
+from app.modules.catalog.ports.inbound import KindConnectionDTO, KindDTO, KindPage
 
 MAX_PAGE = 500
 
@@ -61,4 +69,92 @@ class IconQueries:
             release=icon.release,
             url=primary.url if primary else None,
             variants=variants,
+        )
+
+
+MAX_KIND_PAGE = 500
+
+
+class KindQueries:
+    """Read side for resource kinds. Resolves icon keys to CDN URLs with one extra query."""
+
+    def __init__(self, repo: KindRepository, cdn_base_url: str | None) -> None:
+        self._repo = repo
+        self._base = cdn_base_url.rstrip("/") if cdn_base_url else None
+
+    async def list_kinds(
+        self,
+        *,
+        provider: str = "aws",
+        category: str | None = None,
+        shape: str | None = None,
+        canonical_kind: str | None = None,
+        search: str | None = None,
+        cursor: str | None = None,
+        limit: int = 100,
+    ) -> KindPage:
+        limit = max(1, min(limit, MAX_KIND_PAGE))
+        records = await self._repo.find(
+            KindFilter(
+                provider_id=provider,
+                category=category,
+                shape=shape,
+                canonical_kind=canonical_kind,
+                search=search,
+            ),
+            after_key=cursor,
+            limit=limit + 1,
+        )
+        page, more = records[:limit], len(records) > limit
+        urls = await self._icon_urls(page)
+        return KindPage(
+            data=[self._dto(record, urls) for record in page],
+            next_cursor=page[-1].type_key if more and page else None,
+        )
+
+    async def get_kind(self, type_key: str) -> KindDTO | None:
+        record = await self._repo.get(type_key)
+        if record is None:
+            return None
+        urls = await self._icon_urls([record])
+        return self._dto(record, urls)
+
+    async def _icon_urls(self, records: list[KindRecord]) -> dict[str, str]:
+        if self._base is None:
+            return {}
+        keys = sorted({record.icon_key for record in records if record.icon_key})
+        object_keys = await self._repo.icon_object_keys(keys)
+        return {key: f"{self._base}/{object_key}" for key, object_key in object_keys.items()}
+
+    def _dto(self, record: KindRecord, urls: dict[str, str]) -> KindDTO:
+        return KindDTO(
+            type_key=record.type_key,
+            display_name=record.display_name,
+            provider=record.provider_id,
+            service=record.service,
+            category=record.category,
+            canonical_kind=record.canonical_kind,
+            scope_level=record.scope_level,
+            role=record.role,
+            is_container=record.is_container,
+            kind_version=record.kind_version,
+            source_version=record.source_version,
+            icon_key=record.icon_key,
+            icon_url=urls.get(record.icon_key) if record.icon_key else None,
+            required_attrs=record.required_attrs,
+            defaults=record.defaults,
+            ui_hints=record.ui_hints,
+            allowed_parents=record.parents,
+            companions=record.companions,
+            connections=[
+                KindConnectionDTO(
+                    direction=connection.direction,
+                    kind=connection.kind,
+                    intents=connection.intents,
+                    actions=connection.actions,
+                    compiles=connection.compiles,
+                )
+                for connection in record.connections
+            ],
+            json_schema=record.json_schema,
         )

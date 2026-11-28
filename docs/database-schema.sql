@@ -537,7 +537,7 @@ CREATE TABLE catalog.resource_attributes (
     resource_type_id uuid NOT NULL,
     path text NOT NULL,
     value_type character varying(32) NOT NULL,
-    default_value jsonb NOT NULL,
+    default_value jsonb,
     sensitive boolean NOT NULL,
     forces_replacement boolean NOT NULL,
     canonical_attribute_id character varying(64),

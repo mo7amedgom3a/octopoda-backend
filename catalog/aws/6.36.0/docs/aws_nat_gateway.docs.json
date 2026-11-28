@@ -1,0 +1,21 @@
+{
+  "typeKey": "aws_nat_gateway",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "availability_mode": "zonal",
+    "connectivity_type": "public"
+  },
+  "enums": {
+    "availability_mode": [
+      "zonal",
+      "regional"
+    ],
+    "connectivity_type": [
+      "private",
+      "public"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

@@ -1,0 +1,34 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_cloudwatch_log_group
+  provider: aws
+  service: logs
+  canonicalKind: log_group
+  displayName: Log group
+  description: Destination for service logs, with retention and optional KMS encryption.
+  icon: aws/resource/amazon-cloudwatch/logs
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 180, height: 64}
+  fieldOrder: [name, retention_in_days, kms_key_id]
+  fields:
+    retention_in_days: {label: Retention (days), widget: number}
+
+schema:
+  defaults: {retention_in_days: 30}
+  enums: {log_group_class: [STANDARD, INFREQUENT_ACCESS]}
+
+terraform:
+  resource: aws_cloudwatch_log_group
+  template: templates/aws/cloudwatch_log_group.tf.tmpl
+  importFrom: [aws_cloudwatch_log_group]
+
+replaceOn: [name, name_prefix]

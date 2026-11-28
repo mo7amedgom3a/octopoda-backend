@@ -1,0 +1,29 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_db_subnet_group
+  provider: aws
+  service: rds
+  canonicalKind: database_subnet_group
+  displayName: DB subnet group
+  description: The subnets a managed database is allowed to use.
+  icon: aws/service/databases/amazon-rds
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_subnet, via: subnet_ids}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+  fieldOrder: [name, subnet_ids]
+
+terraform:
+  resource: aws_db_subnet_group
+  template: templates/aws/db_subnet_group.tf.tmpl
+  importFrom: [aws_db_subnet_group]
+
+replaceOn: [name, name_prefix]

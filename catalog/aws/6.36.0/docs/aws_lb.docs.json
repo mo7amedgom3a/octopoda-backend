@@ -1,0 +1,26 @@
+{
+  "typeKey": "aws_lb",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "enable_cross_zone_load_balancing": false,
+    "enable_deletion_protection": false,
+    "enable_http2": true,
+    "enable_tls_version_and_cipher_suite_headers": false,
+    "enable_xff_client_port": false,
+    "enable_waf_fail_open": false,
+    "enable_zonal_shift": false,
+    "internal": false,
+    "preserve_host_header": false,
+    "secondary_ips_auto_assigned_per_subnet": 0
+  },
+  "enums": {
+    "desync_mitigation_mode": [
+      "monitor",
+      "defensive",
+      "strictest"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

@@ -1,0 +1,35 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_security_group_rule
+  provider: aws
+  service: vpc
+  canonicalKind: security_group_rule
+  displayName: Security group rule
+  description: One allowed ingress or egress flow. Compiled from graph edges by the exporter.
+  icon: aws/resource/amazon-vpc/network-access-control-list
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_security_group, via: security_group_id, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+  fieldOrder: [type, protocol, from_port, to_port, cidr_blocks]
+  fields:
+    type: {label: Direction, widget: select}
+    protocol: {label: Protocol, widget: select}
+
+schema:
+  enums:
+    type: [ingress, egress]
+    protocol: [tcp, udp, icmp, "-1"]
+
+terraform:
+  resource: aws_security_group_rule
+  template: templates/aws/security_group_rule.tf.tmpl
+  importFrom: [aws_security_group_rule]

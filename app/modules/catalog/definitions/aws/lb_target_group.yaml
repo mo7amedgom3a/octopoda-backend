@@ -1,0 +1,34 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_lb_target_group
+  provider: aws
+  service: elb
+  canonicalKind: load_balancer_target_group
+  displayName: Target group
+  description: Set of targets (instances, IPs or functions) a load balancer routes to.
+  icon: aws/service/networking-content-delivery/elastic-load-balancing
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_vpc, via: vpc_id}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+  fieldOrder: [port, protocol, target_type, vpc_id]
+
+schema:
+  enums:
+    protocol: [HTTP, HTTPS, TCP]
+    target_type: [instance, ip, lambda, alb]
+
+terraform:
+  resource: aws_lb_target_group
+  template: templates/aws/lb_target_group.tf.tmpl
+  importFrom: [aws_lb_target_group]
+
+replaceOn: [name, name_prefix, port, protocol, target_type, vpc_id]

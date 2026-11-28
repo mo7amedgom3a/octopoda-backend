@@ -4,7 +4,7 @@ FastAPI **modular monolith** for the Octopoda warehouse: the canonical architect
 change sets, immutable versions, evidence, Sync Health, Terraform import/export, and read/propose
 access for agents through MCP. Durable workflows run on **Temporal**.
 
-> **Status (27 Nov 2026): architecture scaffold.**
+> **Status (28 Nov 2026): architecture scaffold + catalog.**
 > The app boots, connects to Postgres/Redis/Temporal, mounts 15 module routers and exposes
 > `/health` + `/ready`. The **data layer is implemented**: 73 tables in 13 module schemas
 > (migration `0002_initial_schema`), with Pydantic entities, ORM rows and mappers per module. See
@@ -276,6 +276,8 @@ provider keys.
 | `GET` | `/docs`, `/openapi.json` | FastAPI |
 | `GET` | `/v1/catalog/icons` | implemented |
 | `GET` | `/v1/catalog/icons/{key}` | implemented |
+| `GET` | `/v1/catalog/kinds` | implemented (18 AWS kinds, palette summaries) |
+| `GET` | `/v1/catalog/kinds/{typeKey}` | implemented (full config JSON Schema) |
 | `GET` | `/v1/...` | other product routes are still empty |
 
 Planned contracts: [API/data structures](../docs/product_context/api-data-structure.md) and
@@ -330,7 +332,7 @@ or an architecture-contract violation. See [`tests/README.md`](tests/README.md).
 | Data layer: 73 tables / 13 schemas (migration `0002`) | **implemented** |
 | Module entities, ORM rows, mappers | **implemented** |
 | Module repositories, application services, routes | **stubs** (catalog icons read path exists) |
-| Catalog YAML definitions | **empty** |
+| Catalog: 18 AWS kinds (8 primary + 10 companions), generated from the Terraform provider schema | **implemented** (`make seed-catalog`) |
 | Auth/RBAC/tokens, events/outbox, WebSocket, S3, LLM clients | **stubs** |
 | Business workflows | **none** (only `SystemPingWorkflow`) |
 

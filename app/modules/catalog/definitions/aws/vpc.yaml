@@ -1,0 +1,42 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_vpc
+  provider: aws
+  service: vpc
+  canonicalKind: virtual_network
+  displayName: VPC
+  description: Isolated virtual network with its own CIDR ranges, routing and DNS settings.
+  icon: aws/group/virtual-private-cloud-vpc
+  scopeLevel: region
+
+placement:
+  container: true
+  allowedParents: []
+
+ui:
+  shape: container
+  defaultSize: {width: 360, height: 240}
+  color: {background: "#E7F0FF", border: "#2E6BE6"}
+  fieldOrder: [cidr_block, instance_tenancy, enable_dns_support, enable_dns_hostnames]
+  fields:
+    cidr_block: {label: CIDR block, widget: text, placeholder: "10.0.0.0/16"}
+    instance_tenancy: {label: Tenancy, widget: select}
+    enable_dns_support: {label: DNS resolution}
+    enable_dns_hostnames: {label: DNS hostnames}
+
+schema:
+  defaults: {enable_dns_support: true, enable_dns_hostnames: true}
+  enums: {instance_tenancy: [default, dedicated]}
+
+companions:
+  - {kind: aws_internet_gateway, handle: "{{handle}}_igw", hidden: true}
+  - {kind: aws_route_table, handle: "{{handle}}_main_rt", hidden: true}
+
+terraform:
+  resource: aws_vpc
+  template: templates/aws/vpc.tf.tmpl
+  importFrom: [aws_vpc]
+
+replaceOn: [cidr_block]

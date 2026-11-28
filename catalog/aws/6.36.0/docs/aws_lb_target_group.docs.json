@@ -1,0 +1,13 @@
+{
+  "typeKey": "aws_lb_target_group",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "connection_termination": false,
+    "lambda_multi_value_headers_enabled": false,
+    "proxy_protocol_v2": false
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

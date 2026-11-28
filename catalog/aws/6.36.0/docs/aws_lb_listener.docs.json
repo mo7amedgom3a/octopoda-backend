@@ -1,0 +1,62 @@
+{
+  "typeKey": "aws_lb_listener",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "ssl_policy": "ELBSecurityPolicy-2016-08",
+    "tcp_idle_timeout_seconds": 350
+  },
+  "enums": {
+    "alpn_policy": [
+      "HTTP1Only",
+      "HTTP2Only",
+      "HTTP2Optional",
+      "HTTP2Preferred",
+      "None"
+    ],
+    "tcp_idle_timeout_seconds": [
+      "60",
+      "6000"
+    ],
+    "routing_http_response_server_enabled": [
+      "true",
+      "false"
+    ],
+    "routing_http_response_access_control_allow_methods_header_value": [
+      "GET",
+      "HEAD",
+      "POST",
+      "DELETE",
+      "CONNECT",
+      "OPTIONS",
+      "TRACE",
+      "PATCH"
+    ],
+    "routing_http_response_access_control_allow_headers_header_value": [
+      "Accept",
+      "Accept-Language",
+      "Cache-Control",
+      "Content-Language",
+      "Content-Length",
+      "Content-Type",
+      "Expires",
+      "Last-Modified",
+      "Pragma"
+    ],
+    "routing_http_response_access_control_expose_headers_header_value": [
+      "Cache-Control",
+      "Content-Language",
+      "Content-Length",
+      "Content-Type",
+      "Expires",
+      "Last-Modified",
+      "Pragma"
+    ],
+    "routing_http_response_access_control_max_age_header_value": [
+      "0",
+      "86400"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

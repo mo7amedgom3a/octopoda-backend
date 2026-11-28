@@ -1,0 +1,17 @@
+{
+  "typeKey": "aws_vpc",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "instance_tenancy": "default",
+    "assign_generated_ipv6_cidr_block": false
+  },
+  "enums": {
+    "ipv6_netmask_length": [
+      "44",
+      "60"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

@@ -1,0 +1,77 @@
+# AWS provider taxonomy: the data that makes "aws" a provider in the catalog.
+#
+# Loaded by `python -m scripts.seed_catalog` into catalog.providers, scope_levels, regions,
+# provider_categories, services and category_mappings. Icons are keys from catalog.icons (already
+# populated by `make sync-icons`); the API turns them into <ASSETS_CDN_BASE_URL>/<object key>.
+
+provider:
+  id: aws
+  name: Amazon Web Services
+  iacNamespaces: [hashicorp/aws]
+  status: active
+
+# account → region → zone. `isLocation` marks levels that pin a resource's geography.
+scopeLevels:
+  - {id: global, name: Global, depth: 0}
+  - {id: account, name: Account, depth: 0, isBillingBoundary: true}
+  - {id: region, name: Region, depth: 1, parent: account, isLocation: true}
+  - {id: zone, name: Availability zone, depth: 2, parent: region, isLocation: true}
+
+regions:
+  - code: me-central-1
+    name: Middle East (UAE)
+    geography: Middle East
+    countryCode: AE
+    zones: [me-central-1a, me-central-1b, me-central-1c]
+  - code: us-east-1
+    name: US East (N. Virginia)
+    geography: North America
+    countryCode: US
+    zones: [us-east-1a, us-east-1b, us-east-1c, us-east-1d, us-east-1e, us-east-1f]
+  - code: us-west-2
+    name: US West (Oregon)
+    geography: North America
+    countryCode: US
+    zones: [us-west-2a, us-west-2b, us-west-2c, us-west-2d]
+  - code: eu-west-1
+    name: Europe (Ireland)
+    geography: Europe
+    countryCode: IE
+    zones: [eu-west-1a, eu-west-1b, eu-west-1c]
+  - code: eu-central-1
+    name: Europe (Frankfurt)
+    geography: Europe
+    countryCode: DE
+    zones: [eu-central-1a, eu-central-1b, eu-central-1c]
+  - code: ap-southeast-1
+    name: Asia Pacific (Singapore)
+    geography: Asia Pacific
+    countryCode: SG
+    zones: [ap-southeast-1a, ap-southeast-1b, ap-southeast-1c]
+  - code: ap-northeast-1
+    name: Asia Pacific (Tokyo)
+    geography: Asia Pacific
+    countryCode: JP
+    zones: [ap-northeast-1a, ap-northeast-1b, ap-northeast-1c, ap-northeast-1d]
+
+# Provider categories mirror the AWS Architecture Icons taxonomy; each maps to a canonical
+# category from _canonical.yaml.
+providerCategories:
+  - {slug: compute, name: Compute, canonical: compute}
+  - {slug: storage, name: Storage, canonical: storage}
+  - {slug: databases, name: Databases, canonical: database}
+  - {slug: networking-content-delivery, name: Networking & Content Delivery, canonical: networking}
+  - {slug: application-integration, name: Application Integration, canonical: integration}
+  - {slug: security-identity, name: "Security, Identity & Compliance", canonical: security}
+  - {slug: management-tools, name: Management & Governance, canonical: observability}
+
+services:
+  - {slug: vpc, name: Amazon Virtual Private Cloud, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/amazon-virtual-private-cloud}
+  - {slug: ec2, name: Amazon EC2, category: compute, iconKey: aws/service/compute/amazon-ec2}
+  - {slug: lambda, name: AWS Lambda, category: compute, iconKey: aws/service/compute/aws-lambda}
+  - {slug: s3, name: Amazon Simple Storage Service, category: storage, iconKey: aws/service/storage/amazon-simple-storage-service}
+  - {slug: sqs, name: Amazon Simple Queue Service, category: application-integration, iconKey: aws/service/application-integration/amazon-simple-queue-service}
+  - {slug: rds, name: Amazon RDS, category: databases, iconKey: aws/service/databases/amazon-rds}
+  - {slug: elb, name: Elastic Load Balancing, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/elastic-load-balancing}
+  - {slug: iam, name: AWS Identity and Access Management, category: security-identity, iconKey: aws/service/security-identity/aws-identity-and-access-management}
+  - {slug: logs, name: Amazon CloudWatch, category: management-tools, iconKey: aws/service/management-tools/amazon-cloudwatch}

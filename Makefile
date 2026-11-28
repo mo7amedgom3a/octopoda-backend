@@ -58,7 +58,26 @@ r2-provision: ## Create/verify the R2 assets bucket, r2.dev URL and CORS (idempo
 sync-icons: ## Upload AWS icons (../asset) to R2 and upsert catalog.icons (idempotent)
 	uv run python -m scripts.sync_icons
 
+catalog-fetch: ## Download the pinned AWS provider schema and trim it into catalog/aws/<version>/ (network)
+	uv run python -m scripts.catalog_schema
+
+catalog-generate: ## Parse the provider docs into defaults/enums snapshots (offline: pass -- --reuse)
+	uv run python -m scripts.catalog_generate
+
+catalog-check: ## Validate definitions + generated artifacts (no network, no database)
+	uv run python -m scripts.seed_catalog --check
+
+catalog-verify: ## Verify the committed provider surface is current (needs the .cache from catalog-fetch)
+	uv run python -m scripts.catalog_schema --check
+	uv run python -m scripts.catalog_generate --check --reuse
+
+seed-catalog: ## Upsert catalog.* from the definitions + generated provider surface (idempotent)
+	uv run python -m scripts.seed_catalog
+
+catalog-icons: ## Suggest icon keys: make catalog-icons q=lambda
+	uv run python -m scripts.catalog_icons --query "$(q)"
+
 image: ## Build the production runtime image
 	docker build --target runtime -t octopoda-backend:runtime .
 
-.PHONY: help install up down logs ps migrate revision shell lint format test openapi schema-dump r2-provision sync-icons image
+.PHONY: help install up down logs ps migrate revision shell lint format test openapi schema-dump r2-provision sync-icons catalog-fetch catalog-generate catalog-check catalog-verify seed-catalog catalog-icons image

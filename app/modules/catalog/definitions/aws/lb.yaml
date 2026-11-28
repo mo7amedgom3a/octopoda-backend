@@ -1,0 +1,48 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_lb
+  provider: aws
+  service: elb
+  canonicalKind: load_balancer
+  displayName: Application load balancer
+  description: Managed layer-7 entry point that routes traffic to targets.
+  icon: aws/resource/elastic-load-balancing/application-load-balancer
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_subnet, via: subnets}
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 76}
+  fieldOrder: [load_balancer_type, internal, subnets, security_groups, idle_timeout]
+  fields:
+    load_balancer_type: {label: Type, widget: select}
+    internal: {label: Internal}
+    subnets: {label: Subnets, widget: multi-select}
+    security_groups: {label: Security groups, widget: multi-select}
+
+schema:
+  enums: {load_balancer_type: [application, network, gateway]}
+
+companions:
+  - {kind: aws_lb_target_group, handle: "{{handle}}_tg", required: true, hidden: true}
+  - {kind: aws_lb_listener, handle: "{{handle}}_listener", required: true, hidden: true}
+  - {kind: aws_security_group, handle: "{{handle}}_sg", hidden: true}
+
+connections:
+  outbound:
+    - to: aws_security_group
+      intents: [secured_by]
+      compiles: [sg_attachment]
+
+terraform:
+  resource: aws_lb
+  template: templates/aws/lb.tf.tmpl
+  importFrom: [aws_lb]
+
+replaceOn: [name, internal, load_balancer_type]

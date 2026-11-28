@@ -1,0 +1,111 @@
+# Cloud-neutral taxonomy: canonical categories and kinds.
+#
+# A canonical kind is what Octopoda is about (a relational database), independent of the provider
+# implementation (aws_db_instance). Provider kinds map onto these through
+# `metadata.canonicalKind`, which the loader writes to catalog.kind_mappings.
+#
+# Add a canonical kind only when two providers can map to it, or when the graph needs a
+# provider-independent label for agents and policy rules.
+
+canonicalCategories:
+  - {id: networking, name: Networking, sortOrder: 10}
+  - {id: compute, name: Compute, sortOrder: 20}
+  - {id: storage, name: Storage, sortOrder: 30}
+  - {id: database, name: Databases, sortOrder: 40}
+  - {id: integration, name: Integration, sortOrder: 50}
+  - {id: security, name: Security, sortOrder: 60}
+  - {id: observability, name: Observability, sortOrder: 70}
+
+canonicalKinds:
+  - id: virtual_network
+    category: networking
+    name: Virtual network
+    isContainer: true
+    description: Isolated network boundary that holds subnets and network resources.
+    iconKey: aws/group/virtual-private-cloud-vpc
+  - id: subnet
+    category: networking
+    name: Subnet
+    isContainer: true
+    description: Address range inside a virtual network, bound to one availability zone.
+    iconKey: aws/group/private-subnet
+  - id: security_group
+    category: security
+    name: Security group
+    description: Stateful packet filter attached to network interfaces.
+    iconKey: aws/resource/amazon-vpc/network-access-control-list
+  - id: security_group_rule
+    category: security
+    name: Security group rule
+    description: One allowed ingress or egress flow.
+    iconKey: aws/resource/amazon-vpc/network-access-control-list
+  - id: load_balancer
+    category: networking
+    name: Load balancer
+    description: Managed layer-7 entry point.
+    iconKey: aws/resource/elastic-load-balancing/application-load-balancer
+  - id: load_balancer_listener
+    category: networking
+    name: Load balancer listener
+    description: Port/protocol binding on a load balancer.
+    iconKey: aws/resource/elastic-load-balancing/application-load-balancer
+  - id: load_balancer_target_group
+    category: networking
+    name: Target group
+    description: Set of targets a load balancer routes to.
+    iconKey: aws/resource/elastic-load-balancing/application-load-balancer
+  - id: route_table
+    category: networking
+    name: Route table
+    description: Routing rules for subnets in a virtual network.
+    iconKey: aws/resource/amazon-vpc/router
+  - id: internet_gateway
+    category: networking
+    name: Internet gateway
+    description: VPC attachment that enables internet routing.
+    iconKey: aws/resource/amazon-vpc/internet-gateway
+  - id: nat_gateway
+    category: networking
+    name: NAT gateway
+    description: Outbound-only internet access for private subnets.
+    iconKey: aws/resource/amazon-vpc/nat-gateway
+  - id: serverless_function
+    category: compute
+    name: Serverless function
+    description: Event-driven compute unit managed by the provider.
+    iconKey: aws/resource/aws-lambda/lambda-function
+  - id: object_storage
+    category: storage
+    name: Object storage
+    description: Durable bucket of objects addressed by key.
+    iconKey: aws/resource/amazon-simple-storage-service/bucket
+  - id: message_queue
+    category: integration
+    name: Message queue
+    description: Durable queue with at-least-once delivery.
+    iconKey: aws/resource/amazon-simple-queue-service/queue
+  - id: relational_database
+    category: database
+    name: Relational database
+    description: Managed relational database instance.
+    iconKey: aws/service/databases/amazon-rds
+  - id: database_subnet_group
+    category: database
+    name: Database subnet group
+    description: Subnets a managed database may use.
+    iconKey: aws/service/databases/amazon-rds
+  - id: database_parameter_group
+    category: database
+    name: Database parameter group
+    description: Engine configuration applied to a database.
+    iconKey: aws/service/databases/amazon-rds
+  - id: identity_role
+    category: security
+    name: Identity role
+    description: Assumable identity with attached policies.
+    iconKey: aws/service/security-identity/aws-identity-and-access-management
+  - id: log_group
+    category: observability
+    name: Log group
+    description: Destination for service logs with retention.
+    iconKey: aws/service/management-tools/amazon-cloudwatch

@@ -1,0 +1,26 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_internet_gateway
+  provider: aws
+  service: vpc
+  canonicalKind: internet_gateway
+  displayName: Internet gateway
+  description: VPC attachment that enables inbound and outbound internet routing.
+  icon: aws/resource/amazon-vpc/internet-gateway
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_vpc, via: vpc_id}
+
+ui:
+  shape: node
+  defaultSize: {width: 180, height: 64}
+
+terraform:
+  resource: aws_internet_gateway
+  template: templates/aws/internet_gateway.tf.tmpl
+  importFrom: [aws_internet_gateway]

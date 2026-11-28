@@ -1,0 +1,74 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_lambda_function
+  provider: aws
+  service: lambda
+  canonicalKind: serverless_function
+  displayName: Lambda function
+  description: Event-driven function with its execution role and log group.
+  icon: aws/resource/aws-lambda/lambda-function
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_subnet, via: vpc_config.subnet_ids}
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 76}
+  fieldOrder: [runtime, handler, memory_size, timeout, architectures, environment]
+  fields:
+    runtime: {label: Runtime, widget: select}
+    handler: {label: Handler}
+    memory_size: {label: Memory (MB), widget: number, step: 64, min: 128, max: 10240}
+    timeout: {label: Timeout (s), widget: number}
+    architectures: {label: Architecture, widget: multi-select}
+
+schema:
+  defaults: {memory_size: 512, timeout: 30, architectures: [x86_64]}
+  enums:
+    runtime: [python3.13, python3.12, nodejs22.x, nodejs20.x, java21, dotnet8]
+
+companions:
+  - {kind: aws_iam_role, handle: "{{handle}}_role", required: true, hidden: true}
+  - {kind: aws_cloudwatch_log_group, handle: "{{handle}}_logs", required: true, hidden: true}
+
+connections:
+  outbound:
+    - to: aws_s3_bucket
+      intents: [reads_from, writes_to, reads_writes]
+      iam:
+        reads_from: [s3:GetObject]
+        writes_to: [s3:PutObject]
+        reads_writes: [s3:GetObject, s3:PutObject]
+      compiles: [iam_statement, env_ref, vpc_endpoint_suggestion]
+    - to: aws_db_instance
+      intents: [reads_writes]
+      iam:
+        reads_writes: [rds-db:connect]
+      compiles: [iam_statement, env_ref, sg_rule]
+    - to: aws_sqs_queue
+      intents: [publishes_to]
+      iam:
+        publishes_to: [sqs:SendMessage]
+      compiles: [iam_statement, env_ref, sg_rule]
+    - to: aws_security_group
+      intents: [secured_by]
+      compiles: [sg_attachment]
+  inbound:
+    - from: aws_sqs_queue
+      intents: [triggers]
+      compiles: [event_source_mapping, iam_statement]
+    - from: aws_lb
+      intents: [routes_to]
+      compiles: [target_group, lambda_permission]
+
+terraform:
+  resource: aws_lambda_function
+  template: templates/aws/lambda_function.tf.tmpl
+  importFrom: [aws_lambda_function]
+
+replaceOn: [function_name, package_type]

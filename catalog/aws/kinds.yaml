@@ -1,0 +1,52 @@
+# Catalog kinds to extract from the pinned AWS provider schema.
+#
+# `role` is catalog.resource_types.role: primary | attachment | policy | helper.
+#   primary    — appears in the MVP palette
+#   helper     — companion resource created alongside an owner (IAM role, log group…)
+#   attachment — joins two resources (target group, listener, route table, SG rule)
+# Adding a kind here is enough for `make catalog-fetch` to pick it up; the curated
+# definition under app/modules/catalog/definitions/aws/ still decides placement and edges.
+provider: aws
+terraformSource: hashicorp/aws
+version: "6.36.0"
+
+kinds:
+  # --- primary (the 8 MVP kinds) ---------------------------------------------------------
+  - typeKey: aws_vpc
+    role: primary
+  - typeKey: aws_subnet
+    role: primary
+  - typeKey: aws_security_group
+    role: primary
+  - typeKey: aws_lb
+    role: primary
+  - typeKey: aws_lambda_function
+    role: primary
+  - typeKey: aws_s3_bucket
+    role: primary
+  - typeKey: aws_sqs_queue
+    role: primary
+  - typeKey: aws_db_instance
+    role: primary
+
+  # --- companions (created by a primary kind) --------------------------------------------
+  - typeKey: aws_iam_role
+    role: helper
+  - typeKey: aws_cloudwatch_log_group
+    role: helper
+  - typeKey: aws_db_subnet_group
+    role: helper
+  - typeKey: aws_db_parameter_group
+    role: helper
+  - typeKey: aws_lb_target_group
+    role: attachment
+  - typeKey: aws_lb_listener
+    role: attachment
+  - typeKey: aws_route_table
+    role: attachment
+  - typeKey: aws_internet_gateway
+    role: attachment
+  - typeKey: aws_nat_gateway
+    role: attachment
+  - typeKey: aws_security_group_rule
+    role: attachment

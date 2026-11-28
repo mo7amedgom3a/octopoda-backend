@@ -1,0 +1,136 @@
+"""Validate the definitions that ship in the repo (no database, no network).
+
+This is the guard that keeps the catalog honest: a dangling parent, a typo in a field name, an
+unknown icon or a default that does not satisfy its own schema fails here — not in a demo.
+"""
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from app.modules.catalog.application.catalog_set import (
+    AssembledKind,
+    CatalogSet,
+    assemble_all,
+    load_catalog_set,
+    validate_catalogset,
+)
+from app.modules.catalog.application.definitions import ParentRule, Placement
+from scripts.catalog_schema import load_kinds_file
+
+BACKEND = Path(__file__).resolve().parents[2]
+KINDS_FILE = BACKEND / "catalog" / "aws" / "kinds.yaml"
+DEFINITIONS_DIR = BACKEND / "app" / "modules" / "catalog" / "definitions"
+
+
+@pytest.fixture(scope="module")
+def catalog() -> CatalogSet:
+    kinds = load_kinds_file(KINDS_FILE)
+    return load_catalog_set(
+        definitions_dir=DEFINITIONS_DIR,
+        provider=kinds.provider,
+        generated_dir=BACKEND / "catalog" / kinds.provider / kinds.version,
+        roles={spec.type_key: spec.role for spec in kinds.kinds},
+        source_version=kinds.version,
+    )
+
+
+@pytest.fixture(scope="module")
+def assembled(catalog: CatalogSet) -> dict[str, AssembledKind]:
+    return assemble_all(catalog)
+
+
+def test_definitions_are_valid(catalog: CatalogSet) -> None:
+    assert validate_catalogset(catalog) == []
+
+
+def test_every_generated_kind_has_a_definition(assembled: dict[str, AssembledKind]) -> None:
+    assert len(assembled) == 18
+    assert "aws_lambda_function" in assembled
+    assert "aws_db_instance" in assembled
+
+
+def test_lambda_contract(assembled: dict[str, AssembledKind]) -> None:
+    kind = assembled["aws_lambda_function"]
+    assert kind.required_attrs == ["function_name", "role"]
+    assert kind.schema["properties"]["memory_size"]["type"] == "number"
+    # Curated defaults win over the parsed provider docs (docs say 128).
+    assert kind.defaults["memory_size"] == 512
+    assert kind.schema["properties"]["package_type"]["enum"] == ["Zip", "Image"]
+    definition = kind.definition
+    assert {companion.kind for companion in definition.companions} == {
+        "aws_iam_role",
+        "aws_cloudwatch_log_group",
+    }
+
+
+def test_subnet_tier_is_a_synthetic_property(assembled: dict[str, AssembledKind]) -> None:
+    tier = assembled["aws_subnet"].schema["properties"]["tier"]
+    assert tier["enum"] == ["public", "private"]
+    assert tier["x-octopoda"] == {"synthetic": True}
+    assert "tier" in assembled["aws_subnet"].schema["properties"]
+
+
+def test_containers_and_shapes(assembled: dict[str, AssembledKind]) -> None:
+    vpc = assembled["aws_vpc"]
+    assert vpc.definition.placement.container is True
+    assert vpc.ui_hints["shape"] == "container"
+    subnet = assembled["aws_subnet"]
+    assert subnet.definition.placement.container is True
+    assert assembled["aws_s3_bucket"].ui_hints["shape"] == "node"
+
+
+def test_icons_are_aws_asset_keys(assembled: dict[str, AssembledKind]) -> None:
+    for type_key, kind in assembled.items():
+        icon = kind.definition.metadata.icon
+        assert icon.startswith("aws/"), f"{type_key}: {icon}"
+        assert kind.ui_hints["icon"] == icon
+
+
+def test_published_schema_hashes_are_stable(assembled: dict[str, AssembledKind]) -> None:
+    again = assemble_all(
+        load_catalog_set(
+            definitions_dir=DEFINITIONS_DIR,
+            provider="aws",
+            generated_dir=BACKEND / "catalog" / "aws" / load_kinds_file(KINDS_FILE).version,
+            roles={spec.type_key: spec.role for spec in load_kinds_file(KINDS_FILE).kinds},
+            source_version=load_kinds_file(KINDS_FILE).version,
+        )
+    )
+    assert {key: value.schema_hash for key, value in assembled.items()} == {
+        key: value.schema_hash for key, value in again.items()
+    }
+
+
+def test_unknown_parent_is_rejected(catalog: CatalogSet) -> None:
+    subnet = catalog.definitions["aws_subnet"]
+    broken = subnet.model_copy(
+        update={
+            "placement": Placement(
+                container=True,
+                allowed_parents=(ParentRule(kind="aws_ghost", via="vpc_id", required=True),),
+            )
+        }
+    )
+    broken_catalog = replace(catalog, definitions={**catalog.definitions, "aws_subnet": broken})
+    errors = validate_catalogset(broken_catalog)
+    assert any("allowedParents 'aws_ghost'" in error for error in errors)
+
+
+def test_unknown_ui_field_is_rejected(catalog: CatalogSet) -> None:
+    subnet = catalog.definitions["aws_subnet"]
+    broken = subnet.model_copy(update={"ui": subnet.ui.model_copy(update={"field_order": ("tier", "nope")})})
+    broken_catalog = replace(catalog, definitions={**catalog.definitions, "aws_subnet": broken})
+    errors = validate_catalogset(broken_catalog)
+    assert any("ui field 'nope'" in error for error in errors)
+
+
+def test_invalid_default_is_rejected(catalog: CatalogSet) -> None:
+    bucket = catalog.definitions["aws_s3_bucket"]
+    broken = bucket.model_copy(
+        update={"schema_": bucket.schema_.model_copy(update={"defaults": {"force_destroy": "yes"}})}
+    )
+    broken_catalog = replace(catalog, definitions={**catalog.definitions, "aws_s3_bucket": broken})
+    with pytest.raises(ValueError, match="force_destroy"):
+        assemble_all(broken_catalog)

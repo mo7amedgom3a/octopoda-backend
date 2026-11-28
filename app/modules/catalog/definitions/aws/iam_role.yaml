@@ -1,0 +1,28 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_iam_role
+  provider: aws
+  service: iam
+  canonicalKind: identity_role
+  displayName: IAM role
+  description: Assumable identity that grants a service its permissions.
+  icon: aws/resource/aws-identity-access-management/role
+  scopeLevel: global
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 180, height: 64}
+  fieldOrder: [name, description, max_session_duration]
+
+terraform:
+  resource: aws_iam_role
+  template: templates/aws/iam_role.tf.tmpl
+  importFrom: [aws_iam_role]
+
+replaceOn: [name, name_prefix, path]

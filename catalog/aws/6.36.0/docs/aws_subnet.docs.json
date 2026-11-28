@@ -1,0 +1,15 @@
+{
+  "typeKey": "aws_subnet",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "assign_ipv6_address_on_creation": false,
+    "enable_dns64": false,
+    "enable_resource_name_dns_aaaa_record_on_launch": false,
+    "enable_resource_name_dns_a_record_on_launch": false,
+    "ipv6_native": false
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

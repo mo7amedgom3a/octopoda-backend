@@ -1,0 +1,28 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_db_parameter_group
+  provider: aws
+  service: rds
+  canonicalKind: database_parameter_group
+  displayName: DB parameter group
+  description: Engine parameters applied to a database instance.
+  icon: aws/service/databases/amazon-rds
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+  fieldOrder: [name, family]
+
+terraform:
+  resource: aws_db_parameter_group
+  template: templates/aws/db_parameter_group.tf.tmpl
+  importFrom: [aws_db_parameter_group]
+
+replaceOn: [name, name_prefix, family]

@@ -1,0 +1,62 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_db_instance
+  provider: aws
+  service: rds
+  canonicalKind: relational_database
+  displayName: RDS instance
+  description: Managed relational database with a subnet group, parameter group and security group.
+  icon: aws/service/databases/amazon-rds
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_subnet, via: db_subnet_group_name}
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 76}
+  fieldOrder:
+    - engine
+    - engine_version
+    - instance_class
+    - allocated_storage
+    - multi_az
+    - storage_encrypted
+    - publicly_accessible
+    - backup_retention_period
+    - deletion_protection
+  fields:
+    engine: {label: Engine, widget: select}
+    instance_class: {label: Instance class}
+    allocated_storage: {label: Storage (GB), widget: number}
+    multi_az: {label: Multi-AZ}
+    storage_encrypted: {label: Encrypted at rest}
+    publicly_accessible: {label: Publicly accessible}
+    backup_retention_period: {label: Backup retention (days), widget: number}
+    deletion_protection: {label: Deletion protection}
+
+schema:
+  defaults: {multi_az: false, storage_encrypted: true, publicly_accessible: false}
+  enums: {engine: [postgres, mysql, mariadb, "aurora-postgresql", "aurora-mysql"]}
+
+companions:
+  - {kind: aws_db_subnet_group, handle: "{{handle}}_subnets", required: true, hidden: true}
+  - {kind: aws_db_parameter_group, handle: "{{handle}}_params", hidden: true}
+  - {kind: aws_security_group, handle: "{{handle}}_sg", hidden: true}
+
+connections:
+  outbound:
+    - to: aws_security_group
+      intents: [secured_by]
+      compiles: [sg_attachment]
+
+terraform:
+  resource: aws_db_instance
+  template: templates/aws/db_instance.tf.tmpl
+  importFrom: [aws_db_instance]
+
+replaceOn: [identifier, engine, db_name]

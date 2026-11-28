@@ -1,201 +1,192 @@
 # Catalog resource definitions
 
-> **Status: scaffold.** The eight AWS files in `aws/` are **empty**. No loader or schema is
-> implemented. This README defines the file contract; the module README defines the domain
-> behavior.
+> **Status: implemented (28 Nov 2026).** 18 AWS kinds — the 8 MVP kinds plus the 10 companion
+> kinds they create — are defined and seeded. Schemas are **generated from the Terraform AWS
+> provider** (`hashicorp/aws` 6.36.0); these YAML files are the **curation overlay** on top.
+> `make catalog-check` validates them offline; `make seed-catalog` upserts them (idempotent).
 
-Each file under `<provider>/` defines one resource kind as data. The catalog must be able to
-add a cloud service by adding a definition, not by changing the canvas, DSL or every form.
+Adding a cloud service must be a **data** change, not a change to the canvas, DSL or every form.
+
+## Two layers
+
+| Layer | What | Where | Produced by |
+| --- | --- | --- | --- |
+| **A — generated surface** | Every Terraform attribute: name, type, required/optional/computed, sensitive, deprecated, nested blocks. Complete, never hand-edited. | `catalog/aws/<version>/<kind>.attributes.json` (committed) | `make catalog-fetch` |
+| **A′ — docs snapshot** | Defaults and enums parsed from the pinned provider docs (`Defaults to`, `Valid values are`) | `catalog/aws/<version>/docs/<kind>.docs.json` (committed) | `make catalog-generate` |
+| **B — curation overlay** | Placement, companions, edge rules, icons, UI hints, canonical mapping, curated defaults/enums | `app/modules/catalog/definitions/` (this folder) | hand-written |
+
+The JSON Schema stored in `catalog.resource_schema_versions` is **built at seed time** from A + A′
++ B (`application/json_schema_builder.py` + `application/catalog_set.py`); it is not a third
+committed artifact. That keeps one source of truth per field and no duplicated JSON in the repo.
 
 ## Contents
 
 ```
 definitions/
+├── _canonical.yaml          # cloud-neutral categories + kinds (what Octopoda is about)
 └── aws/
-    ├── vpc.yaml
+    ├── _taxonomy.yaml       # provider, scope levels, regions, categories, services
+    ├── _*.yaml excluded     # files starting with "_" are not kind definitions
+    ├── vpc.yaml             # one curated overlay per kind
     ├── subnet.yaml
     ├── security_group.yaml
     ├── lb.yaml
     ├── lambda_function.yaml
     ├── s3_bucket.yaml
     ├── sqs_queue.yaml
-    └── db_instance.yaml
+    ├── db_instance.yaml
+    └── <10 companion kinds>.yaml
 ```
 
-The file stem maps to the canonical kind. The recommended canonical ID is
-`<provider>_<stem>` (e.g. `lambda_function.yaml` → `aws_lambda_function`), with aliases for the
-short form (`lambda`) and dotted form (`aws.lambda`) if the product needs them. **Naming is an
-open decision (D1)**; the loader must normalize aliases and consumers must never hardcode a
-different form.
+`catalog/aws/kinds.yaml` is the other half of the contract: it lists **which** Terraform types to
+extract and their `role` (`primary` | `helper` | `attachment` | `policy`). A kind must appear in
+both places — the validator fails if they disagree.
 
 ## Definition shape
 
 ```yaml
 apiVersion: octopoda.io/v1alpha1
 kind: ResourceDefinition
+
 metadata:
-  name: aws_lambda_function        # canonical kind ID
+  name: aws_lambda_function      # canonical kind ID = Terraform type (decision D1)
+  version: 1                     # bump on a semantic change (type/enum/required field)
   provider: aws
-  version: 1                       # kindVersion used by component records
-  category: compute                # network|compute|data|integration|edge|security
-  icon: aws/lambda
+  service: lambda                # must exist in _taxonomy.yaml
+  canonicalKind: serverless_function   # cloud-neutral kind from _canonical.yaml
   displayName: Lambda function
-  description: Serverless function
+  description: Event-driven function with its execution role and log group.
+  icon: aws/resource/aws-lambda/lambda-function   # key in catalog.icons, never a URL
+  scopeLevel: region             # global | account | region | zone
+
 placement:
-  container: false
-  allowedParents: [aws_subnet, aws_region]
-  preferredParent: { kind: aws_subnet, where: { tier: private } }
-configSchema:
-  type: object
-  required: [runtime]
-  properties:
-    runtime: { type: string, enum: [python3.12, python3.13, nodejs20.x, java21] }
-    memoryMb: { type: integer, minimum: 128, maximum: 10240, default: 256 }
-    timeoutSec: { type: integer, minimum: 1, maximum: 900, default: 15 }
-    environment: { type: object, additionalProperties: { type: string } }
-  ui:
-    fieldOrder: [runtime, memoryMb, timeoutSec, environment]
-    widgets:
-      runtime: select
-      environment: key-value
+  container: false               # can it hold children? (VPC/subnet true)
+  allowedParents:
+    - {kind: aws_subnet, via: vpc_config.subnet_ids}   # `via` is an attribute of THIS kind
+
+ui:
+  shape: node                    # container | node | hybrid (defaults from `container`)
+  defaultSize: {width: 220, height: 76}
+  color: {background: "#FF9900", border: "#CC7A00"}
+  fieldOrder: [runtime, handler, memory_size, timeout]
+  fields:
+    runtime: {label: Runtime, widget: select}
+    memory_size: {label: Memory (MB), widget: number, step: 64}
+
+schema:                          # overlay on the generated schema
+  defaults: {memory_size: 512, timeout: 30}          # curated wins over parsed docs
+  enums: {runtime: [python3.13, python3.12, nodejs22.x]}
+  extra:                         # Octopoda-only fields, marked x-octopoda.synthetic
+    tier: {type: string, enum: [public, private], default: private}
+  require: [subnet_id]           # promote an optional provider attribute to required
+
 companions:
-  - { kind: aws_iam_role, handle: "{{handle}}_role", required: true }
-  - { kind: aws_cloudwatch_log_group, handle: "{{handle}}_logs", config: { retentionDays: 30 } }
-  - { kind: aws_security_group, when: "parent.kind == 'aws_subnet'" }
+  - {kind: aws_iam_role, handle: "{{handle}}_role", required: true, hidden: true}
+  - {kind: aws_cloudwatch_log_group, handle: "{{handle}}_logs", required: true, hidden: true}
+
 connections:
   outbound:
-    - to: aws_s3_bucket
+    - to: aws_s3_bucket          # a concrete kind; its canonical kind keys the rule
       intents: [reads_from, writes_to, reads_writes]
       iam:
         writes_to: [s3:PutObject]
         reads_from: [s3:GetObject]
-      compiles: [iam_statement, env_ref, vpc_endpoint_suggestion]
+      compiles: [iam_statement, env_ref]
   inbound:
     - from: aws_sqs_queue
       intents: [triggers]
-      compiles: [event_source_mapping, iam_statement]
+      compiles: [event_source_mapping]
+
 terraform:
-  resource: aws_lambda_function
-  template: templates/aws/lambda.tf.tmpl
+  resource: aws_lambda_function  # must equal metadata.name (D1)
+  template: templates/aws/lambda_function.tf.tmpl
   importFrom: [aws_lambda_function]
-cost:
-  infracostResource: aws_lambda_function
-  usageInputs: [monthly_requests, request_duration_ms]
-policy:
-  rules: [OCTO_LAMBDA_01_no_dlq, OCTO_LAMBDA_02_public_subnet]
+
+replaceOn: [function_name, package_type]   # best-effort ForceNew; the provider schema omits it
 ```
 
 ## Field rules
 
 | Field | Required | Rule |
 | --- | --- | --- |
-| `apiVersion` | yes | `octopoda.io/v1alpha1` for now |
-| `kind` | yes | `ResourceDefinition` |
-| `metadata.name` | yes | Canonical kind ID, unique across definitions; stable |
-| `metadata.provider` | yes | `aws` in MVP; folder must match |
-| `metadata.version` | yes | Monotonic `kindVersion`; a semantic change increments |
-| `metadata.category` | yes | Palette grouping; one of the canonical categories |
-| `metadata.icon` | yes | Frontend asset key; no arbitrary URLs |
-| `placement.container` | yes | Can it hold children? (VPC/subnet true) |
-| `placement.allowedParents` | yes | Kinds allowed as parent; root kinds may be empty |
-| `configSchema` | yes | Valid JSON Schema; defaults live here; UI hints optional |
-| `companions` | no | Deterministic expansion; supports `when`; companion kind must exist |
-| `connections` | no | Allowed intents/actions/compilation; target kinds must exist |
-| `terraform` | yes | Resource type + template + import types |
-| `cost` | no | Infracost mapping/usage inputs |
-| `policy` | no | Rule IDs evaluated by evidence |
+| `metadata.name` | yes | `aws_*` Terraform type; unique; must equal `terraform.resource` |
+| `metadata.version` | yes (default 1) | Monotonic; bump when the authoring contract changes |
+| `metadata.service` | yes | Slug from `_taxonomy.yaml` |
+| `metadata.canonicalKind` | yes | Id from `_canonical.yaml` |
+| `metadata.icon` | yes | Key that exists in `catalog.icons` (seed aborts otherwise) |
+| `metadata.scopeLevel` | yes | Must be a declared scope level |
+| `placement.allowedParents[].via` | when a parent is declared | An attribute path of **this** kind |
+| `schema.extra` | no | Must not shadow a generated property; must declare `type` |
+| `schema.require` | no | Must be an existing property |
+| `companions[].kind` | yes | Must be a defined kind (companions are real kinds, not synthetic) |
+| `connections[].to/from` | yes | Must be a defined kind; `intents` from `app/shared/vocabulary.py::Intent` |
+| `replaceOn` | no | Attribute paths; drives `resource_attributes.forces_replacement` |
 
-Global rules:
+Precedence for defaults and enums: **curated YAML > parsed provider docs**. Curated defaults are
+validated against the property schema at seed time.
 
-- **Defaults live once.** Components store only overrides. The printer/export never emits
-  defaults.
-- **Schema is authoritative.** The inspector form and server validation read it; UI hints never
-  change semantics.
-- **No dangling references.** Parent/companion/connection kinds must exist; the loader fails on
-  a dangling kind (or records a quarantine error for an incremental catalog).
-- **No secrets.** IAM actions/policy IDs are metadata; never credentials.
-- **Versioning.** Changing a type/enum/required field is a semantic change → new
-  `metadata.version` + migration plan for existing components.
-- **Unknown fields** in a definition are rejected (or preserved under `extensions` with a
-  warning) — do not silently ignore typos.
-- **Stable IDs.** Renaming a kind/version is a breaking change; aliases can bridge.
+## Icons
 
-## The eight MVP files
+Definitions store an icon **key** (`aws/resource/aws-lambda/lambda-function`). Icons are uploaded
+to the R2 bucket `octopoda-catalog-assets` (public through its `r2.dev` URL) and registered in
+`catalog.icons` by `make sync-icons`. The API builds
+`<ASSETS_CDN_BASE_URL>/<object key>` at request time, so changing the CDN host never needs a data
+migration. Fallback chain: `ui_hints.icon` → `services.icon_key` → `canonical_kinds.icon_key`.
 
-| File | Canonical ID | Terraform | Container | Companions (examples) |
-| --- | --- | --- | --- | --- |
-| `vpc.yaml` | `aws_vpc` | `aws_vpc` | yes | route tables, IGW/NAT, flow logs |
-| `subnet.yaml` | `aws_subnet` | `aws_subnet` | yes | route table association, AZ metadata |
-| `security_group.yaml` | `aws_security_group` | `aws_security_group` | no | ingress/egress rules from edges |
-| `lb.yaml` | `aws_lb` | `aws_lb` | no | listeners, target groups, SG |
-| `lambda_function.yaml` | `aws_lambda_function` | `aws_lambda_function` | no | IAM role, log group, SG |
-| `s3_bucket.yaml` | `aws_s3_bucket` | `aws_s3_bucket` | no | policy, encryption, versioning, lifecycle |
-| `sqs_queue.yaml` | `aws_sqs_queue` | `aws_sqs_queue` | no | DLQ, redrive policy, encryption |
-| `db_instance.yaml` | `aws_db_instance` | `aws_db_instance` | no | subnet group, parameter group, SG, backups |
+Curation helper: `make catalog-icons q=lambda` lists candidate keys from the database.
 
-Companions are real nodes generated by expansion; they are not listed as primary kinds in the
-MVP palette. Their definitions/templates still need to exist internally.
+Reality checks worth remembering: the icon package has **no** security-group or target-group icon,
+so `aws_security_group` uses the NACL icon as a documented stand-in and the ELB companions use the
+service icon; VPC route tables use `aws/resource/amazon-vpc/router`.
 
-## Validation
+## Commands
 
-The loader/validator should check:
+```bash
+make catalog-fetch      # network: terraform init + providers schema -json, trimmed + committed
+make catalog-generate   # network (docs) or `-- --reuse`: defaults/enums snapshots + validation
+make catalog-check      # offline, no DB: definitions vs generated surface, cross-references
+make seed-catalog       # offline, DB: idempotent upsert; fails before writing on any error
+```
 
-1. YAML parses; required top-level fields present.
-2. `metadata.name` matches the file/provider convention and is unique per version.
-3. `metadata.version` is a positive integer; no duplicate `(name, version)`.
-4. `configSchema` is a valid object JSON Schema; every property has a type; defaults validate
-   against their schema.
-5. `allowedParents` references existing kinds (or `aws_region`/`aws_account` roots).
-6. Companion `kind` exists (primary or internal companion definition); handle templates are
-   valid; `when` expressions are from the allowed mini-language (no arbitrary code).
-7. Connection `to`/`from` kinds and intents exist in the canonical vocabulary; actions are
-   non-empty when `iam` is declared.
-8. `terraform.resource` exists in the mapping table; template path exists.
-9. `cost`/`policy` references exist, if declared.
-10. No cycles in companion expansion.
+`make catalog-check` is the CI gate; `make seed-catalog` is a runbook step after `make migrate`.
 
-A bad definition must fail CI, not a customer request.
+## Validation (all blocking, before any write)
+
+1. Every kind in `catalog/aws/kinds.yaml` has both a definition and a generated attribute file.
+2. `metadata.name == terraform.resource`; provider matches the folder.
+3. Service, canonical kind and scope level exist in the taxonomy.
+4. Icon key is non-empty and exists in `catalog.icons` (database check at seed time).
+5. Every `allowedParents`, `companions[].kind` and `connections[].to/from` resolves to a kind.
+6. Every `via` and `replaceOn` path exists in the child's attribute surface.
+7. Every UI field, default, enum, extra and required overlay names a real schema property.
+8. Every default validates against its property schema (JSON Schema 2020-12).
+9. Generated attribute files are current (`make catalog-fetch -- --check` in CI when the cache exists).
+10. Seeding twice changes no row and no id.
 
 ## Adding a kind
 
-1. Copy the nearest definition; set canonical name/version/category/icon.
-2. Define `configSchema` with defaults; keep only user-editable fields.
-3. Set placement and companions.
-4. Add connection rules and IAM/actions.
-5. Add the Terraform resource/template/import mapping.
-6. Add cost/policy references if applicable.
-7. Add fixtures: valid/invalid config, parent rules, companion expansion, DSL round-trip, HCL
-   snapshot, import mapping.
-8. Update the module README table and the catalog API docs.
-9. Version the definition; add a migration plan if existing components are affected.
+1. Add the Terraform type to `catalog/aws/kinds.yaml` with its `role`.
+2. `make catalog-fetch` (downloads nothing new if the provider is cached) → attribute file.
+3. `make catalog-generate -- --reuse` → docs snapshot for the new kind.
+4. Write `definitions/aws/<stem>.yaml`: metadata, placement, ui, schema overlay, companions,
+   connections, terraform, `replaceOn`. Pick the icon with `make catalog-icons q=<service>`.
+5. `make catalog-check` → `make seed-catalog` → `curl /v1/catalog/kinds/<type_key>`.
 
-## Testing
+## Known limitations (deliberate for the MVP)
 
-- Loader: valid file, duplicate kind/version, dangling parent/companion, invalid JSON Schema,
-  missing template/resource, unknown keys.
-- Schema: defaults validate; examples; required fields; enum/min/max; unknown properties.
-- Placement/companions/edges: allowed/denied, deterministic/idempotent expansion.
-- Terraform: resource/template/import mapping exists.
-- Golden snapshots of the loaded catalog (reviewed diffs).
-- DSL/print round-trip for each kind.
-- HCL export snapshot for each kind + connection.
-
-## Open questions / next steps
-
-1. **Kind naming** (D1): canonical form and aliases; do not let file stems leak into APIs.
-2. **Companion definitions:** are they full `ResourceDefinition`s or a reduced internal kind?
-3. **Schema source:** hand-written for 8 kinds vs generated from provider schemas; start
-   hand-written.
-4. **Version migrations:** per-kind migration function vs generic JSON transform; define before
-   changing v1.
-5. **Template path convention:** `terraform/templates/aws/<kind>.tf.tmpl`; confirm.
-6. **Policy rule ownership:** catalog references vs evidence-owned rule metadata.
-7. **DB-backed catalog:** keep the loader interface so the files can move to tables.
+- **`forces_replacement` is curated.** The provider schema does not expose `ForceNew`; `replaceOn`
+  carries the fields we care about. CloudFormation `createOnlyProperties` is a possible enrichment.
+- **Docs parsing is best-effort.** Only defaults and scalar enums are extracted, top-level only;
+  curated YAML always wins. Nested defaults are not parsed.
+- **No `cost`/`policy` sections yet.** The original sketch had them; they have no columns the
+  catalog owns (`price_*` and `policy_rules` belong to the evidence/cost work). Add them when that
+  module lands, not before.
+- **`schema.extra` is for genuine product fields** (`subnet.tier`). Every synthetic property is
+  marked `x-octopoda: {synthetic: true}` and must be excluded by import/export.
 
 ## Related
 
 - [Catalog module](../README.md)
 - [Terraform templates](../../terraform/templates/README.md)
 - [Modules index](../../README.md)
-- [High-level §7](../../../../../docs/product_context/high-level.md)
 - [Data layer / catalog](../../../../../docs/product_context/data-layer.md)
