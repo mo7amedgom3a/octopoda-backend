@@ -122,7 +122,7 @@ config deliberately and record an ADR.
 | Module | One-line purpose | Owns | README |
 | --- | --- | --- | --- |
 | `identity` | Users, orgs, members, roles, tokens | Tenant and principal data | [identity](identity/README.md) |
-| `projects` | Projects and architectures | Project/architecture metadata, repo binding | [projects](projects/README.md) |
+| `projects` | Projects and architectures | Project/architecture metadata | [projects](projects/README.md) |
 | `catalog` | Resource kinds as data | Kind definitions, schemas, rules | [catalog](catalog/README.md) |
 | `warehouse` | Canonical graph and change sets | Components, connections, provenance, proposals | [warehouse](warehouse/README.md) |
 | `layout` | Presentation state per view | Positions, sizes, viewport, routing | [layout](layout/README.md) |
@@ -401,12 +401,12 @@ coordinate via change sets, evidence append or events.
 - Errors: `OctopodaError` subclasses with stable codes; no `HTTPException` in application code.
 - Export OpenAPI with `make openapi`; the frontend consumes the generated schema.
 
-Planned route ownership:
+Route ownership:
 
 | Path prefix | Module |
 | --- | --- |
 | `/v1/me`, `/v1/orgs`, `/v1/orgs/{id}/members`, `/v1/orgs/{id}/tokens` | identity |
-| `/v1/orgs/{id}/projects`, `/v1/projects/{id}` | projects |
+| `/v1/orgs/{id}/projects`, `/v1/projects/{id}`, `/v1/projects/{id}/architectures`, `/v1/architectures/{id}` | projects |
 | `/v1/catalog` | catalog |
 | `/v1/orgs/{id}/architectures/{a}/...` (graph, changesets, proposals) | warehouse |
 | `/v1/orgs/{id}/architectures/{a}/layout` | layout |
@@ -421,8 +421,11 @@ Planned route ownership:
 | `/v1/architectures/{a}/ui/...` | ui_schema |
 | `/v1/audit` | audit |
 
-This is a design target; no module route is implemented yet. The full target contract is in
-[`api-data-structure.md`](../../../docs/product_context/api-data-structure.md).
+Identity, catalog and projects routes are implemented; the rest of the table is the design
+target. Note the **hybrid shape** the projects module settled on: collections stay nested under
+their scope, a single resource is addressed flat (`/v1/projects/{id}`), while warehouse keeps
+its org-nested architecture sub-paths (`/v1/orgs/{id}/architectures/{a}/...`). The full target
+contract is in [`api-data-structure.md`](../../../docs/product_context/api-data-structure.md).
 
 ## 10. Transactions, consistency and failure
 

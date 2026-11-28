@@ -1,8 +1,9 @@
 # `identity` module
 
-> **Status: scaffold.** Registered as the `identity` context; no domain logic, persistence or
-> routes are implemented. `app/core/security.py` is also a stub, so **the API currently has no
-> authentication or authorization**. This README is the design contract.
+> **Status: dev auth implemented (28 Nov 2026).** Bearer authentication (dev HS256 JWT + `oct_…`
+> API tokens with argon2id hashes), `GET /v1/me`, `POST /v1/orgs`, `GET /v1/orgs/{org}` and the full
+> token lifecycle (create/list/revoke) are live, with role/scope guards and tenant 404s. Invitations,
+> member management, Cognito and audit hooks are still open (see *Not implemented yet* below).
 
 > **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
 > documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,
@@ -144,9 +145,11 @@ Outbound ports:
    404. Return a stable error code.
 10. **List members/tokens** — scoped to org; never return token secrets or hashes.
 
-## Planned API
+## API
 
-All targets; none implemented.
+Implemented: `POST /v1/auth/dev-token` (local/test only), `GET /v1/me`, `POST /v1/orgs`,
+`GET /v1/orgs/{org}` (public id or slug), `GET|POST /v1/orgs/{org}/tokens`,
+`DELETE /v1/orgs/{org}/tokens/{tokenId}`. Still planned:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -235,6 +238,18 @@ enforce every rule. Design: [data model](../../../docs/data-model.md); columns:
 5. **Billing ownership:** plan/credits currently appear in the API surface but no module owns
    them; decide whether identity only reads plan or a billing module is added later.
 6. **WebSocket ticket:** decide whether it belongs here or in `core/realtime`.
+
+## Not implemented yet
+
+| Item | Why it waits |
+| --- | --- |
+| Invitations, member list/invite, role changes, last-owner protection | P1; no workspace UI needs them yet |
+| Cognito / real identity-provider adapter behind `IdentityProviderPort` | ADR D7, post-MVP |
+| Audit events for sign-in, org, membership and token mutations | ships with `audit` (M-AUD-01) |
+| Rate limiting on authentication failures and token creation (`429`) | token entropy (256-bit secret) makes brute force impractical for the MVP |
+| Redis cache of token verification | revocation must stay immediate; revisit at the performance gate |
+| `POST /v1/ws/ticket` | M-RT-01 |
+| Project-scoped token *enforcement* | the owning modules read `project_ids` from `ActorContext` |
 
 ## Related
 

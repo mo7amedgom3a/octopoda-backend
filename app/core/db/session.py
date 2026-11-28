@@ -1,6 +1,7 @@
 """Async SQLAlchemy engine and session factory."""
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
@@ -29,6 +30,15 @@ async def dispose_engine() -> None:
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
+    if _session_factory is None:
+        raise RuntimeError("Database engine is not initialized")
+    async with _session_factory() as session:
+        yield session
+
+
+@asynccontextmanager
+async def session_scope() -> AsyncIterator[AsyncSession]:
+    """A session that the caller owns (used by the write-unit-of-work dependency and scripts)."""
     if _session_factory is None:
         raise RuntimeError("Database engine is not initialized")
     async with _session_factory() as session:

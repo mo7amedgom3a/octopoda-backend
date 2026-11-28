@@ -13,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.db.session import dispose_engine, init_engine
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.core.middleware import RequestIdMiddleware
 from app.core.temporal.client import connect_temporal
 
 log = get_logger(__name__)
@@ -53,6 +54,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Added last → outermost, so even CORS/500 responses carry the request id.
+    app.add_middleware(RequestIdMiddleware)
     register_exception_handlers(app)
 
     app.include_router(health_router)

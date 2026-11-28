@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://octopoda:octopoda@localhost:5432/octopoda"
     database_pool_size: int = 10
     database_echo: bool = False
+
+    # Auth (dev JWT + API tokens). A real secret is mandatory outside local/test.
+    auth_jwt_secret: SecretStr | None = None
+    auth_jwt_ttl_minutes: int = 60
+    auth_jwt_issuer: str = "octopoda"
+    auth_jwt_audience: str = "octopoda-api"
 
     # Redis
     redis_url: str = "redis://localhost:6379/0"
@@ -61,6 +67,18 @@ class Settings(BaseSettings):
     llm_model: str = "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast"
     llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 120
+
+    @model_validator(mode="after")
+    def _require_secret_outside_local(self) -> "Settings":
+        if self.environment in {"staging", "production"} and self.auth_jwt_secret is None:
+            raise ValueError("AUTH_JWT_SECRET must be set when ENVIRONMENT is staging/production")
+        return self
+
+    def jwt_secret(self) -> str:
+        """Signing key. A fixed, clearly-labelled default is used only for local development."""
+        if self.auth_jwt_secret is not None:
+            return self.auth_jwt_secret.get_secret_value()
+        return "octopoda-local-dev-secret-change-me"  # local-only fallback
 
 
 @lru_cache

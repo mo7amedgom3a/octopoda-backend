@@ -4,7 +4,7 @@ FastAPI **modular monolith** for the Octopoda warehouse: the canonical architect
 change sets, immutable versions, evidence, Sync Health, Terraform import/export, and read/propose
 access for agents through MCP. Durable workflows run on **Temporal**.
 
-> **Status (28 Nov 2026): architecture scaffold + catalog.**
+> **Status (28 Nov 2026): architecture scaffold + catalog + dev auth.**
 > The app boots, connects to Postgres/Redis/Temporal, mounts 15 module routers and exposes
 > `/health` + `/ready`. The **data layer is implemented**: 73 tables in 13 module schemas
 > (migration `0002_initial_schema`), with Pydantic entities, ORM rows and mappers per module. See
@@ -278,6 +278,16 @@ provider keys.
 | `GET` | `/v1/catalog/icons/{key}` | implemented |
 | `GET` | `/v1/catalog/kinds` | implemented (18 AWS kinds, palette summaries) |
 | `GET` | `/v1/catalog/kinds/{typeKey}` | implemented (full config JSON Schema) |
+| `POST` | `/v1/auth/dev-token` | implemented (local/test only) |
+| `GET` | `/v1/me` | implemented |
+| `POST` | `/v1/orgs` | implemented |
+| `GET` | `/v1/orgs/{org}` | implemented (public id or slug) |
+| `GET`, `POST` | `/v1/orgs/{org}/tokens` | implemented |
+| `DELETE` | `/v1/orgs/{org}/tokens/{tokenId}` | implemented |
+| `GET`, `POST` | `/v1/orgs/{org}/projects` | implemented (list / create) |
+| `GET`, `PATCH` | `/v1/projects/{project}` | implemented (read / rename / archive) |
+| `GET`, `POST` | `/v1/projects/{project}/architectures` | implemented (list / create) |
+| `GET`, `PATCH` | `/v1/architectures/{architecture}` | implemented (read / rename / archive) |
 | `GET` | `/v1/...` | other product routes are still empty |
 
 Planned contracts: [API/data structures](../docs/product_context/api-data-structure.md) and
@@ -333,7 +343,8 @@ or an architecture-contract violation. See [`tests/README.md`](tests/README.md).
 | Module entities, ORM rows, mappers | **implemented** |
 | Module repositories, application services, routes | **stubs** (catalog icons read path exists) |
 | Catalog: 18 AWS kinds (8 primary + 10 companions), generated from the Terraform provider schema | **implemented** (`make seed-catalog`) |
-| Auth/RBAC/tokens, events/outbox, WebSocket, S3, LLM clients | **stubs** |
+| Auth/RBAC/tokens (dev JWT, API tokens, roles/scopes, tenant guards) | **implemented** |
+| Events/outbox, WebSocket, S3, LLM clients | **stubs** |
 | Business workflows | **none** (only `SystemPingWorkflow`) |
 
 Recommended order: warehouse repositories + change-set pipeline → versions + snapshots → DSL →

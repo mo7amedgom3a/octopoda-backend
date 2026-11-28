@@ -180,6 +180,9 @@ The canonical list is [`.env.example`](../.env.example).
 | `LOG_JSON` | `false` | `false` | Set `true` in deployed environments |
 | `API_PREFIX` | `/v1` | `/v1` | Module routers mount here |
 | `CORS_ORIGINS` | from `.env` | `http://localhost:5173` | JSON list; add your frontend origin |
+| `AUTH_JWT_SECRET` | from `.env` | from `.env` | **Required outside local/test**; the app refuses to boot in staging/production without it |
+| `AUTH_JWT_TTL_MINUTES` | `60` | `60` | Dev access-token lifetime |
+| `AUTH_JWT_ISSUER` / `AUDIENCE` | `octopoda` / `octopoda-api` | same | Verified on every request |
 | `DATABASE_URL` | `postgresql+asyncpg://...@postgres:5432/...` | `...@localhost:5432/...` | Compose overrides hostname |
 | `REDIS_URL` | `redis://redis:6379/0` | `redis://localhost:6379/0` | |
 | `TEMPORAL_HOST` | `temporal:7233` | `localhost:7233` | |
@@ -193,6 +196,41 @@ The canonical list is [`.env.example`](../.env.example).
 **Never put real cloud credentials in this stack.** The backend intentionally has no field for
 AWS/GCP/Azure keys. `AWS_REGION`, `S3_ENDPOINT_URL` and `S3_BUCKET` configure artifact storage,
 not cloud access.
+
+### Signing in locally
+
+`POST /v1/auth/dev-token` is available only when `ENVIRONMENT` is `local` or `test`. It bootstraps
+org `acme`, a user and an owner membership on first call (idempotent), then returns an HS256 token:
+
+```bash
+RESP=$(curl -s -X POST localhost:8000/v1/auth/dev-token -H 'Content-Type: application/json' -d '{}')
+TOKEN=$(echo "$RESP" | jq -r .accessToken)
+ORG=$(echo "$RESP" | jq -r .organization.id)
+
+curl -s localhost:8000/v1/me -H "Authorization: Bearer $TOKEN" | jq
+curl -s localhost:8000/v1/orgs/acme -H "Authorization: Bearer $TOKEN" | jq   # slug or org_… id
+
+# an API token for CI/MCP (secret is shown once)
+curl -s -X POST "localhost:8000/v1/orgs/$ORG/tokens" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"name":"github-actions","kind":"ci"}' | jq '{tokenPrefix, secret}'
+
+# a project and an architecture (defaults: aws / me-central-1 / prod)
+PRJ=$(curl -s -X POST "localhost:8000/v1/orgs/$ORG/projects" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"name":"Orders platform"}' | jq -r .id)
+ARC=$(curl -s -X POST "localhost:8000/v1/projects/$PRJ/architectures" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"name":"orders-api"}' | jq -r .id)
+
+curl -s "localhost:8000/v1/orgs/$ORG/projects" -H "Authorization: Bearer $TOKEN" | jq '.data[].slug'
+curl -s "localhost:8000/v1/architectures/$ARC" -H "Authorization: Bearer $TOKEN" \
+  | jq '{provider, region, environment}'
+
+# archive and restore are a PATCH, never a DELETE
+curl -s -X PATCH "localhost:8000/v1/projects/$PRJ" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"archived":true}' | jq .archivedAt
+```
+
+Every route accepts `Authorization: Bearer <jwt>` or `Authorization: Bearer oct_…` (an API token).
+A tenant the credential cannot see returns **404**, not 403.
 
 ### Ports
 

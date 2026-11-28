@@ -1,8 +1,16 @@
-"""Identity value objects: roles, plans, token kinds and scopes."""
+"""Identity value objects: roles, plans, token kinds and scopes.
+
+``Role`` and ``Scope`` are defined in the shared kernel (``app/shared/authz.py``) and re-exported
+here: several modules check them, and modules may not import each other. Existing imports of
+``app.modules.identity.domain.value_objects.Role`` keep working.
+"""
 
 from enum import StrEnum
 
+from app.shared.authz import Role, Scope
 from app.shared.entity import Document
+
+__all__ = ["Limits", "OrgSettings", "Plan", "Role", "Scope", "TokenKind", "ToolPermissions"]
 
 
 class Plan(StrEnum):
@@ -13,29 +21,10 @@ class Plan(StrEnum):
     ENTERPRISE = "enterprise"
 
 
-class Role(StrEnum):
-    OWNER = "owner"
-    ADMIN = "admin"
-    ENGINEER = "engineer"
-    VIEWER = "viewer"
-
-
 class TokenKind(StrEnum):
     CI = "ci"
     MCP = "mcp"
     PERSONAL = "personal"
-
-
-class Scope(StrEnum):
-    ARCH_READ = "arch:read"
-    ARCH_PROPOSE = "arch:propose"
-    ARCH_WRITE = "arch:write"
-    EVIDENCE_READ = "evidence:read"
-    TEMPLATE_READ = "template:read"
-    RUNS_WRITE = "runs:write"
-    PROOFS_REQUEST = "proofs:request"
-    BILLING_READ = "billing:read"
-    ADMIN = "admin"
 
 
 class OrgSettings(Document):

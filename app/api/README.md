@@ -9,8 +9,10 @@ This package owns the **HTTP shell**, not product endpoints:
 Every product route lives in `app/modules/<module>/api/router.py`. Do not add product
 resources here.
 
-> **Status:** `router.py` and `health.py` are implemented; `deps.py` is a one-line stub. Module
-> routers are empty, so `/v1/*` has no product routes yet.
+> **Status (28 Nov 2026):** `router.py`, `health.py` and `deps.py` are implemented. The auth chain
+> (bearer → `Principal` → tenant-scoped `ActorContext`), the catalog port, the write unit of work
+> and the flat-resource contexts for projects/architectures are live; identity, catalog and
+> projects routes use them.
 
 ## Files
 
@@ -18,7 +20,7 @@ resources here.
 | --- | --- | --- |
 | `router.py` | Build an `APIRouter(prefix=/v1)` and include every `ModuleSpec.router` | implemented |
 | `health.py` | `GET /health` (liveness) and `GET /ready` (Postgres/Redis/Temporal) | implemented |
-| `deps.py` | Shared dependencies: DB session, `ActorContext`, tenant/scope, idempotency key | stub |
+| `deps.py` | Shared dependencies: auth chain, tenant scope, module ports, write unit of work | implemented |
 | `__init__.py` | Package docstring | — |
 
 ## Router aggregation
@@ -42,6 +44,19 @@ Consequences:
 - A module with no HTTP surface returns `None` for `router`; it can still contribute workflows
   and activities.
 - The router is built once per app. Tests using `create_app` get a fresh registry-cached set.
+
+### Module routers and the composition root
+
+`app/api/deps.py` is the **composition root**: it is the only place that imports module internals to
+wire them into protocols (the auth chain from `identity`, `CatalogPort` from `catalog`). Module
+routers depend on it (`from app.api.deps import OrgContext`), which is why
+`pyproject.toml` allows one extra edge in the import contract:
+
+```toml
+"app.modules.*.api.** -> app.api.deps"
+```
+
+Modules still never import another module; all cross-module wiring stays in this file.
 
 ### Adding a route
 
@@ -124,25 +139,47 @@ Rules for API code:
 - Return stable codes (`OCTO_*`). Never encode a traceback or SQL in `message`.
 - `422` is reserved for request schema validation; domain validation failures should carry a
   stable domain code and appropriate status (often `400` or `409`).
-- **Gap:** add `requestId` to the envelope with a request-ID middleware before exposing the
-  first public write route, as required by
-  [`api-data-structure.md`](../../../docs/product_context/api-data-structure.md).
+- Every envelope carries `requestId` (from `RequestIdMiddleware`) and every response carries an
+  `X-Request-Id` header, so a client can quote an id and we can find the request in the logs.
 
-## Shared dependencies (`deps.py` — stub)
+## Shared dependencies (`deps.py`)
 
-Planned contents:
+| Dependency | Returns | Failure |
+| --- | --- | --- |
+| `get_identity_service` | `IdentityService` on a **transactional** session | — |
+| `get_principal` | `Principal` (user or API token) from `Authorization: Bearer` | 401 + `WWW-Authenticate` |
+| `get_org_context` | `ActorContext` resolved from `{org}` (public id or slug) + membership | 404 (never 403) |
+| `require_role(minimum)` | `ActorContext` when the role is sufficient | 403 `OCTO_ID_403_ROLE_REQUIRED` |
+| `get_catalog_port` | `CatalogPort` for other modules | — |
+| `get_projects_service` | `ProjectsService` on the same transaction as identity | — |
+| `get_project_context` | `ResolvedProject` from a flat `{project}`: row + resolved actor | 404 `OCTO_PRJ_404_NOT_FOUND` |
+| `get_architecture_context` | `ResolvedArchitecture` from a flat `{architecture}` | 404 `OCTO_PRJ_404_ARCH_NOT_FOUND` |
 
-| Dependency | Purpose |
+Typed aliases keep routes short: `PrincipalDep`, `OrgContext`, `AdminContext`, `IdentityServiceDep`,
+`ProjectsServiceDep`, `ProjectContext`, `ArchitectureContext`.
+
+### Two tenancy shapes
+
+| Route shape | How tenancy is proven |
 | --- | --- |
-| `get_db_session` | Yield an `AsyncSession`; commit/rollback handled by the Unit of Work |
-| `get_actor` | Validate JWT/token, return `ActorContext` (orgs, roles, scopes) |
-| `require_scope(...)` | 403 when a machine token lacks a scope |
-| `require_role(...)` | 403 when a member lacks a role |
-| `get_tenant_scope` | Resolve and validate `org_id`/`project_id`/`architecture_id` from the path |
-| `get_idempotency_key` | Read `Idempotency-Key`; reject missing on work-starting POSTs |
-| `get_request_id` | Correlation ID for logs and errors |
+| Nested (`/v1/orgs/{org}/...`) | `get_org_context` resolves `{org}` against the caller's memberships before the handler runs |
+| Flat (`/v1/projects/{p}`, `/v1/architectures/{a}`) | load the row **without** a tenant filter, then ask identity to resolve `encode(org_, row.org_id)`; a failure is re-raised as *this resource is missing*, so the response never reveals that the row exists in another tenant |
 
-Auth is not implemented yet. **Do not expose the API publicly until it is.**
+A malformed public id on a flat route is a 404, not a 422: ids are opaque, and "not found" is the
+only safe answer.
+
+The projects and identity services share one session because both depend on `get_write_session`,
+which FastAPI caches per request — one transaction, one commit, even for a route that authenticates
+and writes.
+
+Route signature example:
+
+```python
+@router.post("/orgs/{org}/tokens")
+async def create_token(body: CreateTokenIn, ctx: AdminContext, service: IdentityServiceDep): ...
+```
+
+Write routes should use `get_write_session` (one transaction per request, commit on success).
 
 ## WebSocket and MCP transports
 
