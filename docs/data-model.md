@@ -72,12 +72,13 @@ enums; entities never import rows.
 | --- | --- | --- | --- |
 | `identity` | identity | organizations, users, memberships, invitations, api_tokens, entitlements | yes (orgs/users global) |
 | `projects` | projects | projects, architectures, architecture_targets | yes |
-| `catalog` | catalog | 24 tables: canonical taxonomy, providers, resource types/schemas, mappings, rules, prices, policy rules, icons + icon variants | **no** (global) |
+| `catalog` | catalog | 22 tables: canonical taxonomy, providers, resource types/schemas, mappings, rules, policy rules, icons + icon variants | **no** (global) |
 | `warehouse` | warehouse | graph_heads, components, connections, component_revisions, connection_revisions, provenance, revisions, change_sets, proposals, conflicts | yes |
 | `layout` | layout | layouts | yes |
 | `versions` | versions | versions, version_evidence, share_links | yes |
 | `evidence` | evidence | runs, run_steps, evidence, evidence_targets, findings, finding_waivers, cost_estimates, cost_lines | yes |
 | `terraform` | terraform | import_jobs, export_jobs, file_ownership | yes |
+| `cost` | cost | skus, price_sources | no (public list prices) |
 | `sync` | sync | adapter_manifests (global), adapter_states, sync_attempts, quarantine_items | yes |
 | `git` | git_integration | repositories, webhook_deliveries, ci_syncs, pull_requests, pr_comments | yes |
 | `agents` | agents | sessions, messages, runs, tool_calls, knowledge_chunks (pgvector) | yes (global corpus allowed) |
@@ -233,8 +234,6 @@ erDiagram
     CANONICAL_KINDS ||--o{ CONNECTION_RULES : "from / to"
     CONNECTION_RULES ||--o{ CONNECTION_IMPLEMENTATIONS : "per provider"
     RESOURCE_TYPES ||--o{ COMPANION_RULES : "owner → companion"
-    RESOURCE_TYPES ||--o{ PRICE_DIMENSIONS : billed
-    PRICE_DIMENSIONS ||--o{ PRICES : prices
 ```
 
 ### Agents, audit, core

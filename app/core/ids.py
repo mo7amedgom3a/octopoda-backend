@@ -33,6 +33,8 @@ class IdPrefix(StrEnum):
     FINDING = "fnd"
     RUN = "run"
     JOB = "job"
+    IMPORT = "imp"
+    EXPORT = "exp"
     SESSION = "ses"
     MESSAGE = "msg"
     EVENT = "evt"

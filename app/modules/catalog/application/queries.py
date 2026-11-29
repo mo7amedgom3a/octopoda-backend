@@ -10,7 +10,12 @@ from app.modules.catalog.domain.repositories import (
     KindRecord,
     KindRepository,
 )
-from app.modules.catalog.ports.inbound import KindConnectionDTO, KindDTO, KindPage
+from app.modules.catalog.ports.inbound import (
+    KindConnectionDTO,
+    KindDTO,
+    KindPage,
+    KindParentDTO,
+)
 
 MAX_PAGE = 500
 
@@ -144,7 +149,11 @@ class KindQueries:
             required_attrs=record.required_attrs,
             defaults=record.defaults,
             ui_hints=record.ui_hints,
-            allowed_parents=record.parents,
+            allowed_parents=[parent.kind for parent in record.parents],
+            parents=[
+                KindParentDTO(kind=parent.kind, via=parent.via, required=parent.required)
+                for parent in record.parents
+            ],
             companions=record.companions,
             connections=[
                 KindConnectionDTO(

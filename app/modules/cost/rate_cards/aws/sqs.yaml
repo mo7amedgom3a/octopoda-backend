@@ -1,0 +1,19 @@
+# Amazon SQS requests (64 KB chunks). The 1M always-free requests are applied by the handler.
+provider: aws
+serviceCode: AWSQueueService
+sourceUrl: https://aws.amazon.com/sqs/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: requests.standard
+    unit: Requests
+    tiers:
+      - {start: 0, end: 100000000000, rate: 0.0000004}
+      - {start: 100000000000, end: 200000000000, rate: 0.0000003}
+      - {start: 200000000000, rate: 0.00000024}
+  - code: requests.fifo
+    unit: Requests
+    tiers:
+      - {start: 0, end: 100000000000, rate: 0.0000005}
+      - {start: 100000000000, end: 200000000000, rate: 0.0000004}
+      - {start: 200000000000, rate: 0.00000035}

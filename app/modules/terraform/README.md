@@ -1,12 +1,11 @@
 # `terraform` module
 
-> **Status: scaffold.** Registered as the `terraform` context. The importer, exporter,
-> sanitizer and workflow files are docstring stubs; `templates/` is empty. This README is the
-> design contract.
+> **Status: implemented (29 Nov 2026).** Import (P4), HCL rendering (Phase B) and export jobs
+> (Phase C) are live: 6 routes, 67 tests, no migration. See [PLAN.md](PLAN.md) for the decisions and
+> the delivery evidence.
 
 > **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
-> documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,
-> services and routes are still stubs.
+> documents), ORM rows and mappers; see [Data ownership](#data-ownership).
 
 Owns the **Terraform/OpenTofu bridge**: import an existing repository/plan into warehouse
 components and connections, and export a deterministic HCL module from a version. No AI in
@@ -134,41 +133,48 @@ Rules:
 
 | Path | Purpose | Status |
 | --- | --- | --- |
-| `module.py` | `ModuleSpec` (workflows not registered yet) | wired |
-| `api/router.py` | Empty router | empty |
-| `api/schemas.py` | Import/export request/response | stub |
-| `application/services.py` | Start/status import/export | stub |
-| `application/importer.py` | plan/source → mapped graph ops | stub |
-| `application/exporter.py` | graph → HCL | stub |
-| `application/sanitizer.py` | redaction | stub |
-| `application/commands.py`, `queries.py`, `dto.py` | Intents/reads/outputs | stub |
+| `module.py` | `ModuleSpec`: router + both workflows/activities | wired |
+| `api/router.py` | 6 routes (imports, logs, exports, artifact) | implemented |
+| `api/schemas.py` | request/response models (OpenAPI) | implemented |
+| `application/services.py` | `ImportService`, `ExportService` (create/read/logs/enqueue) | implemented |
+| `application/runner.py` | `run_import`: sanitize → map → propose | implemented |
+| `application/export_runner.py` | `run_export`: render → validate → zip → store | implemented |
+| `application/importer.py` | plan.json → components/edges (pure) | implemented |
+| `application/sanitizer.py` | sensitive flags + key names + ARN account ids (pure) | implemented |
+| `application/hcl.py` | deterministic HCL writer (pure) | implemented |
+| `application/exporter.py` | version snapshot → HCL module (pure) | implemented |
+| `application/validation.py` | `terraform fmt` (+ init/validate when configured) | implemented |
+| `application/archive.py` | deterministic zip | implemented |
+| `application/dto.py`, `policy.py`, `errors.py` | outputs, authorization, API errors | implemented |
 | `domain/entities.py` | jobs, source refs, reports | implemented |
 | `domain/value_objects.py` | address, hash, formats | implemented |
-| `ports/inbound.py` | Import/export facade | stub |
-| `ports/outbound.py` | Warehouse/catalog/versions/storage/sync | stub |
-| `infrastructure/` | Job persistence, artifact store | stub |
-| `workflows/` | Import/export workflows + activities | stub |
-| `templates/` | HCL templates (empty) | stub; see [README](templates/README.md) |
-| `adapters/` | Catalog/warehouse/versions/sync adapters | empty |
+| `domain/repositories.py` | job repository Protocols | implemented |
+| `ports/inbound.py` | `TerraformPort.render` + DTOs (for `evidence`) | implemented |
+| `ports/outbound.py` | catalog/warehouse/versions/artifact ports | implemented |
+| `infrastructure/` | job repositories, R2/S3/local artifact store | implemented |
+| `workflows/` | `ImportPlanWorkflow`, `ExportModuleWorkflow` + activities | implemented |
+| `templates/` | module scaffold contract (no per-kind templates) | see [README](templates/README.md) |
+| `adapters/` | catalog, warehouse, versions adapters | implemented |
 
-## Public contract (target)
+## Public contract
 
 ```python
-class TerraformFacade(Protocol):
-    async def start_import(self, cmd: StartImport) -> ImportJobDTO: ...
-    async def get_import(self, job_id: str) -> ImportJobDTO: ...
-    async def start_export(self, cmd: StartExport) -> ExportJobDTO: ...
-    async def get_export(self, job_id: str) -> ExportJobDTO: ...
+class TerraformPort(Protocol):
+    async def render(
+        self, org_id: UUID, architecture_id: UUID, version_id: UUID, *, target: str = "terraform"
+    ) -> HclModuleDTO | None: ...
 ```
 
-Outbound ports:
+Other consumers (`evidence`) call `render` to get the HCL bytes for a scan; the export job
+adds validation, the zip and the artifact URL on top.
 
-- `WarehouseProposalPort` — submit a proposal with ops/diff.
-- `CatalogPort` — kind mapping, defaults, parent/connection rules.
-- `VersionsPort` — read a version snapshot for export.
-- `ProjectsPort` — scope/repo metadata.
-- `ArtifactStorePort` — write import reports/export zips; signed URLs.
-- `SyncPort` — record adapter attempt/health.
+Outbound ports (`ports/outbound.py`):
+
+- `WarehouseProposals` — head revision, propose, proposal lookup by change set.
+- `CatalogKinds` — parent `via`, companions, allowed intents/actions/compiles, JSON Schema.
+- `VersionSnapshots` — a version with its immutable revision documents.
+- `ArtifactStore` — put/get objects, presigned URL.
+- `JobLogs` — the import progress log (outbox rows).
 
 ## Use cases and business rules
 
@@ -191,17 +197,17 @@ Outbound ports:
 10. **Validate** — run `fmt`/`init -backend=false`/`validate` in the sandbox; if unavailable in
     CI, the export is marked unvalidated (not silently successful).
 
-## Planned API
+## API
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/v1/orgs/{orgId}/projects/{projectId}/imports` | Start import (upload or CI) |
-| `GET` | `/v1/imports/{importId}` | Status + report + unmapped |
-| `GET` | `/v1/imports/{importId}/logs?cursor=` | Job logs |
-| `POST` | `/v1/orgs/{orgId}/architectures/{a}/versions/{v}/exports` | Start export |
-| `GET` | `/v1/exports/{exportId}` | Status + signed artifact URL |
+| `POST` | `/v1/projects/{project}/imports` | Start import (multipart `file` + `architecture`, `Idempotency-Key`) |
+| `GET` | `/v1/imports/{import}` | Status + report + unmapped + proposal id |
+| `GET` | `/v1/imports/{import}/logs?cursor=` | Progress log (`job.progress` outbox rows) |
+| `POST` | `/v1/architectures/{a}/versions/{v}/exports` | Start export (`Idempotency-Key`, `{target}`) |
+| `GET` | `/v1/exports/{export}` | Status + `bundleHash` + diagnostics + `downloadUrl` |
+| `GET` | `/v1/exports/{export}/artifact` | The module zip |
 
-The exact paths are in [API/data structures](../../../../docs/product_context/api-data-structure.md).
 Long jobs return `202` + a job resource; progress over WebSocket (`job.progress`).
 
 ## Events and workflows
@@ -275,21 +281,23 @@ enforce every rule. Design: [data model](../../../docs/data-model.md); columns:
 - Partial/unknown import: report coverage; no data loss.
 - Tenant isolation for jobs/artifacts; signed URL expiry.
 
-## Open questions / next steps
+## Resolved questions
 
-1. **Importer input:** `plan.json` only vs HCL source parsing. Plan is more reliable for values;
-   source is better for file/line/source refs. MVP likely plan + optional source map.
-2. **Terraform vs OpenTofu:** generated HCL must work with both; validation uses pinned
-   OpenTofu. Decide supported versions.
-3. **Sandbox runtime** (D11): where `init/validate/plan` runs; no cloud creds, egress limited.
-4. **State handling:** no remote state in MVP; `plan.json` supplies values. Confirm.
-5. **Mapping confidence:** when parent/edge inference is ambiguous, leave at root + warning vs
-   best guess. Prefer explicit warnings.
-6. **Export granularity:** one module per architecture vs provider/resource files. Product
-   examples use modules; decide and template accordingly.
-7. **`moved` blocks:** require a source map/history of handles; define rename detection rules.
-8. **Import report storage:** table vs artifact JSON; both may be needed for query/UI.
-9. **CloudFormation** is post-MVP; do not leak CFN assumptions into the domain.
+1. **Importer input:** `plan.json` only; HCL source positions stay `null` (`sourceRefs` carry the
+   address). File/line needs an HCL parser — deferred.
+2. **Terraform vs OpenTofu:** the syntax is identical; `target` accepts both, validation uses the
+   `terraform` CLI (or a configured OpenTofu binary with the same flags).
+3. **Sandbox runtime:** the job validates in-process with `fmt` (offline) and with `init`/`validate`
+   when `TERRAFORM_PLUGIN_DIR` points at an installable provider cache.
+4. **State handling:** none; the uploaded sanitized plan is the source of values.
+5. **Mapping confidence:** ambiguous companions stay top-level; unmatched edges warn.
+6. **Export granularity:** one file per kind (`lambda_function.tf`, `vpc.tf`, …) + `versions.tf`,
+   `variables.tf`, `moved.tf`; deterministic and reviewable.
+7. **`moved` blocks:** derived from the parent version by subject id.
+8. **Import report:** fields on `terraform.import_jobs` (coverage/unmapped/redaction count), no new
+   table; the progress log is the outbox.
+9. **CloudFormation** is post-MVP and absent from the domain.
+10. **Edge compilation:** code table keyed by `compiles` until the catalog fills `injects`.
 
 ## Related
 

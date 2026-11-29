@@ -134,6 +134,14 @@ def test_schema_includes_inputs_and_excludes_computed_and_deprecated() -> None:
     assert properties["tags"] == {"type": "object", "additionalProperties": {"type": "string"}}
 
 
+def test_blocks_are_annotated_for_hcl_rendering() -> None:
+    """A schema consumer must be able to tell `environment { ... }` from `tags = {...}`."""
+    schema = build_config_schema(KIND)
+    assert schema["properties"]["ingress"]["x-tf-block"] == "set"
+    assert schema["properties"]["config"]["x-tf-block"] == "list"
+    assert "x-tf-block" not in schema["properties"]["tags"]
+
+
 def test_nested_blocks_become_arrays_with_bounds() -> None:
     schema = build_config_schema(KIND)
     ingress = schema["properties"]["ingress"]

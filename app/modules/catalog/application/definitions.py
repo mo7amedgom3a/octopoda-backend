@@ -105,6 +105,13 @@ class TerraformSpec(DefinitionDocument):
 class ResourceDefinition(DefinitionDocument):
     api_version: Literal["octopoda.io/v1alpha1"]
     kind: Literal["ResourceDefinition"]
+    #: A synthetic kind has no generated provider snapshot: its schema is declared here (free-form
+    #: for ``generic``), it is excluded from the "every kind needs a snapshot" check and it is never
+    #: rendered back to HCL. See ``definitions/aws/generic.yaml``.
+    synthetic: bool = False
+    #: Overrides ``catalog.roles`` (which comes from ``catalog/aws/kinds.yaml``, the fetch list);
+    #: synthetic kinds are not fetched, so they declare their role here.
+    role: Literal["primary", "attachment", "policy", "helper"] | None = None
     metadata: Metadata
     placement: Placement = Field(default_factory=Placement)
     ui: Ui = Field(default_factory=Ui)

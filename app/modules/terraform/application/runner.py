@@ -1,0 +1,240 @@
+"""The import job body: one callable used by the Temporal activity and by the in-process task.
+
+Why one function and two callers: the API starts a durable workflow when a Temporal client is
+attached, and otherwise runs the very same steps in a background task. The activity and the task
+therefore cannot drift.
+
+Each step is committed before the next one starts (the job is a record on its own, not a request),
+and every step writes a ``job.progress`` outbox row so the UI sees progress over the socket.
+"""
+
+import asyncio
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db.session import session_scope
+from app.core.ids import IdPrefix, encode
+from app.modules.terraform.application.dto import ImportPlan, SanitizedPlan
+from app.modules.terraform.application.importer import build_import
+from app.modules.terraform.application.sanitizer import sanitize_plan
+from app.modules.terraform.domain.entities import ImportJob
+from app.modules.terraform.domain.repositories import ImportJobRepository
+from app.modules.terraform.domain.value_objects import JobStatus
+from app.modules.terraform.ports.outbound import (
+    ArtifactStore,
+    CatalogKinds,
+    ProposalRefDTO,
+    WarehouseProposals,
+)
+from app.shared.authz import ActorContext, Scope
+from app.shared.clock import utcnow
+
+#: Step → percent, mirrored by the UI and the plan (P4-11).
+PROGRESS = {"sanitize": 20, "map": 60, "propose": 90, "done": 100}
+
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+JobsFactory = Callable[[AsyncSession], ImportJobRepository]
+KindsFactory = Callable[[AsyncSession], CatalogKinds]
+WarehouseFactory = Callable[[AsyncSession], WarehouseProposals]
+
+#: Keep strong references so an in-process task is never garbage-collected mid-run.
+_TASKS: set[asyncio.Task[None]] = set()
+
+
+class ImportJobError(Exception):
+    """A job failure with a stable code (stored on the job, never raised to a client)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class ImportRunner:
+    def __init__(
+        self,
+        *,
+        kinds: KindsFactory,
+        warehouse: WarehouseFactory,
+        jobs: JobsFactory,
+        artifacts: ArtifactStore,
+        sessions: SessionFactory = session_scope,
+    ) -> None:
+        self._jobs = jobs
+        self._kinds = kinds
+        self._warehouse = warehouse
+        self._artifacts = artifacts
+        self._sessions = sessions
+
+    async def run(self, job_id: UUID, *, document: dict[str, Any] | None = None) -> None:
+        """Run one job to a terminal state; failures are recorded, never raised to the caller."""
+        try:
+            async with self._sessions() as session:
+                await self._execute(session, job_id, document)
+        except Exception as exc:  # noqa: BLE001 - a failed job must stay visible, not vanish
+            await self._record_failure(job_id, exc)
+
+    # --- steps ---------------------------------------------------------------------------------
+
+    async def _execute(self, session: AsyncSession, job_id: UUID, document: dict[str, Any] | None) -> None:
+        jobs = self._jobs(session)
+        job = await jobs.get(job_id)
+        if job is None or job.status in {JobStatus.SUCCEEDED, JobStatus.QUARANTINED}:
+            return
+
+        plan = document
+        if plan is None and job.plan_uri is not None:
+            plan = await self._artifacts.read_json(job.plan_uri)
+        if plan is None:
+            raise ImportJobError("OCTO_TF_422_PLAN", "the uploaded plan is no longer available")
+
+        sanitized = sanitize_plan(plan)
+        if sanitized.leak is not None:
+            await self._quarantine(jobs, session, job, sanitized.leak)
+            return
+
+        job.status = JobStatus.RUNNING
+        job.started_at = utcnow()
+        job.redaction_count = sanitized.count
+        await jobs.update(job)
+        await jobs.write_progress(job, step="sanitize", percent=PROGRESS["sanitize"])
+        await session.commit()
+
+        result = await self._map(session, jobs, job, sanitized)
+        await jobs.write_progress(job, step="propose", percent=PROGRESS["propose"])
+        await session.commit()
+
+        reference = await self._propose(session, job, result)
+        job.coverage = result.coverage
+        job.unmapped = result.unmapped
+        job.redaction_count = sanitized.count
+        job.change_set_id = reference.change_set_id if reference is not None else None
+        job.status = JobStatus.SUCCEEDED
+        job.finished_at = utcnow()
+        await jobs.update(job)
+        await jobs.write_progress(job, step="done", percent=PROGRESS["done"])
+        await jobs.write_event(
+            job,
+            "import.completed",
+            {
+                "jobId": _public(job.id),
+                "changeSetId": _public_change_set(job.change_set_id),
+                "proposalId": _public_proposal(reference),
+                "coverage": result.coverage.model_dump(),
+            },
+        )
+        await session.commit()
+
+    async def _map(
+        self,
+        session: AsyncSession,
+        jobs: ImportJobRepository,
+        job: ImportJob,
+        sanitized: SanitizedPlan,
+    ) -> ImportPlan:
+        changes = sanitized.document.get("resource_changes")
+        types = {
+            str(change.get("type"))
+            for change in changes or []
+            if isinstance(change, dict) and change.get("type")
+        }
+        rules = await self._kinds(session).many(types)
+        result = build_import(sanitized.document, rules, redacted=sanitized.redacted)
+        await jobs.write_progress(job, step="map", percent=PROGRESS["map"])
+        return result
+
+    async def _propose(self, session: AsyncSession, job: ImportJob, result: ImportPlan) -> ProposalRefDTO:
+        warehouse = self._warehouse(session)
+        base_revision = await warehouse.head_revision(job.org_id, job.architecture_id)
+        if base_revision is None:
+            raise ImportJobError("OCTO_TF_404_NOT_FOUND", "the architecture no longer exists")
+        if not result.ops:
+            raise ImportJobError("OCTO_TF_422_PLAN", "the plan contains no importable resources")
+        reference = await warehouse.propose(
+            _actor(job),
+            job.org_id,
+            job.architecture_id,
+            base_revision=base_revision,
+            title=f"Import {len(result.components)} components from Terraform",
+            rationale=(
+                f"{result.coverage.supported} supported, {result.coverage.generic} generic, "
+                f"{result.coverage.total} resources"
+            ),
+            ops=result.ops,
+        )
+        if reference is None:
+            raise ImportJobError("OCTO_TF_404_NOT_FOUND", "the architecture no longer exists")
+        return reference
+
+    # --- terminal states -----------------------------------------------------------------------
+
+    async def _quarantine(
+        self,
+        jobs: ImportJobRepository,
+        session: AsyncSession,
+        job: ImportJob,
+        leak: str,
+    ) -> None:
+        job.status = JobStatus.QUARANTINED
+        job.error = {"code": "OCTO_TF_422_QUARANTINED", "message": f"credential pattern survived: {leak}"}
+        job.finished_at = utcnow()
+        await jobs.update(job)
+        await jobs.write_event(
+            job, "import.failed", {"jobId": _public(job.id), "code": "OCTO_TF_422_QUARANTINED"}
+        )
+        await session.commit()
+
+    async def _record_failure(self, job_id: UUID, exc: Exception) -> None:
+        code = exc.code if isinstance(exc, ImportJobError) else "OCTO_TF_500_IMPORT"
+        message = str(exc) or exc.__class__.__name__
+        async with self._sessions() as session:
+            jobs = self._jobs(session)
+            job = await jobs.get(job_id)
+            if job is None:
+                return
+            job.status = JobStatus.FAILED
+            job.error = {"code": code, "message": message[:2000]}
+            job.finished_at = utcnow()
+            await jobs.update(job)
+            await jobs.write_event(job, "import.failed", {"jobId": _public(job.id), "code": code})
+            await session.commit()
+
+
+def start_in_process(runner: ImportRunner, job_id: UUID, *, document: dict[str, Any]) -> None:
+    """Schedule the in-process fallback and keep a reference until it finishes."""
+    task = asyncio.create_task(runner.run(job_id, document=document), name=f"import-{job_id}")
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+
+
+def _actor(job: ImportJob) -> ActorContext:
+    """The requester, with the propose capability the job needs (no role, token-style scopes)."""
+    return ActorContext(
+        actor=job.requested_by,
+        org_id=job.org_id,
+        org_slug="",
+        role=None,
+        scopes=frozenset({Scope.ARCH_PROPOSE.value, Scope.ARCH_READ.value}),
+        project_ids=None,
+        token_id=None,
+    )
+
+
+def _public(job_id: UUID) -> str:
+    return encode(IdPrefix.IMPORT, job_id)
+
+
+def _public_change_set(change_set_id: UUID | None) -> str | None:
+    return None if change_set_id is None else encode(IdPrefix.CHANGE_SET, change_set_id)
+
+
+def _public_proposal(reference: object) -> str | None:
+    proposal_id = getattr(reference, "proposal_id", None)
+    return None if proposal_id is None else encode(IdPrefix.PROPOSAL, proposal_id)
+
+
+__all__ = ["PROGRESS", "ImportJobError", "ImportRunner", "start_in_process"]

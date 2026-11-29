@@ -178,9 +178,8 @@ make seed-catalog       # offline, DB: idempotent upsert; fails before writing o
   carries the fields we care about. CloudFormation `createOnlyProperties` is a possible enrichment.
 - **Docs parsing is best-effort.** Only defaults and scalar enums are extracted, top-level only;
   curated YAML always wins. Nested defaults are not parsed.
-- **No `cost`/`policy` sections yet.** The original sketch had them; they have no columns the
-  catalog owns (`price_*` and `policy_rules` belong to the evidence/cost work). Add them when that
-  module lands, not before.
+- **No `cost`/`policy` sections.** Pricing lives in the `cost` module (its own rate cards and
+  `cost.skus`, keyed by the same Terraform type keys); `policy_rules` belong to the evidence work.
 - **`schema.extra` is for genuine product fields** (`subnet.tier`). Every synthetic property is
   marked `x-octopoda: {synthetic: true}` and must be excluded by import/export.
 

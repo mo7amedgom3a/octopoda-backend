@@ -116,10 +116,16 @@ class ComponentDraft(Document):
     kind: str  # resource type key, e.g. 'aws_lambda_function' (D1)
     canonical_kind: str | None = None
     parent_id: UUID | str | None = None  # a real id or a temp id within the change set
+    #: The component that owns this one as a companion (08 §3.2: Lambda → its role, log group, …).
+    #: A real id or a temp id within the change set; the owner's catalog kind must list this kind.
+    owned_by_id: UUID | str | None = None
     overrides: dict[str, Any] = {}
     tags: dict[str, str] = {}
     ownership: Ownership | None = None
     source_refs: list[SourceRef] = []
+    #: Provider-specific data kept verbatim (an import's unknown fields, I10). Never validated
+    #: against the kind schema; the exporter decides whether it can render them.
+    extensions: dict[str, Any] = {}
 
 
 class ConnectionDraft(Document):

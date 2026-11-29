@@ -119,6 +119,11 @@ to a staging object), the change set ID, actor, decision record and commit SHA. 
 
 Outbound ports: `ObjectStorePort` (S3), `ProjectsScopePort`, `AuditPort`.
 
+**Also exposed (P6):** `VersionSnapshots.snapshot(org, arch, version)` returns the version plus the
+immutable component/connection documents it points at. The terraform exporter uses it; the method
+performs the tenancy check itself because the caller (the composition root) has already authorized
+the request.
+
 ## Use cases and business rules
 
 1. **Create version**

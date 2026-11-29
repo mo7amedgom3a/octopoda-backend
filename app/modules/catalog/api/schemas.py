@@ -73,10 +73,19 @@ class KindSummaryOut(ApiModel):
     color: dict[str, str] | None = None
 
 
+class KindParentOut(ApiModel):
+    """An allowed parent and the child attribute that references it (``via``)."""
+
+    kind: str
+    via: str | None = None
+    required: bool = False
+
+
 class KindOut(KindSummaryOut):
     defaults: dict[str, Any]
     ui_hints: dict[str, Any]
     allowed_parents: list[str]
+    parents: list[KindParentOut]
     companions: list[str]
     connections: list[KindConnectionOut]
     json_schema: dict[str, Any] | None

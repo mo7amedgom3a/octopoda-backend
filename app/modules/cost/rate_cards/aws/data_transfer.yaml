@@ -1,0 +1,19 @@
+# Data transfer. Internet egress tiers are by monthly aggregate and apply *beyond* the global
+# 100 GB/month free tier (the engine subtracts that allowance). Inter-AZ is charged per GB in
+# *each* direction.
+provider: aws
+serviceCode: AWSDataTransfer
+sourceUrl: https://aws.amazon.com/ec2/pricing/on-demand/#Data_Transfer
+effectiveDate: 2026-11-25
+regions: [us-east-1, us-west-2]
+skus:
+  - code: internet.out
+    unit: GB
+    tiers:
+      - {start: 0, end: 10240, rate: 0.09}
+      - {start: 10240, end: 51200, rate: 0.085}
+      - {start: 51200, end: 153600, rate: 0.07}
+      - {start: 153600, rate: 0.05}
+  - code: inter_az
+    unit: GB
+    rate: 0.01

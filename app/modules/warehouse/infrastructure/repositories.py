@@ -379,6 +379,15 @@ class SqlProposalRepository:
         row = await self._session.scalar(sa.select(ProposalRow).where(ProposalRow.id == proposal_id).limit(1))
         return to_entity(Proposal, row) if row is not None else None
 
+    async def get_by_change_set(self, org_id: UUID, change_set_id: UUID) -> Proposal | None:
+        row = await self._session.scalar(
+            sa.select(ProposalRow)
+            .where(ProposalRow.org_id == org_id, ProposalRow.change_set_id == change_set_id)
+            .order_by(ProposalRow.created_at)
+            .limit(1)
+        )
+        return to_entity(Proposal, row) if row is not None else None
+
     async def insert(self, proposal: Proposal) -> Proposal:
         self._session.add(to_row(proposal, ProposalRow))
         await self._session.flush()

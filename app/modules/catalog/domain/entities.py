@@ -5,7 +5,6 @@ Adding a cloud is a data load, not a schema change.
 """
 
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -208,27 +207,7 @@ class RegionAvailability(Record):
     checked_at: datetime
 
 
-# --- pricing and policy ----------------------------------------------------------------------
-
-
-class PriceDimension(Entity):
-    resource_type_id: UUID
-    dimension: str  # 'requests', 'gb_seconds', 'instance_hours'
-    unit: str
-    usage_formula: dict[str, Any] | None = None
-    sku_filter: dict[str, Any]
-
-
-class Price(Record):
-    provider_id: str
-    sku: str
-    tier_start: Decimal = Decimal(0)
-    effective_from: date
-    region_code: str | None = None
-    dimension_id: UUID | None = None
-    unit: str
-    price_micros: int  # USD millionths per unit
-    effective_to: date | None = None
+# --- policy ----------------------------------------------------------------------------
 
 
 class PolicyRule(Record):

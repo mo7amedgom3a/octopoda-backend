@@ -203,7 +203,9 @@ def _port(session: AsyncSession) -> WarehousePort:
         projects=SqlProjectRepository(session),
         architectures=SqlArchitectureRepository(session),
     )
-    return WarehouseQueries(graph, validator, service, ProjectsScopeAdapter(projects))
+    return WarehouseQueries(
+        graph, validator, service, ProjectsScopeAdapter(projects), SqlProposalRepository(session)
+    )
 
 
 def _actor(tenant: dict[str, Any]) -> ActorContext:

@@ -20,6 +20,7 @@ from tests.unit.warehouse_factories import (
     BUCKET,
     LAMBDA,
     ORG_ID,
+    ROLE,
     SUBNET,
     VPC,
     component,
@@ -78,6 +79,28 @@ def test_temp_id_parent_is_resolved() -> None:
 
     assert subnet.parent_id == vpc.id
     assert api.parent_id == subnet.id
+
+
+def test_temp_id_owner_is_resolved() -> None:
+    plan = _plan(
+        ops(
+            {
+                "op": "component.add",
+                "component": {
+                    "tempId": "fn",
+                    "handle": "orders",
+                    "kind": LAMBDA,
+                    "overrides": {"function_name": "orders", "role": "x"},
+                },
+            },
+            {"op": "component.add", "component": {"handle": "orders-role", "kind": ROLE, "ownedById": "fn"}},
+        )
+    )
+
+    fn = next(item for item in plan.components.values() if item.handle == "orders")
+    role = next(item for item in plan.components.values() if item.handle == "orders-role")
+    assert role.owned_by_id == fn.id
+    assert content_document(role)["ownedById"] == str(fn.id)
 
 
 def test_id_map_keys_components_and_connections() -> None:

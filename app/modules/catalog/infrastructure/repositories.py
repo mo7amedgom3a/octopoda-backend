@@ -15,6 +15,7 @@ from app.modules.catalog.domain.repositories import (
     IconWithVariants,
     KindConnectionRecord,
     KindFilter,
+    KindParentRecord,
     KindRecord,
 )
 from app.modules.catalog.infrastructure.models import (
@@ -212,17 +213,18 @@ class SqlKindRepository:
             connections=await self._connections(type_id),
         )
 
-    async def _parents(self, type_id: UUID) -> list[str]:
+    async def _parents(self, type_id: UUID) -> list[KindParentRecord]:
         rules = ContainmentRuleRow.__table__
         parent = ResourceTypeRow.__table__.alias("parent")
         stmt = (
-            sa.select(parent.c.type_key)
+            sa.select(parent.c.type_key, rules.c.via_attribute, rules.c.required)
             .select_from(rules)
             .join(parent, parent.c.id == rules.c.parent_type_id)
             .where(rules.c.child_type_id == type_id)
-            .order_by(parent.c.type_key)
+            .order_by(parent.c.type_key, rules.c.via_attribute)
         )
-        return list((await self._session.scalars(stmt)).all())
+        rows = (await self._session.execute(stmt)).all()
+        return [KindParentRecord(kind=row[0], via=row[1], required=bool(row[2])) for row in rows]
 
     async def _companions(self, type_id: UUID) -> list[str]:
         rules = CompanionRuleRow.__table__

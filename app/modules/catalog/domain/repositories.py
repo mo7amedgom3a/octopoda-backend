@@ -49,6 +49,13 @@ class KindConnectionRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class KindParentRecord:
+    kind: str
+    via: str | None
+    required: bool
+
+
+@dataclass(frozen=True, slots=True)
 class KindRecord:
     """One resource kind with its current schema version. Relations are filled by ``get``."""
 
@@ -70,7 +77,7 @@ class KindRecord:
     json_schema: dict[str, Any] | None
     schema_hash: str | None
     icon_key: str | None
-    parents: list[str] = field(default_factory=list)
+    parents: list[KindParentRecord] = field(default_factory=list)
     companions: list[str] = field(default_factory=list)
     connections: list[KindConnectionRecord] = field(default_factory=list)
 

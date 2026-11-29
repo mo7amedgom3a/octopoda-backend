@@ -7,8 +7,9 @@
 | --- | --- | --- |
 | `agents` | agents | `knowledge_chunks`, `messages`, `runs`, `sessions`, `tool_calls` |
 | `audit` | audit | `events` |
-| `catalog` | catalog | `canonical_attributes`, `canonical_categories`, `canonical_kind_attributes`, `canonical_kinds`, `category_mappings`, `companion_rules`, `connection_implementations`, `connection_rules`, `containment_rules`, `icon_variants`, `icons`, `kind_mappings`, `policy_rules`, `price_dimensions`, `prices`, `provider_categories`, `providers`, `region_availability`, `regions`, `resource_attributes`, `resource_schema_versions`, `resource_types`, `scope_levels`, `services` |
+| `catalog` | catalog | `canonical_attributes`, `canonical_categories`, `canonical_kind_attributes`, `canonical_kinds`, `category_mappings`, `companion_rules`, `connection_implementations`, `connection_rules`, `containment_rules`, `icon_variants`, `icons`, `kind_mappings`, `policy_rules`, `provider_categories`, `providers`, `region_availability`, `regions`, `resource_attributes`, `resource_schema_versions`, `resource_types`, `scope_levels`, `services` |
 | `core` | core (shared kernel) | `idempotency_keys`, `outbox_events` |
+| `cost` | cost | `price_sources`, `skus` |
 | `evidence` | evidence | `cost_estimates`, `cost_lines`, `evidence`, `evidence_targets`, `finding_waivers`, `findings`, `run_steps`, `runs` |
 | `git` | git_integration | `ci_syncs`, `pr_comments`, `pull_requests`, `repositories`, `webhook_deliveries` |
 | `identity` | identity | `api_tokens`, `entitlements`, `invitations`, `memberships`, `organizations`, `users` |
@@ -301,35 +302,6 @@ Indexes: index `(resource_type_id)`
 
 Indexes: index `(tool)`
 
-#### `catalog.price_dimensions`
-
-| Column | Type | Null | Notes |
-| --- | --- | --- | --- |
-| `id` | uuid | no | PK |
-| `resource_type_id` | uuid | no |  |
-| `dimension` | varchar(64) | no |  |
-| `unit` | varchar(32) | no |  |
-| `usage_formula` | jsonb | yes |  |
-| `sku_filter` | jsonb | no |  |
-
-Indexes: index `(resource_type_id)`
-
-#### `catalog.prices`
-
-| Column | Type | Null | Notes |
-| --- | --- | --- | --- |
-| `provider_id` | varchar(16) | no | PK |
-| `sku` | varchar(128) | no | PK |
-| `tier_start` | numeric | no | PK |
-| `effective_from` | date | no | PK |
-| `region_code` | varchar(32) | yes |  |
-| `dimension_id` | uuid | yes |  |
-| `unit` | varchar(32) | no |  |
-| `price_micros` | bigint | no |  |
-| `effective_to` | date | yes |  |
-
-Indexes: index `(dimension_id, region_code)`
-
 #### `catalog.provider_categories`
 
 | Column | Type | Null | Notes |
@@ -380,7 +352,7 @@ Indexes: unique `(provider_id, slug)`
 | `resource_type_id` | uuid | no | PK |
 | `path` | text | no | PK |
 | `value_type` | text (enum) | no |  |
-| `default_value` | jsonb | no |  |
+| `default_value` | jsonb | yes |  |
 | `sensitive` | boolean | no |  |
 | `forces_replacement` | boolean | no |  |
 | `canonical_attribute_id` | varchar(64) | yes |  |
@@ -487,6 +459,47 @@ Indexes: index `(expires_at)` · unique `(org_id, scope, key)`
 | `last_error` | text | yes |  |
 
 Indexes: index `(aggregate_type, aggregate_id)` · index `(occurred_at)` (where published_at IS NULL) · index `(org_id, occurred_at)`
+
+## `cost`
+
+#### `cost.price_sources`
+
+| Column | Type | Null | Notes |
+| --- | --- | --- | --- |
+| `id` | uuid | no | PK |
+| `provider` | text (enum) | no |  |
+| `kind` | text (enum) | no |  |
+| `name` | varchar(255) | no |  |
+| `source_url` | text | yes |  |
+| `effective_date` | date | no |  |
+| `checksum` | varchar(64) | no |  |
+| `sku_count` | integer | no |  |
+| `fetched_at` | timestamp with time zone | no |  |
+| `created_at` | timestamp with time zone | no |  |
+| `updated_at` | timestamp with time zone | no |  |
+
+Indexes: unique `(provider, kind, name)`
+
+#### `cost.skus`
+
+| Column | Type | Null | Notes |
+| --- | --- | --- | --- |
+| `id` | uuid | no | PK |
+| `provider` | text (enum) | no |  |
+| `service_code` | varchar(64) | no |  |
+| `region` | varchar(32) | no |  |
+| `sku_code` | varchar(128) | no |  |
+| `purchase_option` | text (enum) | no |  |
+| `billing_unit` | varchar(32) | no |  |
+| `attributes` | jsonb | no |  |
+| `tiers` | jsonb | no |  |
+| `currency` | varchar(3) | no |  |
+| `source` | text (enum) | no |  |
+| `effective_date` | date | no |  |
+| `created_at` | timestamp with time zone | no |  |
+| `updated_at` | timestamp with time zone | no |  |
+
+Indexes: index `(attributes)` (using gin) · index `(provider, region)` · unique `(provider, service_code, region, sku_code, purchase_option)`
 
 ## `evidence`
 

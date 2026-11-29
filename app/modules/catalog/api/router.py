@@ -12,6 +12,7 @@ from app.modules.catalog.api.schemas import (
     KindConnectionOut,
     KindOut,
     KindPageOut,
+    KindParentOut,
     KindSummaryOut,
 )
 from app.modules.catalog.application.queries import MAX_KIND_PAGE, MAX_PAGE, IconQueries, KindQueries
@@ -136,6 +137,10 @@ def _detail(kind: KindDTO) -> KindOut:
         defaults=kind.defaults,
         ui_hints=kind.ui_hints,
         allowed_parents=kind.allowed_parents,
+        parents=[
+            KindParentOut(kind=parent.kind, via=parent.via, required=parent.required)
+            for parent in kind.parents
+        ],
         companions=kind.companions,
         connections=[
             KindConnectionOut(

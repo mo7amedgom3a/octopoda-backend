@@ -1,0 +1,22 @@
+# AWS Lambda, on-demand. Requests are flat; GB-seconds are tiered by monthly aggregate.
+provider: aws
+serviceCode: AWSLambda
+sourceUrl: https://aws.amazon.com/lambda/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: requests
+    unit: Requests
+    rate: 0.0000002
+  - code: compute.x86_64
+    unit: GB-Second
+    tiers:
+      - {start: 0, end: 6000000000, rate: 0.0000166667}
+      - {start: 6000000000, end: 15000000000, rate: 0.000015}
+      - {start: 15000000000, rate: 0.0000133334}
+  - code: compute.arm64
+    unit: GB-Second
+    tiers:
+      - {start: 0, end: 7500000000, rate: 0.0000133334}
+      - {start: 7500000000, end: 18750000000, rate: 0.0000120001}
+      - {start: 18750000000, rate: 0.0000106667}

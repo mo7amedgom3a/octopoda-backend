@@ -32,7 +32,7 @@ Product references: [EV-1…EV-5](../../../../docs/product_context/06-prd-v3.md)
   - Trivy (vulnerabilities/misconfig),
   - TFLint (linting),
   - OPA/Conftest (org policy),
-  - Infracost (cost estimate).
+  - cost estimate from Octopoda's in-house engine (`cost` module; no Infracost).
 - Normalize each tool’s output into a **stable evidence schema**: tool, rule ID, severity,
   title, target refs, message, frameworks, payload, observed time.
 - Map findings to **component/edge IDs**; keep unmapped findings as architecture-level.
@@ -58,7 +58,8 @@ Product references: [EV-1…EV-5](../../../../docs/product_context/06-prd-v3.md)
   (Docker/gVisor later) is infrastructure.
 - **Does not own policy authoring.** Policy rules may come from the catalog or an org pack;
   evaluation is a tool/activity.
-- **Does not own cost pricing data.** Infracost computes; the module stores estimates.
+- **Does not own cost pricing data or the cost engine.** The `cost` module prices services and
+  hidden costs from its own SKU catalog; evidence stores estimate snapshots per version.
 - **Does not modify source repositories or push fixes.** A fix becomes a proposal/PR elsewhere.
 - **Does not store secrets or raw sensitive plan values.** Sanitization happens in `terraform`;
   evidence stores only normalized findings/artifacts with safe fields.
@@ -173,7 +174,7 @@ HCL), `ArtifactStorePort`, `SyncPort`, `AuditPort`.
 | Trivy | `CRITICAL/HIGH/MEDIUM/LOW/UNKNOWN` | unknown → `info` |
 | TFLint | `ERROR/WARNING/NOTICE` | error → `high`, warning → `medium`, notice → `low` |
 | OPA | policy-defined (`deny`/`warn`) | deny → `high` (or policy severity), warn → `medium` |
-| Infracost | no findings | cost estimate only |
+| Cost engine (`cost` module) | no findings | cost estimate only |
 | Octopoda | `OCTO_*` rules | direct |
 
 The mapping table lives with the normalizers and must be versioned/tested.
@@ -204,7 +205,7 @@ Contract: [API/data structures](../../../../docs/product_context/api-data-struct
 Temporal workflow: **`ModelRunWorkflow`**
 
 ```
-resolve snapshot → render HCL → [plan, checkov, trivy, tflint, opa, infracost] → normalize
+resolve snapshot → render HCL → [plan, checkov, trivy, tflint, opa] + cost estimate (cost port) → normalize
 → map targets → append evidence → summarize → store artifacts
 ```
 
@@ -273,7 +274,7 @@ enforce every rule. Design: [data model](../../../docs/data-model.md); columns:
    `evidence` domain free of runtime details.
 2. **Tool versions/licensing:** pin Checkov/Trivy/TFLint/OPA/Infracost versions; confirm SaaS
    licences (product risk).
-3. **Cost basis:** Infracost estimates vs measured proofs later; keep `basis` and assumptions.
+3. **Cost basis:** `cost` module estimates vs measured proofs later; keep `basis` and assumptions.
 4. **Findings as first-class vs evidence rows:** current model uses a mutable display/status
    layer over immutable evidence. Confirm the split.
 5. **Fix templates:** where do they live (catalog/policy rules) and how are they validated?

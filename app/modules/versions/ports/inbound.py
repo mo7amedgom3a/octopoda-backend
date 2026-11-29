@@ -6,7 +6,7 @@ so a version is a side effect of the change set that produced it — in the same
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from app.shared.vocabulary import ActorRef
@@ -39,5 +39,35 @@ class VersionDTO:
     created_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class RevisionSlice:
+    """One immutable document a version points at (component or connection)."""
+
+    revision_id: UUID
+    subject_id: UUID
+    subject_type: str
+    document: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class VersionSnapshotDTO:
+    """A version with its documents resolved: what the exporter renders."""
+
+    version: VersionDTO
+    parent_version_id: UUID | None
+    graph_revision: int
+    graph_hash: str
+    components: list[RevisionSlice]
+    connections: list[RevisionSlice]
+
+
 class VersionsPort(Protocol):
     async def record_version(self, record: VersionRecord) -> VersionDTO: ...
+
+
+class VersionSnapshots(Protocol):
+    """Read a version for a caller that has already authorized itself (the exporter)."""
+
+    async def snapshot(
+        self, org_id: UUID, architecture_id: UUID, version_id: UUID
+    ) -> VersionSnapshotDTO | None: ...

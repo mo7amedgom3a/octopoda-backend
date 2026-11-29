@@ -109,3 +109,8 @@ canonicalKinds:
     name: Log group
     description: Destination for service logs with retention.
     iconKey: aws/service/management-tools/amazon-cloudwatch
+  - id: external_resource
+    category: integration
+    name: External resource
+    description: Imported resource Octopoda does not model yet; kept verbatim so nothing is lost.
+    iconKey: aws/category/application-integration

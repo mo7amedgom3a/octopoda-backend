@@ -134,3 +134,6 @@ class WarehousePort(Protocol):
         architecture_id: UUID,
         draft: ProposalDraft,
     ) -> ProposalRef | None: ...
+
+    async def proposal_for_change_set(self, org_id: UUID, change_set_id: UUID) -> ProposalRef | None:
+        """Resolve the proposal an importer created, so a job can report its ``proposalId``."""

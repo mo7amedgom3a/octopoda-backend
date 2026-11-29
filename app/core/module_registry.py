@@ -1,6 +1,6 @@
 """Module registry: every bounded context exposes a ModuleSpec from its module.py."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from importlib import import_module
@@ -18,6 +18,7 @@ MODULE_NAMES: tuple[str, ...] = (
     "dsl",
     "terraform",
     "evidence",
+    "cost",
     "sync",
     "git_integration",
     "agents",
@@ -33,6 +34,9 @@ class ModuleSpec:
     router: APIRouter | None = None
     workflows: Sequence[type] = field(default_factory=tuple)
     activities: Sequence[Callable[..., Any]] = field(default_factory=tuple)
+    #: Called once by the worker after it connects to Temporal: ``hook(client, settings)``.
+    #: Used for idempotent setup such as registering Temporal Schedules.
+    worker_startup: Sequence[Callable[[Any, Any], Awaitable[None]]] = field(default_factory=tuple)
 
 
 @cache

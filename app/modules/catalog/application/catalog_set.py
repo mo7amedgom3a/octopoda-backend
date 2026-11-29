@@ -165,10 +165,13 @@ def validate_catalogset(catalog: CatalogSet) -> list[str]:
     errors: list[str] = []
     defined = set(catalog.definitions)
     generated = set(catalog.attributes)
-    if missing := sorted(defined - generated):
+    synthetic = {name for name, definition in catalog.definitions.items() if definition.synthetic}
+    if missing := sorted(defined - generated - synthetic):
         errors.append(f"no generated attributes for kinds: {', '.join(missing)}")
     if extra := sorted(generated - defined):
         errors.append(f"generated kinds without a definition: {', '.join(extra)}")
+    if orphan := sorted(synthetic & generated):
+        errors.append(f"synthetic kind with a generated snapshot: {', '.join(orphan)}")
     for name, definition in sorted(catalog.definitions.items()):
         errors.extend(_validate_definition(catalog, name, definition))
     errors.extend(_validate_taxonomy(catalog))
@@ -179,6 +182,10 @@ def _validate_definition(catalog: CatalogSet, name: str, definition: ResourceDef
     errors = _validate_identity(catalog, name, definition)
     kind_doc = catalog.attributes.get(name)
     if kind_doc is None:
+        # A synthetic kind has no provider surface: relations/overlays cannot be checked against
+        # attributes it does not have, but companions and connections still reference real kinds.
+        errors.extend(_validate_companions(catalog, name, definition))
+        errors.extend(_validate_connections(catalog, name, definition))
         return errors
     paths = _dotted_paths(kind_doc)
     errors.extend(_validate_relations(catalog, name, definition, paths))
@@ -339,11 +346,15 @@ def schema_hash(schema: dict[str, Any]) -> str:
 def assemble(catalog: CatalogSet, name: str) -> AssembledKind:
     """Build the stored documents for one kind. Validation must have passed."""
     definition = catalog.definitions[name]
-    kind_doc = catalog.attributes[name]
+    kind_doc = None if definition.synthetic else catalog.attributes[name]
     docs = catalog.docs.get(name) or {}
 
-    schema = build_config_schema(kind_doc)
-    properties: dict[str, Any] = schema.setdefault("properties", {})
+    if kind_doc is None:
+        schema = _synthetic_schema(definition)
+        properties = dict(schema.get("properties") or {})
+    else:
+        schema = build_config_schema(kind_doc)
+        properties = schema.setdefault("properties", {})
     for prop_name, values in docs.get("enums", {}).items():
         _apply_enum(properties, prop_name, list(values))
     for prop_name, values in definition.schema_.enums.items():
@@ -382,14 +393,33 @@ def assemble(catalog: CatalogSet, name: str) -> AssembledKind:
 
     return AssembledKind(
         definition=definition,
-        role=catalog.roles.get(name, "primary"),
+        role=definition.role or catalog.roles.get(name, "primary"),
         schema=schema,
         defaults=defaults,
         required_attrs=top_level_required(schema),
         ui_hints=ui_hints,
         schema_hash=schema_hash(schema),
-        attributes=flatten_attributes(kind_doc),
+        attributes=flatten_attributes(kind_doc) if kind_doc is not None else [],
     )
+
+
+def _synthetic_schema(definition: ResourceDefinition) -> dict[str, Any]:
+    """Free-form input schema for a kind with no provider surface (``generic``).
+
+    ``additionalProperties: true`` is the point: an imported unknown resource keeps whatever
+    Terraform attributes it had, and the warehouse must accept them without a catalog contract.
+    """
+    properties: dict[str, Any] = {}
+    for extra_name, extra_schema in definition.schema_.extra.items():
+        properties[extra_name] = {**extra_schema, "x-octopoda": {"synthetic": True}}
+    schema: dict[str, Any] = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": True,
+    }
+    if properties:
+        schema["properties"] = properties
+    return schema
 
 
 def _validate_defaults(defaults: dict[str, Any], properties: dict[str, Any], name: str) -> None:

@@ -45,10 +45,33 @@ class Settings(BaseSettings):
     temporal_namespace: str = "default"
     temporal_task_queue: str = "octopoda-main"
 
-    # Object storage (LocalStack locally)
+    # Object storage. R2 (S3-compatible, preferred) → S3/LocalStack → local filesystem under
+    # ARTIFACTS_DIR. The terraform module keeps plans in memory when neither remote is configured.
     s3_endpoint_url: str | None = None
     s3_bucket: str = "octopoda-artifacts"
     aws_region: str = "me-central-1"
+    artifacts_dir: str = "var/artifacts"
+    #: Provider plugin cache for `terraform init -backend=false`. Unset = fmt-only validation.
+    terraform_plugin_dir: str | None = None
+    #: Run terraform jobs on Temporal. Off by default so `make dev` never depends on a worker
+    #: running the same code revision; production turns it on with the API and worker deployed
+    #: together.
+    terraform_temporal_enabled: bool = False
+
+    # Cost pricing ingestion (AWS Price List bulk CSV → cost.skus). The worker registers a weekly
+    # Temporal Schedule only when enabled; `make ingest-aws-prices` runs the same job by hand.
+    cost_pricing_ingest_enabled: bool = False
+    cost_pricing_schedule_cron: str = "0 3 * * 1"  # Mondays 03:00 UTC
+    cost_pricing_regions: list[str] = [
+        "us-east-1",
+        "us-west-2",
+        "eu-west-1",
+        "eu-central-1",
+        "me-central-1",
+        "ap-southeast-1",
+        "ap-northeast-1",
+    ]
+    cost_pricing_base_url: str = "https://pricing.us-east-1.amazonaws.com"
 
     # Cloudflare / R2 (public catalog assets: icons). Env names kept as configured in .env.
     cloudflare_account_id: str | None = Field(default=None, validation_alias="ACCOUNT_ID")
@@ -59,6 +82,10 @@ class Settings(BaseSettings):
         default=None, validation_alias="CLOUDFLARE_SECRET_ACCESS_KEY"
     )
     r2_assets_bucket: str = "octopoda-catalog-assets"
+    #: Bucket for plans/export bundles on the same R2 account. Unset = reuse the assets bucket
+    #: (the project already owns it); set a **private** bucket in production, because the assets
+    #: bucket is published through the CDN for icons.
+    r2_artifacts_bucket: str | None = None
     # Public base URL for catalog assets (r2.dev today, a custom domain later). The catalog stores
     # object keys only, so changing this never requires a data migration.
     assets_cdn_base_url: str | None = None

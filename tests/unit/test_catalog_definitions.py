@@ -46,9 +46,34 @@ def test_definitions_are_valid(catalog: CatalogSet) -> None:
 
 
 def test_every_generated_kind_has_a_definition(assembled: dict[str, AssembledKind]) -> None:
-    assert len(assembled) == 18
+    assert len(assembled) == 19
     assert "aws_lambda_function" in assembled
     assert "aws_db_instance" in assembled
+
+
+def test_generic_is_synthetic_with_a_free_form_schema(assembled: dict[str, AssembledKind]) -> None:
+    """``generic`` is the escape hatch for unknown Terraform types (I10): no provider surface."""
+    kind = assembled["generic"]
+    assert kind.definition.synthetic is True
+    assert kind.role == "helper"
+    assert kind.attributes == []
+    assert kind.schema["type"] == "object"
+    assert kind.schema["additionalProperties"] is True
+    assert kind.required_attrs == []
+    assert kind.defaults == {}
+
+
+def test_allowed_parents_carry_the_via_attribute(catalog: CatalogSet) -> None:
+    """Importers need the child attribute that references the parent, not just the kind."""
+    rules = {
+        parent.kind: parent.via for parent in catalog.definitions["aws_subnet"].placement.allowed_parents
+    }
+    assert rules == {"aws_vpc": "vpc_id"}
+    lambda_rules = {
+        parent.kind: parent.via
+        for parent in catalog.definitions["aws_lambda_function"].placement.allowed_parents
+    }
+    assert lambda_rules == {"aws_subnet": "vpc_config.subnet_ids"}
 
 
 def test_lambda_contract(assembled: dict[str, AssembledKind]) -> None:

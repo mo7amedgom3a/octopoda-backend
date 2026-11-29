@@ -18,6 +18,8 @@ SCHEMA_FOR_MODULE = {name: name for name in MODULE_NAMES} | {"git_integration": 
 MODULES_WITHOUT_TABLES = {"dsl", "mcp", "ui_schema"}
 CORE_MODEL_MODULES = ("app.core.events.models", "app.core.db.idempotency")
 GLOBAL_TABLES = {
+    "cost.skus",
+    "cost.price_sources",
     "identity.organizations",
     "identity.users",
     "sync.adapter_manifests",

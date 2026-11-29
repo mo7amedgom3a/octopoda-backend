@@ -1,6 +1,7 @@
 # `catalog` module
 
-> **Status: kinds implemented (28 Nov 2026).** 18 AWS kinds (8 MVP + 10 companions) are defined
+> **Status: kinds implemented (29 Nov 2026).** **19** AWS kinds (8 MVP + 10 companions + the
+> synthetic `generic` escape hatch) are defined
 > under [`definitions/`](definitions/), generated from the **Terraform AWS provider schema**
 > (`hashicorp/aws` 6.36.0), validated and seeded with `make seed-catalog`. `CatalogPort`,
 > `GET /v1/catalog/kinds` and `GET /v1/catalog/kinds/{typeKey}` are live. Icons were already
@@ -22,7 +23,8 @@ the DSL parser and every form. The catalog is the single place where resource se
 
 - the frontend renders inspector forms from `configSchema` + UI hints;
 - the DSL validates kinds, defaults, parents and connection intents;
-- the importer maps Terraform resources to canonical kinds;
+- the importer maps Terraform resources to canonical kinds, using `allowedParents[].via` to infer
+  containment and the synthetic `generic` kind for unknown types;
 - the exporter renders provider resources from effective config;
 - agents get a machine-readable catalog instead of hallucinating fields;
 - policy/cost tools attach rule/cost metadata by kind.
@@ -135,9 +137,6 @@ terraform:
   resource: aws_lambda_function
   template: templates/aws/lambda.tf.tmpl
   importFrom: [aws_lambda_function]
-cost:
-  infracostResource: aws_lambda_function
-  usageInputs: [monthly_requests, request_duration_ms]
 rules: [OCTO_LAMBDA_01_no_dlq, OCTO_LAMBDA_02_public_subnet]
 ```
 
@@ -261,8 +260,6 @@ enforce every rule. Design: [data model](../../../docs/data-model.md); columns:
 | `catalog.icon_variants` | `IconVariant` | `IconVariantRow` (PK `id`) | `(icon_id, size, theme)`; `(object_key)` |
 | `catalog.kind_mappings` | `KindMapping` | `KindMappingRow` (PK `canonical_kind_id, resource_type_id`) | — |
 | `catalog.policy_rules` | `PolicyRule` | `PolicyRuleRow` (PK `id`) | — |
-| `catalog.price_dimensions` | `PriceDimension` | `PriceDimensionRow` (PK `id`) | — |
-| `catalog.prices` | `Price` | `PriceRow` (PK `provider_id, sku, tier_start, effective_from`) | — |
 | `catalog.provider_categories` | `ProviderCategory` | `ProviderCategoryRow` (PK `id`) | `(provider_id, slug)` |
 | `catalog.providers` | `CloudProvider` | `CloudProviderRow` (PK `id`) | — |
 | `catalog.region_availability` | `RegionAvailability` | `RegionAvailabilityRow` (PK `resource_type_id, region_code`) | — |

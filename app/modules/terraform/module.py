@@ -2,11 +2,12 @@
 
 from app.core.module_registry import ModuleSpec
 from app.modules.terraform.api.router import router
+from app.modules.terraform.workflows.activities import run_export, run_import
+from app.modules.terraform.workflows.workflows import ExportModuleWorkflow, ImportPlanWorkflow
 
 MODULE = ModuleSpec(
     name="terraform",
     router=router,
-    # Register Temporal workflows/activities from .workflows here.
-    workflows=(),
-    activities=(),
+    workflows=(ImportPlanWorkflow, ExportModuleWorkflow),
+    activities=(run_import, run_export),
 )

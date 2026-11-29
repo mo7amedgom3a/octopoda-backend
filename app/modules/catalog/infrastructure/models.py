@@ -1,7 +1,6 @@
 """Catalog tables (Postgres schema ``catalog``). Global and read-mostly: no ``org_id``."""
 
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -278,33 +277,7 @@ class RegionAvailabilityRow(Base):
     checked_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
 
 
-# --- pricing and policy ----------------------------------------------------------------------
-
-
-class PriceDimensionRow(IdMixin, Base):
-    __tablename__ = "price_dimensions"
-    __table_args__ = (index("price_dimensions", "resource_type_id"), _S)
-
-    resource_type_id: Mapped[UUID] = mapped_column(sa.Uuid())
-    dimension: Mapped[str] = mapped_column(sa.String(64))
-    unit: Mapped[str] = mapped_column(sa.String(32))
-    usage_formula: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
-    sku_filter: Mapped[dict[str, Any]] = mapped_column(JSONB)
-
-
-class PriceRow(Base):
-    __tablename__ = "prices"
-    __table_args__ = (index("prices", "dimension_id", "region_code"), _S)
-
-    provider_id: Mapped[str] = mapped_column(sa.String(16), primary_key=True)
-    sku: Mapped[str] = mapped_column(sa.String(128), primary_key=True)
-    tier_start: Mapped[Decimal] = mapped_column(sa.Numeric(), primary_key=True)
-    effective_from: Mapped[date] = mapped_column(sa.Date(), primary_key=True)
-    region_code: Mapped[str | None] = mapped_column(sa.String(32))
-    dimension_id: Mapped[UUID | None] = mapped_column(sa.Uuid())
-    unit: Mapped[str] = mapped_column(sa.String(32))
-    price_micros: Mapped[int] = mapped_column(sa.BigInteger())
-    effective_to: Mapped[date | None] = mapped_column(sa.Date())
+# --- policy ----------------------------------------------------------------------------
 
 
 class PolicyRuleRow(Base):

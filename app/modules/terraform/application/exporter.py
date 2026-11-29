@@ -1,1 +1,697 @@
-"""Graph -> deterministic HCL with provenance comments and moved blocks."""
+"""Version snapshot → deterministic HCL module.
+
+The renderer is **schema-driven**: the kind's JSON Schema decides which keys are arguments and which
+are blocks (``x-tf-block``), and the graph decides where a value is a reference to another component
+instead of a literal. There is no per-kind template, so an attribute the import preserved is never
+silently dropped just because a template did not mention it.
+
+Everything here is pure: no I/O, no subprocess, no clock. Validation (``terraform fmt``/``validate``)
+is a separate step in the export job.
+"""
+
+import hashlib
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID
+
+from app.core.errors import NotFoundError
+from app.core.ids import IdPrefix, encode
+from app.modules.terraform.application import hcl
+from app.modules.terraform.application.hcl import Body, Raw
+from app.modules.terraform.application.policy import ERROR_NOT_FOUND
+from app.modules.terraform.ports.inbound import HclDiagnosticDTO, HclModuleDTO
+from app.modules.terraform.ports.outbound import (
+    CatalogKinds,
+    EdgeRuleDTO,
+    KindRule,
+    VersionSnapshot,
+    VersionSnapshots,
+)
+
+GENERIC_KIND = "generic"
+UNRENDERABLE = "OCTO_TF_400_UNRENDERABLE_KIND"
+UNCOMPILED = "OCTO_TF_400_UNCOMPILED_EDGE"
+UNKNOWN_ATTRIBUTE = "OCTO_TF_400_UNKNOWN_ATTRIBUTE"
+MISSING_PARENT = "OCTO_TF_400_MISSING_PARENT"
+
+#: Companion kind → (owner attribute, referenced attribute of the companion).
+_COMPANION_ATTRIBUTE: dict[str, tuple[str, str]] = {
+    "aws_iam_role": ("role", "arn"),
+    "aws_db_subnet_group": ("db_subnet_group_name", "name"),
+    "aws_db_parameter_group": ("parameter_group_name", "name"),
+}
+
+#: Owner kind → where its security groups live.
+_SECURITY_GROUP_ATTRIBUTE: dict[str, str] = {
+    "aws_lambda_function": "vpc_config.security_group_ids",
+    "aws_db_instance": "vpc_security_group_ids",
+    "aws_lb": "security_groups",
+}
+
+#: Edge compile kinds this renderer implements; the rest produce a warning diagnostic.
+_COMPILED = frozenset({"env_ref", "iam_statement", "sg_attachment"})
+
+_ARN_LEAVES = {"load_balancer_arn", "certificate_arn", "target_group_arn", "role_arn"}
+_NAME_LEAVES = {"db_subnet_group_name", "parameter_group_name"}
+_MULTI_LEAVES = {"subnets", "subnet_ids"}
+
+#: What a component exposes when another one references it (queue URL, bucket id, ...).
+_REFERENCE_ATTRIBUTE: dict[str, str] = {
+    "aws_sqs_queue": "url",
+    "aws_db_instance": "address",
+    "aws_lb_target_group": "arn",
+    "aws_lb": "arn",
+    "aws_iam_role": "arn",
+}
+
+_PROVIDER_VERSION = "~> 6.36"
+_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+@dataclass(frozen=True, slots=True)
+class _Component:
+    id: UUID
+    handle: str
+    kind: str
+    overrides: dict[str, Any]
+    tags: dict[str, str]
+    parent_id: UUID | None
+    owned_by_id: UUID | None
+    extensions: dict[str, Any]
+
+    @property
+    def address(self) -> str:
+        return f"{self.kind}.{self.handle}"
+
+
+@dataclass(frozen=True, slots=True)
+class _Edge:
+    from_id: UUID
+    to_id: UUID
+    intent: str
+    actions: tuple[str, ...]
+
+
+@dataclass
+class _Rendered:
+    files: dict[str, str] = field(default_factory=dict)
+    diagnostics: list[HclDiagnosticDTO] = field(default_factory=list)
+    variables: dict[str, str] = field(default_factory=dict)
+    iam: dict[UUID, set[str]] = field(default_factory=dict)
+    components: int = 0
+
+    def warn(self, code: str, message: str, *, address: str | None = None) -> None:
+        self.diagnostics.append(
+            HclDiagnosticDTO(level="warning", code=code, message=message, address=address)
+        )
+
+
+class TerraformExporter:
+    """``TerraformPort``: render one version, with no side effects."""
+
+    def __init__(self, snapshots: VersionSnapshots, kinds: CatalogKinds) -> None:
+        self._snapshots = snapshots
+        self._kinds = kinds
+
+    async def render(
+        self,
+        org_id: UUID,
+        architecture_id: UUID,
+        version_id: UUID,
+        *,
+        target: str = "terraform",
+    ) -> HclModuleDTO | None:
+        if target not in {"terraform", "opentofu"}:
+            return None
+        snapshot = await self._snapshots.snapshot(org_id, architecture_id, version_id)
+        if snapshot is None:
+            raise NotFoundError("Version not found", code=ERROR_NOT_FOUND)
+        components, edges = _graph(snapshot)
+        rules = await self._kinds.many({component.kind for component in components.values()})
+        rendered = _render(components, edges, rules)
+        moved = await self._moved(org_id, snapshot, components, rules)
+        if moved:
+            rendered.files["moved.tf"] = hcl.document(moved)
+        rendered.files["versions.tf"] = _versions_file()
+        if rendered.variables:
+            rendered.files["variables.tf"] = _variables_file(rendered.variables)
+        files = {path: content for path, content in sorted(rendered.files.items())}
+        diagnostics = sorted(
+            rendered.diagnostics, key=lambda item: (item.code, item.address or "", item.message)
+        )
+        return HclModuleDTO(
+            version_id=snapshot.version_id,
+            seq=snapshot.seq,
+            files=files,
+            bundle_hash=_bundle_hash(files),
+            components=rendered.components,
+            diagnostics=diagnostics,
+        )
+
+    async def _moved(
+        self,
+        org_id: UUID,
+        snapshot: VersionSnapshot,
+        current: Mapping[UUID, _Component],
+        rules: Mapping[str, KindRule | None],
+    ) -> list[str]:
+        """Emit ``moved`` for a component whose address changed and whose identity did not."""
+        parent_id = snapshot.parent_version_id
+        if parent_id is None:
+            return []
+        parent = await self._snapshots.snapshot(org_id, snapshot.architecture_id, parent_id)
+        if parent is None:
+            return []
+        previous, _ = _graph(parent)
+        lines: list[str] = []
+        for subject_id in sorted(current, key=str):
+            before = previous.get(subject_id)
+            after = current[subject_id]
+            if before is None or GENERIC_KIND in {before.kind, after.kind}:
+                continue
+            if before.address == after.address or after.kind not in rules:
+                continue
+            lines.extend(
+                hcl.block(
+                    "moved",
+                    Body().attribute("from", Raw(before.address)).attribute("to", Raw(after.address)),
+                )
+            )
+            lines.append("")
+        return lines
+
+
+# --- graph --------------------------------------------------------------------------------------
+
+
+def _graph(snapshot: VersionSnapshot) -> tuple[dict[UUID, _Component], list[_Edge]]:
+    components: dict[UUID, _Component] = {}
+    for document in snapshot.components:
+        body = document.document
+        handle = body.get("handle")
+        kind = body.get("kind")
+        if not isinstance(handle, str) or not isinstance(kind, str):
+            continue
+        components[document.subject_id] = _Component(
+            id=document.subject_id,
+            handle=handle,
+            kind=kind,
+            overrides=dict(body.get("overrides") or {}),
+            tags={str(key): str(value) for key, value in (body.get("tags") or {}).items()},
+            parent_id=_uuid(body.get("parentId")),
+            owned_by_id=_uuid(body.get("ownedById")),
+            extensions=dict(body.get("extensions") or {}),
+        )
+    edges: list[_Edge] = []
+    for document in snapshot.connections:
+        body = document.document
+        from_id, to_id = _uuid(body.get("fromId")), _uuid(body.get("toId"))
+        intent = body.get("intent")
+        if from_id is None or to_id is None or not isinstance(intent, str):
+            continue
+        edges.append(
+            _Edge(
+                from_id=from_id,
+                to_id=to_id,
+                intent=intent,
+                actions=tuple(str(action) for action in (body.get("actions") or ())),
+            )
+        )
+    return components, edges
+
+
+# --- rendering ----------------------------------------------------------------------------------
+
+
+def _render(
+    components: Mapping[UUID, _Component],
+    edges: Sequence[_Edge],
+    rules: Mapping[str, KindRule | None],
+) -> _Rendered:
+    rendered = _Rendered()
+    for component in components.values():
+        if component.kind == GENERIC_KIND:
+            rendered.warn(
+                UNRENDERABLE,
+                f"{component.handle}: generic component ({_terraform_type(component)}) has no "
+                "Terraform kind and is not rendered",
+                address=component.address,
+            )
+    renderable = {
+        component_id: component
+        for component_id, component in components.items()
+        if component.kind != GENERIC_KIND
+    }
+    for component_id in _topological_order(renderable):
+        component = renderable[component_id]
+        rule = rules.get(component.kind)
+        if rule is None:
+            rendered.warn(
+                UNRENDERABLE, f"{component.handle}: catalog kind is missing", address=component.address
+            )
+            continue
+        body = _component_body(component, components, rule, rules, edges, rendered)
+        _emit(rendered, component, body)
+    _emit_iam(rendered, renderable)
+    return rendered
+
+
+def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it reads
+    component: _Component,
+    components: Mapping[UUID, _Component],
+    rule: KindRule,
+    rules: Mapping[str, KindRule | None],
+    edges: Sequence[_Edge],
+    rendered: _Rendered,
+) -> Body:
+    properties = _properties(rule)
+    config = _effective_config(component, rule, properties, rendered)
+    _apply_parent(component, components, rule, properties, config, rendered)
+    _apply_companions(component, components, properties, config, rendered)
+    _apply_redacted(component, properties, config, rendered)
+    _apply_edges(component, components, rule, properties, config, edges, rendered)
+    _apply_tags(component, properties, config)
+    return _body(config, properties)
+
+
+def _effective_config(
+    component: _Component,
+    rule: KindRule,
+    properties: Mapping[str, Any],
+    rendered: _Rendered,
+) -> dict[str, Any]:
+    """Only authored values: catalog defaults are Terraform's job (`defaults` stay in the catalog).
+
+    Emitting them would make every export a wall of provider defaults and would defeat the
+    "export is the diff against nothing" review experience.
+    """
+    config: dict[str, Any] = {}
+    for key, value in component.overrides.items():
+        if properties and key not in properties:
+            rendered.warn(
+                UNKNOWN_ATTRIBUTE,
+                f"{component.handle}: {key} is not an argument of {component.kind}",
+                address=component.address,
+            )
+            continue
+        config[key] = _deep(value)
+    return config
+
+
+def _apply_parent(  # noqa: PLR0917 - a renderer helper takes the context it reads
+    component: _Component,
+    components: Mapping[UUID, _Component],
+    rule: KindRule,
+    properties: Mapping[str, Any],
+    config: dict[str, Any],
+    rendered: _Rendered,
+) -> None:
+    if component.parent_id is None:
+        return
+    parent = components.get(component.parent_id)
+    if parent is None:
+        rendered.warn(MISSING_PARENT, f"{component.handle}: parent is missing", address=component.address)
+        return
+    via = next((item.via for item in rule.parents if item.kind == parent.kind), None)
+    if not via:
+        return
+    _set_path(config, properties, via, _parent_reference(via, parent.address))
+
+
+def _apply_companions(
+    component: _Component,
+    components: Mapping[UUID, _Component],
+    properties: Mapping[str, Any],
+    config: dict[str, Any],
+    rendered: _Rendered,
+) -> None:
+    for candidate in components.values():
+        if candidate.owned_by_id != component.id or candidate.id == component.id:
+            continue
+        mapping = _COMPANION_ATTRIBUTE.get(candidate.kind)
+        if mapping is not None:
+            attribute, target = mapping
+            if not properties or attribute in properties:
+                config[attribute] = Raw(f"{candidate.address}.{target}")
+            continue
+        if candidate.kind == "aws_security_group":
+            path = _SECURITY_GROUP_ATTRIBUTE.get(component.kind)
+            if path:
+                _append_path(config, properties, path, Raw(f"{candidate.address}.id"))
+            continue
+        # A companion without an argument link still has to exist before its owner.
+        depends = config.setdefault("depends_on", [])
+        if isinstance(depends, list):
+            depends.append(Raw(candidate.address))
+
+
+def _apply_redacted(
+    component: _Component,
+    properties: Mapping[str, Any],
+    config: dict[str, Any],
+    rendered: _Rendered,
+) -> None:
+    for path in _redacted_paths(component):
+        name = _variable_name(component, path)
+        rendered.variables[name] = path
+        _set_path(config, properties, path, Raw(f"var.{name}"))
+
+
+def _apply_edges(  # noqa: PLR0917 - a renderer helper takes the context it reads
+    component: _Component,
+    components: Mapping[UUID, _Component],
+    rule: KindRule,
+    properties: Mapping[str, Any],
+    config: dict[str, Any],
+    edges: Sequence[_Edge],
+    rendered: _Rendered,
+) -> None:
+    for edge in edges:
+        if edge.from_id != component.id:
+            continue
+        target = components.get(edge.to_id)
+        if target is None or target.kind == GENERIC_KIND:
+            continue
+        allowed = _edge_rule(rule, target.kind)
+        if allowed is None:
+            continue
+        compile_kind = _compile_kind(allowed.compiles)
+        if compile_kind is None:
+            rendered.warn(
+                UNCOMPILED,
+                f"{component.handle} → {target.address} ({edge.intent}): no compiler for "
+                f"{', '.join(allowed.compiles) or 'this edge'}",
+                address=component.address,
+            )
+            continue
+        if compile_kind == "env_ref":
+            _compile_env_ref(target, config)
+        elif compile_kind == "sg_attachment":
+            path = _SECURITY_GROUP_ATTRIBUTE.get(component.kind)
+            if path:
+                _append_path(config, properties, path, Raw(f"{target.address}.id"))
+        elif compile_kind == "iam_statement":
+            owner = components.get(component.owned_by_id) if component.owned_by_id else None
+            role = owner if owner is not None and owner.kind == "aws_iam_role" else None
+            if role is None:
+                rendered.warn(
+                    UNCOMPILED,
+                    f"{component.handle} → {target.address}: no IAM role to attach {edge.intent}",
+                    address=component.address,
+                )
+                continue
+            rendered.iam.setdefault(role.id, set()).update(edge.actions)
+
+
+def _apply_tags(component: _Component, properties: Mapping[str, Any], config: dict[str, Any]) -> None:
+    if properties and "tags" not in properties:
+        return
+    tags = dict(component.tags)
+    tags.setdefault("octopoda:managed", "true")
+    tags.setdefault("octopoda:component", encode(IdPrefix.COMPONENT, component.id))
+    config["tags"] = tags
+
+
+def _body(config: Mapping[str, Any], properties: Mapping[str, Any]) -> Body:
+    body = Body()
+    blocks: list[tuple[str, str, Any]] = []
+    for key in sorted(config):
+        prop = properties.get(key) or {}
+        value = config[key]
+        marker = prop.get("x-tf-block")
+        if isinstance(marker, str):
+            blocks.append((key, marker, value))
+            continue
+        if key == "depends_on" and isinstance(value, list):
+            body.attribute(key, value)
+            continue
+        body.attribute(key, value)
+    for name, marker, value in blocks:
+        _emit_block(body, name, marker, value)
+    return body
+
+
+def _emit_block(body: Body, name: str, marker: str, value: Any) -> None:
+    if marker == "single":
+        if isinstance(value, dict):
+            body.block(name, Body().attributes(value))
+        return
+    if marker == "map":
+        if isinstance(value, dict):
+            for item in value.values():
+                if isinstance(item, dict):
+                    body.block(name, Body().attributes(item))
+        return
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                body.block(name, Body().attributes(item))
+
+
+def _emit(rendered: _Rendered, component: _Component, body: Body) -> None:
+    lines = hcl.block(component.kind, body, labels=[component.handle])
+    header = hcl.comment(
+        f"octopoda: component={encode(IdPrefix.COMPONENT, component.id)} kind={component.kind}"
+    )
+    rendered.components += 1
+    filename = _filename(component.kind)
+    chunk = hcl.document([header, *lines])
+    existing = rendered.files.get(filename)
+    rendered.files[filename] = chunk if existing is None else f"{existing}\n{chunk}"
+
+
+def _emit_iam(rendered: _Rendered, renderable: Mapping[UUID, _Component]) -> None:
+    if not rendered.iam:
+        return
+    chunks: list[str] = []
+    for role_id in sorted(rendered.iam, key=str):
+        role = renderable.get(role_id)
+        actions = sorted(rendered.iam[role_id])
+        if role is None or not actions:
+            continue
+        handle = f"{_slug(role.handle)}-policy"
+        statement = {
+            "Version": "2012-10-17",
+            "Statement": [{"Effect": "Allow", "Action": actions, "Resource": ["*"]}],
+        }
+        body = (
+            Body()
+            .attribute("name", handle)
+            .attribute("role", Raw(f"{role.address}.id"))
+            .attribute(
+                "policy",
+                Raw("jsonencode(" + json.dumps(statement, sort_keys=True, separators=(",", ": ")) + ")"),
+            )
+        )
+        chunks.extend(hcl.block("aws_iam_role_policy", body, labels=[handle]))
+        chunks.append("")
+    if chunks:
+        rendered.files["iam.tf"] = hcl.document(chunks)
+
+
+# --- references ---------------------------------------------------------------------------------
+
+
+def _parent_reference(via: str, parent_address: str) -> Raw:
+    leaf = via.rsplit(".", 1)[-1]
+    target = _reference_attribute(leaf, parent_address)
+    return Raw(f"[{target}]" if leaf in _MULTI_LEAVES else target)
+
+
+def _reference_attribute(leaf: str, address: str) -> str:
+    if leaf.endswith("_arn"):
+        return f"{address}.arn"
+    if leaf.endswith("_name"):
+        return f"{address}.name"
+    return f"{address}.id"
+
+
+def _compile_kind(compiles: Sequence[str]) -> str | None:
+    for candidate in ("env_ref", "sg_attachment", "iam_statement"):
+        if candidate in compiles:
+            return candidate
+    return None
+
+
+def _edge_rule(rule: KindRule, target_kind: str) -> EdgeRuleDTO | None:
+    return next((edge for edge in rule.connections if edge.kind == target_kind), None)
+
+
+def _compile_env_ref(target: _Component, config: dict[str, Any]) -> None:
+    name = re.sub(r"[^A-Za-z0-9]", "_", target.handle).upper()
+    attribute = _REFERENCE_ATTRIBUTE.get(target.kind, "id")
+    environment = config.get("environment")
+    if isinstance(environment, list) and len(environment) == 1:
+        environment = environment[0]
+    if not isinstance(environment, dict):
+        environment = {}
+    variables = environment.get("variables")
+    if not isinstance(variables, dict):
+        variables = {}
+    variables[name] = Raw(f"{target.address}.{attribute}")
+    environment["variables"] = variables
+    config["environment"] = environment
+
+
+# --- helpers ------------------------------------------------------------------------------------
+
+
+def _properties(rule: KindRule | None) -> Mapping[str, Any]:
+    if rule is None or not isinstance(rule.schema, dict):
+        return {}
+    properties = rule.schema.get("properties")
+    return properties if isinstance(properties, dict) else {}
+
+
+def _append_path(config: dict[str, Any], properties: Mapping[str, Any], path: str, value: Any) -> None:
+    node = _descend(config, properties, path)
+    leaf = path.rsplit(".", 1)[-1]
+    existing = node.get(leaf)
+    items = existing if isinstance(existing, list) else []
+    items.append(value)
+    node[leaf] = items
+
+
+def _set_path(config: dict[str, Any], properties: Mapping[str, Any], path: str, value: Any) -> None:
+    _descend(config, properties, path)[path.rsplit(".", 1)[-1]] = value
+
+
+def _descend(config: dict[str, Any], properties: Mapping[str, Any], path: str) -> dict[str, Any]:
+    node = config
+    node_props: Mapping[str, Any] = properties
+    parts = path.split(".")
+    for part in parts[:-1]:
+        prop = node_props.get(part) or {}
+        if prop.get("type") == "array" or prop.get("x-tf-block") == "list":
+            items = node.get(part)
+            if not isinstance(items, list) or not items:
+                items = [{}]
+                node[part] = items
+            node = items[0]
+            node_props = (prop.get("items") or {}).get("properties") or {}
+        else:
+            child = node.get(part)
+            if not isinstance(child, dict):
+                child = {}
+                node[part] = child
+            node = child
+            node_props = prop.get("properties") or {}
+    return node
+
+
+def _redacted_paths(component: _Component) -> list[str]:
+    terraform = component.extensions.get("terraform")
+    if not isinstance(terraform, dict):
+        return []
+    redacted = terraform.get("redacted")
+    return [str(path) for path in redacted] if isinstance(redacted, list) else []
+
+
+def _variable_name(component: _Component, path: str) -> str:
+    kind = component.kind.removeprefix("aws_")
+    parts = [kind, component.handle, *path.split(".")]
+    return "_".join(re.sub(r"[^a-zA-Z0-9]+", "_", code).strip("_").lower() for code in parts)
+
+
+def _topological_order(components: Mapping[UUID, _Component]) -> list[UUID]:
+    """Parents before children, then address — the order a reviewer expects to read."""
+    children: dict[UUID, list[UUID]] = {}
+    roots: list[UUID] = []
+    for component in components.values():
+        if component.parent_id is None or component.parent_id not in components:
+            roots.append(component.id)
+        else:
+            children.setdefault(component.parent_id, []).append(component.id)
+    for siblings in children.values():
+        siblings.sort(key=lambda item: components[item].address)
+    roots.sort(key=lambda item: components[item].address)
+
+    ordered: list[UUID] = []
+    seen: set[UUID] = set()
+
+    def visit(subject: UUID) -> None:
+        if subject in seen:
+            return
+        seen.add(subject)
+        ordered.append(subject)
+        for child in children.get(subject, []):
+            visit(child)
+
+    for root in roots:
+        visit(root)
+    for subject in sorted(components, key=lambda item: components[item].address):
+        visit(subject)
+    return ordered
+
+
+def _terraform_type(component: _Component) -> str:
+    terraform = component.extensions.get("terraform")
+    if isinstance(terraform, dict) and isinstance(terraform.get("type"), str):
+        return str(terraform["type"])
+    return component.kind
+
+
+def _deep(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _deep(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_deep(item) for item in value]
+    return value
+
+
+def _uuid(value: Any) -> UUID | None:
+    if isinstance(value, UUID):
+        return value
+    try:
+        return UUID(str(value)) if value else None
+    except ValueError:
+        return None
+
+
+def _slug(value: str) -> str:
+    return _SLUG.sub("-", value.lower()).strip("-")
+
+
+def _filename(kind: str) -> str:
+    return f"{kind.removeprefix('aws_')}.tf"
+
+
+def _versions_file() -> str:
+    return (
+        "terraform {\n"
+        '  required_version = ">= 1.6"\n'
+        "\n"
+        "  required_providers {\n"
+        "    aws = {\n"
+        '      source  = "hashicorp/aws"\n'
+        f'      version = "{_PROVIDER_VERSION}"\n'
+        "    }\n"
+        "  }\n"
+        "}\n"
+    )
+
+
+def _variables_file(variables: Mapping[str, str]) -> str:
+    lines: list[str] = []
+    for name in sorted(variables):
+        lines.extend(
+            [
+                f'variable "{name}" {{',
+                "  type      = string",
+                "  sensitive = true",
+                "}",
+                "",
+            ]
+        )
+    return hcl.document(lines)
+
+
+def _bundle_hash(files: Mapping[str, str]) -> str:
+    manifest = {path: hashlib.sha256(content.encode()).hexdigest() for path, content in files.items()}
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+__all__ = ["TerraformExporter"]

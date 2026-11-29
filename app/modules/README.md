@@ -4,11 +4,12 @@ The backend is a **modular monolith**. Each folder under `app/modules/` is a bou
 with its own domain language, data and public contract. Modules collaborate through ports and
 adapters; they do not share tables, ORM models or domain entities.
 
-> **Status:** all 15 modules are registered and mounted. The **data layer is implemented**
-> (73 tables in 13 schemas, migration `0002`; entities, ORM rows and mappers per module), but
-> repositories, application services and product routes are still scaffolds. The module READMEs
-> are the design contract. See [the status table](#13-status) and
-> [`docs/data-model.md`](../../docs/data-model.md).
+> **Status (29 Nov 2026):** all 15 modules are registered and mounted; the **data layer is
+> implemented** (73 tables in 13 schemas, migration `0002`) and six modules now expose a real
+> product surface: **identity, catalog, projects, warehouse, versions, layout, ui_schema, terraform
+> and the realtime core**. The remaining modules (dsl, evidence, sync, git_integration, agents, mcp,
+> audit) still have repositories/services as scaffolds. The module READMEs are the design contract;
+> see [the status table](#13-status) and [`docs/data-model.md`](../../docs/data-model.md).
 
 ## 1. What a module is
 
@@ -129,7 +130,8 @@ config deliberately and record an ADR.
 | `versions` | Immutable snapshots | Versions, diffs, restore | [versions](versions/README.md) |
 | `dsl` | `.octo` language | Lexer/parser/printer, diagnostics | [dsl](dsl/README.md) |
 | `terraform` | Terraform/OpenTofu bridge | Import jobs, sanitizer, HCL exporter | [terraform](terraform/README.md) |
-| `evidence` | Findings and cost | Runs, evidence, findings, estimates | [evidence](evidence/README.md) |
+| `evidence` | Findings and estimate snapshots | Runs, evidence, findings, estimates | [evidence](evidence/README.md) |
+| `cost` | In-house cost engine | SKU catalog, rate cards, estimates + hidden costs | [cost](cost/README.md) |
 | `sync` | Adapter registry and health | Manifests, Sync Health, quarantine | [sync](sync/README.md) |
 | `git_integration` | GitHub loop | Webhooks, PR comments, proposal PRs | [git_integration](git_integration/README.md) |
 | `agents` | Octopoda agent | Sessions, LangGraph runs, tool calls | [agents](agents/README.md) |
@@ -155,6 +157,7 @@ flowchart TD
     dsl[dsl]
     terraform[terraform]
     evidence[evidence]
+    cost[cost]
     sync[sync]
     git[git_integration]
     agents[agents]
@@ -175,6 +178,8 @@ flowchart TD
     terraform --> warehouse
     terraform --> versions
     terraform --> sync
+    cost --> warehouse
+    evidence --> cost
     evidence --> catalog
     evidence --> warehouse
     evidence --> versions
@@ -412,7 +417,7 @@ Route ownership:
 | `/v1/orgs/{id}/architectures/{a}/layout` | layout (implemented flat: `/v1/architectures/{a}/layout`) |
 | `/v1/orgs/{id}/architectures/{a}/versions...` | versions (implemented flat: `/v1/architectures/{a}/versions`, `…/diff`) |
 | `/v1/dsl/parse`, `/v1/dsl/print` | dsl |
-| `/v1/projects/{id}/imports`, `/v1/imports/{id}`, `.../exports` | terraform |
+| `/v1/projects/{id}/imports`, `/v1/imports/{id}`, `/v1/imports/{id}/logs`, `/v1/architectures/{a}/versions/{v}/exports`, `/v1/exports/{id}` | terraform (implemented) |
 | `/v1/runs`, `/v1/findings`, `.../estimate` | evidence |
 | `/v1/projects/{id}/sync-health`, `/v1/adapters/...` | sync |
 | `/v1/adapters/github/...`, `.../pull-request` | git_integration |
@@ -421,9 +426,9 @@ Route ownership:
 | `/v1/architectures/{a}/ui/...` | ui_schema (implemented as `/v1/architectures/{a}/view`) |
 | `/v1/audit` | audit |
 
-Identity, catalog, projects, **warehouse**, **versions**, **layout** and **ui_schema** routes are
-implemented, plus the core realtime surface (`/v1/ws`, `/v1/ws/ticket`); the rest of the table is
-the design target. Note the **hybrid shape** P1 settled on and P2 followed: collections stay nested
+Identity, catalog, projects, **warehouse**, **versions**, **layout**, **ui_schema** and
+**terraform** (imports, progress log, exports, artifact) routes are implemented, plus the core
+realtime surface (`/v1/ws`, `/v1/ws/ticket`); the rest of the table is the design target. Note the **hybrid shape** P1 settled on and P2 followed: collections stay nested
 under their scope (`/v1/orgs/{id}/projects`), while a single resource and its sub-resources are
 addressed flat (`/v1/projects/{id}`, `/v1/architectures/{a}/change-sets`, `/v1/change-sets/{cs}`)
 because the row carries its tenant and the composition root re-checks it.

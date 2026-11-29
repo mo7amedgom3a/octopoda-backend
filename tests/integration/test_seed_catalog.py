@@ -58,8 +58,8 @@ async def test_seed_is_idempotent(engine: AsyncEngine, catalog: CatalogSet) -> N
     first = await seed_catalog(engine, catalog)
     second = await seed_catalog(engine, catalog)
     assert first.counts == second.counts
-    assert first.counts["resource_types"] == 18
-    assert first.counts["resource_schema_versions"] == 18
+    assert first.counts["resource_types"] == 19
+    assert first.counts["resource_schema_versions"] == 19
     assert first.counts["resource_attributes"] > 500
     assert first.counts["connection_rules"] >= 8
     assert first.counts["containment_rules"] >= 8
@@ -76,10 +76,12 @@ async def test_every_kind_has_a_resolvable_schema(engine: AsyncEngine) -> None:
                 )
             )
         ).all()
-    assert len(rows) >= 18
+    assert len(rows) >= 19
     for type_key, required_attrs, schema, hints in rows:
         properties = set((schema or {}).get("properties") or {})
-        assert properties, f"{type_key}: empty schema"
+        # `generic` is the synthetic escape hatch: a free-form schema with no provider attributes.
+        free_form = (schema or {}).get("additionalProperties") is True
+        assert properties or free_form, f"{type_key}: empty schema"
         assert set(required_attrs or []) <= set((schema or {}).get("required") or []), type_key
         assert (hints or {}).get("icon", "").startswith("aws/"), type_key
 

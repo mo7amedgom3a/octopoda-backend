@@ -62,6 +62,13 @@ CREATE SCHEMA core;
 
 
 --
+-- Name: cost; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA cost;
+
+
+--
 -- Name: evidence; Type: SCHEMA; Schema: -; Owner: -
 --
 
@@ -446,37 +453,6 @@ CREATE TABLE catalog.policy_rules (
 
 
 --
--- Name: price_dimensions; Type: TABLE; Schema: catalog; Owner: -
---
-
-CREATE TABLE catalog.price_dimensions (
-    id uuid NOT NULL,
-    resource_type_id uuid NOT NULL,
-    dimension character varying(64) NOT NULL,
-    unit character varying(32) NOT NULL,
-    usage_formula jsonb,
-    sku_filter jsonb NOT NULL
-);
-
-
---
--- Name: prices; Type: TABLE; Schema: catalog; Owner: -
---
-
-CREATE TABLE catalog.prices (
-    provider_id character varying(16) NOT NULL,
-    sku character varying(128) NOT NULL,
-    tier_start numeric NOT NULL,
-    effective_from date NOT NULL,
-    region_code character varying(32),
-    dimension_id uuid,
-    unit character varying(32) NOT NULL,
-    price_micros bigint NOT NULL,
-    effective_to date
-);
-
-
---
 -- Name: provider_categories; Type: TABLE; Schema: catalog; Owner: -
 --
 
@@ -648,6 +624,47 @@ CREATE TABLE core.outbox_events (
     published_at timestamp with time zone,
     attempts integer NOT NULL,
     last_error text
+);
+
+
+--
+-- Name: price_sources; Type: TABLE; Schema: cost; Owner: -
+--
+
+CREATE TABLE cost.price_sources (
+    id uuid NOT NULL,
+    provider character varying(16) NOT NULL,
+    kind character varying(32) NOT NULL,
+    name character varying(255) NOT NULL,
+    source_url text,
+    effective_date date NOT NULL,
+    checksum character varying(64) NOT NULL,
+    sku_count integer NOT NULL,
+    fetched_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: skus; Type: TABLE; Schema: cost; Owner: -
+--
+
+CREATE TABLE cost.skus (
+    id uuid NOT NULL,
+    provider character varying(16) NOT NULL,
+    service_code character varying(64) NOT NULL,
+    region character varying(32) NOT NULL,
+    sku_code character varying(128) NOT NULL,
+    purchase_option character varying(32) NOT NULL,
+    billing_unit character varying(32) NOT NULL,
+    attributes jsonb NOT NULL,
+    tiers jsonb NOT NULL,
+    currency character varying(3) NOT NULL,
+    source character varying(32) NOT NULL,
+    effective_date date NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL
 );
 
 
@@ -1681,22 +1698,6 @@ ALTER TABLE ONLY catalog.policy_rules
 
 
 --
--- Name: price_dimensions pk_price_dimensions; Type: CONSTRAINT; Schema: catalog; Owner: -
---
-
-ALTER TABLE ONLY catalog.price_dimensions
-    ADD CONSTRAINT pk_price_dimensions PRIMARY KEY (id);
-
-
---
--- Name: prices pk_prices; Type: CONSTRAINT; Schema: catalog; Owner: -
---
-
-ALTER TABLE ONLY catalog.prices
-    ADD CONSTRAINT pk_prices PRIMARY KEY (provider_id, sku, tier_start, effective_from);
-
-
---
 -- Name: provider_categories pk_provider_categories; Type: CONSTRAINT; Schema: catalog; Owner: -
 --
 
@@ -1782,6 +1783,22 @@ ALTER TABLE ONLY core.idempotency_keys
 
 ALTER TABLE ONLY core.outbox_events
     ADD CONSTRAINT pk_outbox_events PRIMARY KEY (id);
+
+
+--
+-- Name: price_sources pk_price_sources; Type: CONSTRAINT; Schema: cost; Owner: -
+--
+
+ALTER TABLE ONLY cost.price_sources
+    ADD CONSTRAINT pk_price_sources PRIMARY KEY (id);
+
+
+--
+-- Name: skus pk_skus; Type: CONSTRAINT; Schema: cost; Owner: -
+--
+
+ALTER TABLE ONLY cost.skus
+    ADD CONSTRAINT pk_skus PRIMARY KEY (id);
 
 
 --
@@ -2290,20 +2307,6 @@ CREATE INDEX ix_policy_rules_tool ON catalog.policy_rules USING btree (tool);
 
 
 --
--- Name: ix_price_dimensions_resource_type_id; Type: INDEX; Schema: catalog; Owner: -
---
-
-CREATE INDEX ix_price_dimensions_resource_type_id ON catalog.price_dimensions USING btree (resource_type_id);
-
-
---
--- Name: ix_prices_dimension_id_region_code; Type: INDEX; Schema: catalog; Owner: -
---
-
-CREATE INDEX ix_prices_dimension_id_region_code ON catalog.prices USING btree (dimension_id, region_code);
-
-
---
 -- Name: ix_resource_attributes_canonical_attribute_id; Type: INDEX; Schema: catalog; Owner: -
 --
 
@@ -2413,6 +2416,34 @@ CREATE INDEX ix_outbox_events_org_id_occurred_at ON core.outbox_events USING btr
 --
 
 CREATE UNIQUE INDEX uq_idempotency_keys_org_id_scope_key ON core.idempotency_keys USING btree (org_id, scope, key);
+
+
+--
+-- Name: ix_skus_attributes; Type: INDEX; Schema: cost; Owner: -
+--
+
+CREATE INDEX ix_skus_attributes ON cost.skus USING gin (attributes);
+
+
+--
+-- Name: ix_skus_provider_region; Type: INDEX; Schema: cost; Owner: -
+--
+
+CREATE INDEX ix_skus_provider_region ON cost.skus USING btree (provider, region);
+
+
+--
+-- Name: uq_price_sources_provider_kind_name; Type: INDEX; Schema: cost; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_price_sources_provider_kind_name ON cost.price_sources USING btree (provider, kind, name);
+
+
+--
+-- Name: uq_skus_provider_service_code_region_sku_code_purchase_option; Type: INDEX; Schema: cost; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_skus_provider_service_code_region_sku_code_purchase_option ON cost.skus USING btree (provider, service_code, region, sku_code, purchase_option);
 
 
 --

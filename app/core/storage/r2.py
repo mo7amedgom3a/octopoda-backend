@@ -16,6 +16,11 @@ class R2NotConfiguredError(RuntimeError):
     pass
 
 
+def r2_enabled(settings: Settings) -> bool:
+    """True when the S3-compatible credentials for R2 are present."""
+    return bool(settings.r2_endpoint_url and settings.r2_access_key_id and settings.r2_secret_access_key)
+
+
 def r2_client(settings: Settings) -> Any:
     if not (settings.r2_endpoint_url and settings.r2_access_key_id and settings.r2_secret_access_key):
         raise R2NotConfiguredError(

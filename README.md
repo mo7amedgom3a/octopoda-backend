@@ -262,7 +262,11 @@ Settings are typed in [`app/core/config.py`](app/core/config.py) and read from e
 | `REDIS_URL` | `redis://localhost:6379/0` | Cache/pub-sub (realtime fan-out) |
 | `REALTIME_ENABLED` / `REALTIME_INTERVAL_SECONDS` | `true` / `0.25` | Outbox relay in the API lifespan |
 | `TEMPORAL_HOST` / `NAMESPACE` / `TASK_QUEUE` | `localhost:7233` / `default` / `octopoda-main` | Durable workflows |
-| `S3_ENDPOINT_URL` / `S3_BUCKET` / `AWS_REGION` | LocalStack / `octopoda-artifacts` / `me-central-1` | Artifacts |
+| `R2_ARTIFACTS_BUCKET` | unset | R2 bucket for plans/bundles; unset = reuse `R2_ASSETS_BUCKET` |
+| `S3_ENDPOINT_URL` / `S3_BUCKET` / `AWS_REGION` | LocalStack / `octopoda-artifacts` / `me-central-1` | Artifact storage **fallback** when R2 is not configured |
+| `ARTIFACTS_DIR` | `var/artifacts` | Local artifact root when S3 is unset |
+| `TERRAFORM_PLUGIN_DIR` | unset | Enables `terraform init/validate` for exports (else `fmt` only) |
+| `TERRAFORM_TEMPORAL_ENABLED` | `false` | Run imports/exports on Temporal; off = in-process runner |
 | `OPENAI_API_KEY` | unset | Agent features (not wired yet) |
 
 Never commit `.env` or real credentials. The backend intentionally has **no field** for cloud
@@ -277,7 +281,7 @@ provider keys.
 | `GET` | `/docs`, `/openapi.json` | FastAPI |
 | `GET` | `/v1/catalog/icons` | implemented |
 | `GET` | `/v1/catalog/icons/{key}` | implemented |
-| `GET` | `/v1/catalog/kinds` | implemented (18 AWS kinds, palette summaries) |
+| `GET` | `/v1/catalog/kinds` | implemented (19 AWS kinds, palette summaries) |
 | `GET` | `/v1/catalog/kinds/{typeKey}` | implemented (full config JSON Schema) |
 | `POST` | `/v1/auth/dev-token` | implemented (local/test only) |
 | `GET` | `/v1/me` | implemented |
@@ -307,6 +311,12 @@ provider keys.
 | `GET`, `POST` | `/v1/architectures/{architecture}/proposals` | implemented (list / propose) |
 | `GET` | `/v1/proposals/{proposal}` | implemented |
 | `POST` | `/v1/proposals/{proposal}/accept`, `.../reject` | implemented (people only) |
+| `POST` | `/v1/projects/{project}/imports` | implemented (multipart `plan.json`; `Idempotency-Key`) |
+| `GET` | `/v1/imports/{import}` | implemented (status, coverage, unmapped, proposal id) |
+| `GET` | `/v1/imports/{import}/logs` | implemented (progress from the outbox) |
+| `POST` | `/v1/architectures/{architecture}/versions/{version}/exports` | implemented (deterministic HCL; `Idempotency-Key`) |
+| `GET` | `/v1/exports/{export}` | implemented (status, bundle hash, diagnostics, URL) |
+| `GET` | `/v1/exports/{export}/artifact` | implemented (module zip) |
 | `GET` | `/v1/...` | other product routes are still empty |
 
 Planned contracts: [API/data structures](../docs/product_context/api-data-structure.md) and

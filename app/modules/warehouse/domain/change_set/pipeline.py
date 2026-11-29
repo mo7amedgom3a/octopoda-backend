@@ -348,6 +348,7 @@ def _add_component(
 ) -> None:
     draft = op.component
     parent_id = _resolve_component_ref(draft.parent_id, temp, path=f"/ops/{index}/component/parentId")
+    owned_by_id = _resolve_component_ref(draft.owned_by_id, temp, path=f"/ops/{index}/component/ownedById")
     components[component_id] = Component(
         id=component_id,
         org_id=org_id,
@@ -357,10 +358,12 @@ def _add_component(
         resource_type_key=draft.kind,
         canonical_kind_id=draft.canonical_kind,
         parent_id=parent_id,
+        owned_by_id=owned_by_id,
         overrides=dict(draft.overrides),
         tags=dict(draft.tags),
         ownership=draft.ownership,
         source_refs=list(draft.source_refs),
+        extensions=dict(draft.extensions),
         lifecycle=Lifecycle.ACTIVE,
         created_revision=revision,
         updated_revision=revision,
@@ -641,8 +644,11 @@ def _resolve_ops(
             parent_id = _resolve_component_ref(
                 op.component.parent_id, component_temp, path=f"/ops/{index}/component/parentId"
             )
+            owned_by_id = _resolve_component_ref(
+                op.component.owned_by_id, component_temp, path=f"/ops/{index}/component/ownedById"
+            )
             component = op.component.model_copy(
-                update={"id": allocated_components[index], "parent_id": parent_id}
+                update={"id": allocated_components[index], "parent_id": parent_id, "owned_by_id": owned_by_id}
             )
             resolved.append(op.model_copy(update={"component": component}))
         elif isinstance(op, EdgeAdd):

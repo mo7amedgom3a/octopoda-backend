@@ -75,3 +75,4 @@ services:
   - {slug: elb, name: Elastic Load Balancing, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/elastic-load-balancing}
   - {slug: iam, name: AWS Identity and Access Management, category: security-identity, iconKey: aws/service/security-identity/aws-identity-and-access-management}
   - {slug: logs, name: Amazon CloudWatch, category: management-tools, iconKey: aws/service/management-tools/amazon-cloudwatch}
+  - {slug: generic, name: Generic (unmapped), category: management-tools, iconKey: aws/category/management-tools}

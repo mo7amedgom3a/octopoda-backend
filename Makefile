@@ -74,10 +74,19 @@ catalog-verify: ## Verify the committed provider surface is current (needs the .
 seed-catalog: ## Upsert catalog.* from the definitions + generated provider surface (idempotent)
 	uv run python -m scripts.seed_catalog
 
+cost-check: ## Validate the cost rate cards (no database)
+	uv run python -m scripts.seed_cost_rates --check
+
+seed-cost-rates: ## Upsert cost.skus from app/modules/cost/rate_cards (idempotent)
+	uv run python -m scripts.seed_cost_rates
+
+ingest-aws-prices: ## Ingest AWS Price List prices into cost.skus (network; args="--regions us-east-1")
+	uv run python -m scripts.ingest_aws_prices $(args)
+
 catalog-icons: ## Suggest icon keys: make catalog-icons q=lambda
 	uv run python -m scripts.catalog_icons --query "$(q)"
 
 image: ## Build the production runtime image
 	docker build --target runtime -t octopoda-backend:runtime .
 
-.PHONY: help install up down logs ps migrate revision shell lint format test openapi schema-dump r2-provision sync-icons catalog-fetch catalog-generate catalog-check catalog-verify seed-catalog catalog-icons image
+.PHONY: help install up down logs ps migrate revision shell lint format test openapi schema-dump r2-provision sync-icons catalog-fetch catalog-generate catalog-check catalog-verify seed-catalog cost-check seed-cost-rates ingest-aws-prices catalog-icons image

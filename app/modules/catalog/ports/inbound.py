@@ -19,6 +19,19 @@ class KindConnectionDTO:
 
 
 @dataclass(frozen=True, slots=True)
+class KindParentDTO:
+    """One allowed containment rule, including the child attribute that points at the parent.
+
+    ``via`` is what an importer needs: a plan carries ``vpc_id`` / ``subnet_ids`` /
+    ``vpc_config.subnet_ids``, not the parent's identity.
+    """
+
+    kind: str  # the parent type key
+    via: str | None  # child attribute that references the parent
+    required: bool
+
+
+@dataclass(frozen=True, slots=True)
 class KindDTO:
     """A resource kind and the contract needed to author and validate it."""
 
@@ -39,6 +52,7 @@ class KindDTO:
     defaults: dict[str, Any]
     ui_hints: dict[str, Any]
     allowed_parents: list[str] = field(default_factory=list)
+    parents: list[KindParentDTO] = field(default_factory=list)
     companions: list[str] = field(default_factory=list)
     connections: list[KindConnectionDTO] = field(default_factory=list)
     # None on list responses: the full schema is large (tens of KB per kind).

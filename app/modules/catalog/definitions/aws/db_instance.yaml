@@ -14,7 +14,7 @@ metadata:
 placement:
   container: false
   allowedParents:
-    - {kind: aws_subnet, via: db_subnet_group_name}
+    - {kind: aws_db_subnet_group, via: db_subnet_group_name}
 
 ui:
   shape: node

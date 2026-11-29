@@ -24,8 +24,6 @@ ROW_FOR: dict[type, type] = {
     e.ConnectionImplementation: m.ConnectionImplementationRow,
     e.CompanionRule: m.CompanionRuleRow,
     e.RegionAvailability: m.RegionAvailabilityRow,
-    e.PriceDimension: m.PriceDimensionRow,
-    e.Price: m.PriceRow,
     e.PolicyRule: m.PolicyRuleRow,
     e.Icon: m.IconRow,
     e.IconVariant: m.IconVariantRow,

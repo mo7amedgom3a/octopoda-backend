@@ -59,6 +59,8 @@ ignore = ["PLR0913", "PLW0603"]
 # interpolated from input, so S608 is a false positive there (the projects suite noqa's each line).
 "tests/integration/test_warehouse_*.py" = ["S101", "PLR2004", "S608"]
 "tests/integration/test_p3_surface.py" = ["S101", "PLR2004", "S608"]
+"tests/integration/test_terraform_import.py" = ["S101", "PLR2004", "S608"]
+"tests/integration/test_terraform_export.py" = ["S101", "PLR2004", "S608"]
 # Pydantic copies mutable defaults per instance, so RUF012 is a false positive for models.
 "app/**/domain/**" = ["RUF012"]
 "app/shared/**" = ["RUF012"]
@@ -101,6 +103,7 @@ modules = [
     "app.modules.dsl",
     "app.modules.terraform",
     "app.modules.evidence",
+    "app.modules.cost",
     "app.modules.sync",
     "app.modules.git_integration",
     "app.modules.agents",
@@ -114,6 +117,9 @@ ignore_imports = [
     # protocols (auth chain, catalog port). Module routers may depend on it; they still never
     # import another module directly.
     "app.modules.*.api.** -> app.api.deps",
+    # A Temporal activity runs outside a request, so it builds its own session and ports through
+    # the same composition root. The workflow module itself stays free of module imports.
+    "app.modules.*.workflows.activities -> app.api.deps",
 ]
 unmatched_ignore_imports_alerting = "none"
 
@@ -130,6 +136,7 @@ containers = [
     "app.modules.dsl",
     "app.modules.terraform",
     "app.modules.evidence",
+    "app.modules.cost",
     "app.modules.sync",
     "app.modules.git_integration",
     "app.modules.agents",

@@ -26,6 +26,7 @@ SUBNET = "aws_subnet"
 LAMBDA = "aws_lambda_function"
 BUCKET = "aws_s3_bucket"
 DATABASE = "aws_db_instance"
+ROLE = "aws_iam_role"
 
 _ACTOR = ActorRef(type=ActorType.USER, id="usr_00000000000000000000000000", name="Test")
 
@@ -53,6 +54,7 @@ def kind(
     parents: tuple[str, ...] = (),
     outbound: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (),
     required: tuple[str, ...] = (),
+    companions: tuple[str, ...] = (),
     schema: dict[str, Any] | None = None,
 ) -> KindSnapshot:
     return KindSnapshot(
@@ -65,7 +67,7 @@ def kind(
             ConnectionRuleSnapshot(direction="outbound", kind=to_kind, intents=intents, actions=actions)
             for to_kind, intents, actions in outbound
         ),
-        companions=(),
+        companions=companions,
         required_attrs=required,
         json_schema=SCHEMA if schema is None else schema,
     )
@@ -89,7 +91,12 @@ def lambda_kind() -> KindSnapshot:
             (DATABASE, ("reads_writes",), ()),
         ),
         required=("function_name", "role"),
+        companions=(ROLE,),
     )
+
+
+def role_kind() -> KindSnapshot:
+    return kind(ROLE, canonical="identity_role")
 
 
 def bucket_kind() -> KindSnapshot:
@@ -97,7 +104,7 @@ def bucket_kind() -> KindSnapshot:
 
 
 def all_kinds() -> dict[str, KindSnapshot]:
-    kinds = [vpc_kind(), subnet_kind(), lambda_kind(), bucket_kind(), kind(DATABASE)]
+    kinds = [vpc_kind(), subnet_kind(), lambda_kind(), bucket_kind(), kind(DATABASE), role_kind()]
     return {snapshot.type_key: snapshot for snapshot in kinds}
 
 

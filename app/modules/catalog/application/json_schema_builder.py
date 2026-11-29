@@ -126,14 +126,20 @@ def block_has_input(block: dict[str, Any]) -> bool:
 
 def _block_schema(block: dict[str, Any]) -> dict[str, Any]:
     inner = _object_schema(block.get("attributes") or {}, block.get("blocks") or {}, required=[])
-    nesting = block.get("nesting")
+    nesting = block.get("nesting") or "list"
     min_items = int(block.get("minItems") or 0)
     max_items = block.get("maxItems")
+    # `x-tf-block` is the only way a JSON Schema consumer can tell a nested HCL block
+    # (`environment { variables = ... }`) from an object-typed argument (`tags = {...}`).
     if nesting == "single":
-        return inner
+        return {**inner, "x-tf-block": "single"}
     if nesting == "map":
-        return {"type": "object", "additionalProperties": inner}
-    schema: dict[str, Any] = {"type": "array", "items": inner}
+        return {"type": "object", "additionalProperties": inner, "x-tf-block": "map"}
+    schema: dict[str, Any] = {
+        "type": "array",
+        "items": inner,
+        "x-tf-block": "set" if nesting == "set" else "list",
+    }
     if nesting == "set":
         schema["uniqueItems"] = True
     if min_items:

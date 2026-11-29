@@ -1,0 +1,19 @@
+# Elastic Load Balancing: hourly charge + capacity units (LCU for ALB, NLCU for NLB).
+provider: aws
+serviceCode: AWSELB
+sourceUrl: https://aws.amazon.com/elasticloadbalancing/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: alb.hours
+    unit: Hrs
+    rate: 0.0225
+  - code: alb.lcu
+    unit: LCU-Hrs
+    rate: 0.008
+  - code: nlb.hours
+    unit: Hrs
+    rate: 0.0225
+  - code: nlb.lcu
+    unit: NLCU-Hrs
+    rate: 0.006

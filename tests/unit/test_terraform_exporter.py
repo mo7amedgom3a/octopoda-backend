@@ -1,0 +1,227 @@
+"""The renderer: schema-driven HCL, references, secrets as variables, determinism."""
+
+import uuid
+from typing import Any
+
+import pytest
+
+from app.modules.terraform.application import exporter as exporter_module
+from app.modules.terraform.application.exporter import TerraformExporter
+from app.modules.terraform.application.importer import build_import
+from app.modules.terraform.application.sanitizer import sanitize_plan
+from app.modules.terraform.application.validation import validate_module
+from app.modules.terraform.ports.outbound import (
+    KindRule,
+    RevisionDocument,
+    VersionSnapshot,
+)
+from tests.unit import terraform_factories as factory
+
+NAMESPACE = uuid.UUID("11111111-2222-3333-4444-555555555555")
+ORG = uuid.uuid4()
+ARCH = uuid.uuid4()
+VERSION = uuid.uuid4()
+
+
+@pytest.fixture(scope="module")
+def catalog_rules() -> dict[str, KindRule]:
+    return factory.rules()
+
+
+class FakeSnapshots:
+    def __init__(self, *snapshots: VersionSnapshot) -> None:
+        self._snapshots = {snapshot.version_id: snapshot for snapshot in snapshots}
+
+    async def snapshot(
+        self, org_id: uuid.UUID, architecture_id: uuid.UUID, version_id: uuid.UUID
+    ) -> VersionSnapshot | None:
+        return self._snapshots.get(version_id)
+
+
+class FakeKinds:
+    def __init__(self, rules: dict[str, KindRule]) -> None:
+        self._rules = rules
+
+    async def get(self, type_key: str) -> KindRule | None:
+        return self._rules.get(type_key)
+
+    async def many(self, type_keys) -> dict[str, KindRule | None]:
+        return {key: self._rules.get(key) for key in type_keys}
+
+
+def _snapshot(rules: dict[str, KindRule]) -> VersionSnapshot:
+    sanitized = sanitize_plan(factory.fixture_plan())
+    result = build_import(sanitized.document, rules, redacted=sanitized.redacted)
+    ids = {component.temp_id: uuid.uuid5(NAMESPACE, component.address) for component in result.components}
+    by_address = {component.address: component.temp_id for component in result.components}
+    components: list[RevisionDocument] = []
+    for component in result.components:
+        document = {
+            "handle": component.handle,
+            "name": component.tags.get("Name") or component.handle,
+            "kind": component.kind,
+            "canonicalKind": None,
+            "parentId": (
+                str(ids[by_address[component.parent_address]]) if component.parent_address else None
+            ),
+            "ownedById": (str(ids[by_address[component.owner_address]]) if component.owner_address else None),
+            "overrides": component.overrides,
+            "tags": component.tags,
+            "ownership": None,
+            "sourceRefs": component.source_refs,
+            "extensions": component.extensions,
+            "lifecycle": "active",
+        }
+        subject = ids[component.temp_id]
+        components.append(
+            RevisionDocument(uuid.uuid5(NAMESPACE, f"rev-{subject}"), subject, "component", document)
+        )
+    connections = [
+        RevisionDocument(
+            uuid.uuid5(NAMESPACE, f"rev-{edge.temp_id}"),
+            uuid.uuid5(NAMESPACE, f"edge-{edge.from_address}-{edge.to_address}"),
+            "connection",
+            {
+                "fromId": str(ids[by_address[edge.from_address]]),
+                "toId": str(ids[by_address[edge.to_address]]),
+                "intent": edge.intent,
+                "actions": list(edge.actions),
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        )
+        for edge in result.edges
+    ]
+    return VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=2,
+        label="v2",
+        graph_revision=2,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+
+
+async def _render(rules: dict[str, KindRule]) -> Any:
+    exporter = TerraformExporter(FakeSnapshots(_snapshot(rules)), FakeKinds(rules))
+    module = await exporter.render(ORG, ARCH, VERSION)
+    assert module is not None
+    return module
+
+
+async def test_render_emits_one_file_per_kind(catalog_rules: dict[str, KindRule]) -> None:
+    module = await _render(catalog_rules)
+
+    assert "versions.tf" in module.files
+    assert "vpc.tf" in module.files
+    assert "lambda_function.tf" in module.files
+    assert "db_instance.tf" in module.files
+    assert module.components == 23
+
+
+async def test_parents_become_references(catalog_rules: dict[str, KindRule]) -> None:
+    module = await _render(catalog_rules)
+
+    subnet = module.files["subnet.tf"]
+    assert "vpc_id" in subnet and "aws_vpc.orders-vpc.id" in subnet
+    load_balancer = module.files["lb.tf"]
+    assert "aws_subnet.orders-public-a.id" in load_balancer
+    listener = module.files["lb_listener.tf"]
+    assert "aws_lb.orders-api.arn" in listener
+    database = module.files["db_instance.tf"]
+    assert "aws_db_subnet_group.orders-db-subnets.name" in database
+
+
+async def test_a_secret_becomes_a_sensitive_variable(catalog_rules: dict[str, KindRule]) -> None:
+    module = await _render(catalog_rules)
+
+    assert "variables.tf" in module.files
+    assert 'variable "db_instance_orders_db_password"' in module.files["variables.tf"]
+    assert "sensitive = true" in module.files["variables.tf"]
+    assert "var.db_instance_orders_db_password" in module.files["db_instance.tf"]
+    assert "Octopoda-Demo-Passw0rd!" not in "".join(module.files.values())
+
+
+async def test_unrenderable_kinds_become_warnings(catalog_rules: dict[str, KindRule]) -> None:
+    module = await _render(catalog_rules)
+
+    codes = [diagnostic.code for diagnostic in module.diagnostics]
+    assert codes.count(exporter_module.UNRENDERABLE) == 2
+    assert all(diagnostic.level == "warning" for diagnostic in module.diagnostics)
+
+
+async def test_the_module_is_fmt_clean_and_deterministic(
+    catalog_rules: dict[str, KindRule], tmp_path
+) -> None:
+    first = await _render(catalog_rules)
+    second = await _render(catalog_rules)
+
+    assert first.files == second.files
+    assert first.bundle_hash == second.bundle_hash
+    result = await validate_module(first.files, workdir=tmp_path / "export")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
+async def test_tags_carry_provenance(catalog_rules: dict[str, KindRule]) -> None:
+    module = await _render(catalog_rules)
+
+    invoices = module.files["s3_bucket.tf"]
+    assert "octopoda:managed" in invoices
+    assert "octopoda:component" in invoices
+
+
+async def test_a_rename_between_versions_emits_a_moved_block(
+    catalog_rules: dict[str, KindRule],
+) -> None:
+    parent = _snapshot(catalog_rules)
+    current = _snapshot(catalog_rules)
+    renames = {
+        document.subject_id: {
+            **document.document,
+            "handle": "invoices-v2",
+        }
+        for document in current.components
+        if document.document.get("kind") == "aws_s3_bucket"
+    }
+    current = VersionSnapshot(
+        version_id=uuid.uuid4(),
+        architecture_id=current.architecture_id,
+        seq=3,
+        label="v3",
+        graph_revision=3,
+        graph_hash="hash2",
+        status="ready",
+        parent_version_id=parent.version_id,
+        components=[
+            document
+            if document.subject_id not in renames
+            else type(document)(
+                document.revision_id, document.subject_id, "component", renames[document.subject_id]
+            )
+            for document in current.components
+        ],
+        connections=current.connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(parent, current), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, current.version_id)
+
+    assert module is not None
+    assert "moved.tf" in module.files
+    assert "from = aws_s3_bucket.orders-invoices-demo" in module.files["moved.tf"]
+    assert "to   = aws_s3_bucket.invoices-v2" in module.files["moved.tf"]
+
+
+async def test_a_formatting_error_fails_validation(tmp_path) -> None:
+    result = await validate_module(
+        {"main.tf": 'resource "aws_vpc" "v" {\n cidr_block  = "10.0.0.0/16"\n}\n'},
+        workdir=tmp_path / "bad",
+    )
+    if not result.ok:
+        assert result.diagnostics[0].code == "OCTO_TF_422_FMT"

@@ -1,0 +1,19 @@
+# Amazon S3 Standard storage class.
+provider: aws
+serviceCode: AmazonS3
+sourceUrl: https://aws.amazon.com/s3/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: storage.standard
+    unit: GB-Mo
+    tiers:
+      - {start: 0, end: 51200, rate: 0.023}
+      - {start: 51200, end: 512000, rate: 0.022}
+      - {start: 512000, rate: 0.021}
+  - code: requests.tier1          # PUT, COPY, POST, LIST
+    unit: Requests
+    rate: 0.000005
+  - code: requests.tier2          # GET, SELECT and all other requests
+    unit: Requests
+    rate: 0.0000004

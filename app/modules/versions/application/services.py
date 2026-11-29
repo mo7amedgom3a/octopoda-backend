@@ -27,7 +27,12 @@ from app.modules.versions.application.restore import build_restore_ops
 from app.modules.versions.domain.entities import Version
 from app.modules.versions.domain.repositories import VersionRepository
 from app.modules.versions.domain.value_objects import VersionManifest, VersionStatus
-from app.modules.versions.ports.inbound import VersionDTO, VersionRecord
+from app.modules.versions.ports.inbound import (
+    RevisionSlice,
+    VersionDTO,
+    VersionRecord,
+    VersionSnapshotDTO,
+)
 from app.modules.versions.ports.outbound import WarehouseReader
 from app.shared.authz import ActorContext
 from app.shared.pagination import CursorKey, clamp_limit, decode_cursor, encode_cursor
@@ -107,6 +112,51 @@ class VersionsService:
         policy.require_read(actor)
         policy.ensure_project_visible(actor, scope.project_id)
         return await self._view(scope, version)
+
+    async def snapshot(
+        self, org_id: UUID, architecture_id: UUID, version_id: UUID
+    ) -> VersionSnapshotDTO | None:
+        """Tenancy-checked read for the composition root: the caller already authorized itself."""
+        version = await self._versions.get(version_id)
+        if version is None or version.org_id != org_id or version.architecture_id != architecture_id:
+            return None
+        manifest = version.manifest
+        revision_ids = [*manifest.components.values(), *manifest.connections.values()]
+        documents = await self._warehouse.revisions(org_id, architecture_id, revision_ids)
+        return VersionSnapshotDTO(
+            version=VersionDTO(
+                id=version.id,
+                architecture_id=version.architecture_id,
+                seq=version.seq,
+                label=version.label,
+                graph_revision=version.graph_revision,
+                status=version.status.value,
+                created_at=version.created_at,
+            ),
+            parent_version_id=version.parent_version_id,
+            graph_revision=version.graph_revision,
+            graph_hash=version.graph_hash,
+            components=[
+                RevisionSlice(
+                    revision_id=document.revision_id,
+                    subject_id=document.subject_id,
+                    subject_type=document.subject_type,
+                    document=document.document,
+                )
+                for document in documents
+                if document.subject_type == "component"
+            ],
+            connections=[
+                RevisionSlice(
+                    revision_id=document.revision_id,
+                    subject_id=document.subject_id,
+                    subject_type=document.subject_type,
+                    document=document.document,
+                )
+                for document in documents
+                if document.subject_type != "component"
+            ],
+        )
 
     async def diff(
         self, actor: ActorContext, scope: ArchitectureScope, *, from_seq: int, to_seq: int

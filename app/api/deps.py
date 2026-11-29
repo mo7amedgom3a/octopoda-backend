@@ -13,7 +13,8 @@ two steps: load the row without a tenant filter, then ask identity whether the c
 organization. An invisible row is a 404, exactly like an invisible org.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
@@ -23,13 +24,18 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.db.session import get_session
+from app.core.db.session import get_session, session_scope
 from app.core.db.unit_of_work import get_write_session
 from app.core.errors import NotFoundError, UnauthorizedError
 from app.core.ids import IdPrefix, decode, encode
 from app.modules.catalog.application.queries import KindQueries
 from app.modules.catalog.infrastructure.repositories import SqlKindRepository
 from app.modules.catalog.ports.inbound import CatalogPort
+from app.modules.cost.adapters.warehouse_adapter import WarehouseGraphAdapter
+from app.modules.cost.application.ingest.service import PricingIngestService
+from app.modules.cost.application.services import CostService
+from app.modules.cost.infrastructure.repositories import SqlSkuRepository
+from app.modules.cost.ports.outbound import PriceListSource
 from app.modules.identity.application import policy
 from app.modules.identity.application.services import IdentityService
 from app.modules.identity.infrastructure.repositories import (
@@ -52,6 +58,22 @@ from app.modules.projects.infrastructure.repositories import (
     SqlProjectRepository,
 )
 from app.modules.projects.ports.inbound import ProjectsFacade
+from app.modules.terraform.adapters.catalog_adapter import CatalogKindAdapter
+from app.modules.terraform.adapters.versions_adapter import VersionsSnapshotAdapter
+from app.modules.terraform.adapters.warehouse_adapter import WarehouseAdapter
+from app.modules.terraform.application.export_runner import ExportRunner
+from app.modules.terraform.application.exporter import TerraformExporter
+from app.modules.terraform.application.policy import ERROR_NOT_FOUND as TERRAFORM_NOT_FOUND
+from app.modules.terraform.application.runner import ImportRunner
+from app.modules.terraform.application.services import ExportService, ImportService
+from app.modules.terraform.domain.entities import ExportJob, ImportJob
+from app.modules.terraform.infrastructure.artifacts import ArtifactStoreAdapter
+from app.modules.terraform.infrastructure.repositories import (
+    SqlExportJobRepository,
+    SqlImportJobRepository,
+)
+from app.modules.terraform.ports.inbound import TerraformPort
+from app.modules.terraform.ports.outbound import VersionSnapshots
 from app.modules.ui_schema.adapters.catalog_adapter import CatalogKindReader
 from app.modules.ui_schema.adapters.layout_adapter import LayoutReaderAdapter
 from app.modules.ui_schema.adapters.warehouse_adapter import WarehouseGraphReader
@@ -342,10 +364,52 @@ def get_warehouse_port(
         validator,
         service,
         ProjectsScopeAdapter(projects),
+        SqlProposalRepository(session),
     )
 
 
 WarehousePortDep = Annotated[WarehousePort, Depends(get_warehouse_port)]
+
+
+# --- cost --------------------------------------------------------------------------------------
+
+
+def get_cost_service(session: Annotated[AsyncSession, Depends(get_session)]) -> CostService:
+    """Estimates over a plain service list: prices only, no graph access."""
+    return CostService(SqlSkuRepository(session))
+
+
+CostServiceDep = Annotated[CostService, Depends(get_cost_service)]
+
+
+def get_architecture_cost_service(
+    session: Annotated[AsyncSession, Depends(get_session)], warehouse: WarehousePortDep
+) -> CostService:
+    """Estimates over a stored architecture: prices + the warehouse graph."""
+    return CostService(SqlSkuRepository(session), WarehouseGraphAdapter(warehouse))
+
+
+ArchitectureCostServiceDep = Annotated[CostService, Depends(get_architecture_cost_service)]
+
+
+@asynccontextmanager
+async def _sku_repository_scope() -> AsyncIterator[SqlSkuRepository]:
+    """A short-lived session for one ingest step; commits when the block exits cleanly."""
+    async with session_scope() as session:
+        yield SqlSkuRepository(session)
+        await session.commit()
+
+
+def build_pricing_ingest_service(source: PriceListSource) -> PricingIngestService:
+    """Pricing ingestion for the worker activity and the CLI (needs ``init_engine`` first)."""
+    return PricingIngestService(source, _sku_repository_scope)
+
+
+def build_cost_service(session: AsyncSession, settings: Settings) -> CostService:
+    """The cost service wired without FastAPI (seed script, worker activities)."""
+    return CostService(
+        SqlSkuRepository(session), WarehouseGraphAdapter(build_warehouse_port(session, settings))
+    )
 
 
 def get_versions_service(
@@ -463,3 +527,202 @@ async def get_proposal_context(
 
 
 ProposalContext = Annotated[ResolvedProposal, Depends(get_proposal_context)]
+
+
+# --- terraform -----------------------------------------------------------------------------------
+
+
+def build_catalog_port(session: AsyncSession, settings: Settings) -> CatalogPort:
+    """A plain factory for callers that own a session (the terraform runner, the worker)."""
+    return KindQueries(SqlKindRepository(session), settings.assets_cdn_base_url)
+
+
+def build_warehouse_port(session: AsyncSession, settings: Settings) -> WarehousePort:
+    """The warehouse port wired without FastAPI, for the import runner's own session."""
+    catalog = build_catalog_port(session, settings)
+    validator = ChangeSetValidator(SqlGraphRepository(session), CatalogKindLookupAdapter(catalog))
+    projects = ProjectsService(
+        session,
+        projects=SqlProjectRepository(session),
+        architectures=SqlArchitectureRepository(session),
+    )
+    service = ChangeSetService(
+        session,
+        graph=SqlGraphRepository(session),
+        change_sets=SqlChangeSetRepository(session),
+        provenance=SqlProvenanceRepository(session),
+        proposals=SqlProposalRepository(session),
+        conflicts=SqlConflictRepository(session),
+        validator=validator,
+        versions=VersionsRecorder(VersionRecorder(SqlVersionRepository(session))),
+    )
+    return WarehouseQueries(
+        SqlGraphRepository(session),
+        validator,
+        service,
+        ProjectsScopeAdapter(projects),
+        SqlProposalRepository(session),
+    )
+
+
+def build_warehouse_adapter(session: AsyncSession, settings: Settings) -> WarehouseAdapter:
+    return WarehouseAdapter(build_warehouse_port(session, settings))
+
+
+def get_warehouse_adapter(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    settings: AppSettings,
+) -> WarehouseAdapter:
+    return build_warehouse_adapter(session, settings)
+
+
+WarehouseAdapterDep = Annotated[WarehouseAdapter, Depends(get_warehouse_adapter)]
+
+
+def build_import_runner(settings: Settings) -> ImportRunner:
+    """The job body: one runner, used by the in-process task and by the Temporal activity."""
+    return ImportRunner(
+        kinds=lambda session: CatalogKindAdapter(build_catalog_port(session, settings)),
+        warehouse=lambda session: build_warehouse_adapter(session, settings),
+        jobs=SqlImportJobRepository,
+        artifacts=ArtifactStoreAdapter(settings),
+    )
+
+
+def get_import_runner(settings: AppSettings) -> ImportRunner:
+    return build_import_runner(settings)
+
+
+def get_import_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    runner: Annotated[ImportRunner, Depends(get_import_runner)],
+    settings: AppSettings,
+    warehouse: WarehouseAdapterDep,
+) -> ImportService:
+    return ImportService(
+        session,
+        SqlImportJobRepository(session),
+        runner=runner,
+        artifacts=ArtifactStoreAdapter(settings),
+        settings=settings,
+        warehouse=warehouse,
+    )
+
+
+ImportServiceDep = Annotated[ImportService, Depends(get_import_service)]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedImport:
+    """``{import}`` plus the caller, resolved against that job's organization."""
+
+    actor: ActorContext
+    job: ImportJob
+
+
+async def get_import_context(
+    import_id: Annotated[str, Path(min_length=1, max_length=64, description="Import public id (imp_…)")],
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+) -> ResolvedImport:
+    """Load the job unscoped, then prove the caller may see its org (404 either way)."""
+    job_id = _decode_or_404(import_id, IdPrefix.IMPORT, TERRAFORM_NOT_FOUND, "Import job")
+    job = await SqlImportJobRepository(session).get(job_id)
+    if job is None:
+        raise NotFoundError("Import job not found", code=TERRAFORM_NOT_FOUND)
+    actor = await _resolve_org_actor(
+        identity, principal, job.org_id, error_code=TERRAFORM_NOT_FOUND, what="Import job"
+    )
+    return ResolvedImport(actor=actor, job=job)
+
+
+ImportContext = Annotated[ResolvedImport, Depends(get_import_context)]
+
+
+def get_version_snapshots(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    warehouse: WarehousePortDep,
+) -> VersionSnapshots:
+    """A version with its documents resolved; the exporter never reads the live graph."""
+    return VersionsSnapshotAdapter(
+        VersionsService(SqlVersionRepository(session), WarehouseReaderAdapter(warehouse))
+    )
+
+
+VersionSnapshotsDep = Annotated[VersionSnapshots, Depends(get_version_snapshots)]
+
+
+def get_terraform_port(
+    snapshots: VersionSnapshotsDep,
+    catalog: Annotated[CatalogPort, Depends(get_catalog_port)],
+) -> TerraformPort:
+    """The render facade `evidence` consumes (no job, no artifact, no HTTP)."""
+    return TerraformExporter(snapshots, CatalogKindAdapter(catalog))
+
+
+TerraformPortDep = Annotated[TerraformPort, Depends(get_terraform_port)]
+
+
+def build_export_runner(settings: Settings) -> ExportRunner:
+    return ExportRunner(
+        snapshots=lambda session: VersionsSnapshotAdapter(
+            VersionsService(
+                SqlVersionRepository(session), WarehouseReaderAdapter(build_warehouse_port(session, settings))
+            )
+        ),
+        kinds=lambda session: CatalogKindAdapter(build_catalog_port(session, settings)),
+        jobs=SqlExportJobRepository,
+        artifacts=ArtifactStoreAdapter(settings),
+        settings=settings,
+    )
+
+
+def get_export_runner(settings: AppSettings) -> ExportRunner:
+    return build_export_runner(settings)
+
+
+def get_export_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    snapshots: VersionSnapshotsDep,
+    runner: Annotated[ExportRunner, Depends(get_export_runner)],
+    settings: AppSettings,
+) -> ExportService:
+    return ExportService(
+        session,
+        SqlExportJobRepository(session),
+        snapshots=snapshots,
+        artifacts=ArtifactStoreAdapter(settings),
+        settings=settings,
+        runner=runner,
+    )
+
+
+ExportServiceDep = Annotated[ExportService, Depends(get_export_service)]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedExport:
+    """``{export}`` plus the caller, resolved against that job's organization."""
+
+    actor: ActorContext
+    job: ExportJob
+
+
+async def get_export_context(
+    export_id: Annotated[str, Path(min_length=1, max_length=64, description="Export public id (exp_…)")],
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+) -> ResolvedExport:
+    job_id = _decode_or_404(export_id, IdPrefix.EXPORT, TERRAFORM_NOT_FOUND, "Export job")
+    job = await SqlExportJobRepository(session).get(job_id)
+    if job is None:
+        raise NotFoundError("Export job not found", code=TERRAFORM_NOT_FOUND)
+    actor = await _resolve_org_actor(
+        identity, principal, job.org_id, error_code=TERRAFORM_NOT_FOUND, what="Export job"
+    )
+    return ResolvedExport(actor=actor, job=job)
+
+
+ExportContext = Annotated[ResolvedExport, Depends(get_export_context)]

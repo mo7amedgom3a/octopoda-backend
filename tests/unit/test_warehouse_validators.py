@@ -14,6 +14,7 @@ from tests.unit.warehouse_factories import (
     BUCKET,
     LAMBDA,
     ORG_ID,
+    ROLE,
     SUBNET,
     VPC,
     all_kinds,
@@ -105,6 +106,42 @@ def test_containment_cycle_is_blocking() -> None:
         kinds,
     )
     assert codes.ERROR_CYCLE in _codes(issues)
+
+
+# --- ownership (companions) -------------------------------------------------------------------
+
+
+def test_companion_owned_by_a_declared_owner_is_accepted() -> None:
+    issues = _issues(
+        [
+            _add("orders", LAMBDA, tempId="fn", overrides={"role": "x", "function_name": "orders"}),
+            _add("orders-role", ROLE, ownedById="fn"),
+        ]
+    )
+    assert codes.ERROR_INVALID_PARENT not in _codes(issues)
+
+
+def test_companion_of_an_undeclared_owner_kind_is_blocking() -> None:
+    issues = _issues(
+        [
+            _add("invoices", BUCKET, tempId="bucket"),
+            _add("orders-role", ROLE, ownedById="bucket"),
+        ]
+    )
+    assert codes.ERROR_INVALID_PARENT in _codes(issues)
+    assert any("not a companion" in issue.message for issue in issues)
+
+
+def test_owner_must_be_a_live_component() -> None:
+    issues = _issues([_add("orders-role", ROLE, ownedById=str(component("ghost").id))])
+    assert codes.ERROR_INVALID_PARENT in _codes(issues)
+    assert any("owner must be a live component" in issue.message for issue in issues)
+
+
+def test_a_component_cannot_own_itself() -> None:
+    issues = _issues([_add("orders-role", ROLE, tempId="me", ownedById="me")])
+    assert codes.ERROR_INVALID_PARENT in _codes(issues)
+    assert any("cannot own itself" in issue.message for issue in issues)
 
 
 def test_removing_a_component_with_live_children_is_blocking() -> None:

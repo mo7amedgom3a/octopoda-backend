@@ -1,0 +1,22 @@
+# VPC-billed networking: NAT gateways, interface endpoints, public IPv4 addresses.
+provider: aws
+serviceCode: AmazonVPC
+sourceUrl: https://aws.amazon.com/vpc/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: nat.hours
+    unit: Hrs
+    rate: 0.045
+  - code: nat.bytes
+    unit: GB
+    rate: 0.045
+  - code: endpoint.interface.hours   # per endpoint per AZ
+    unit: Hrs
+    rate: 0.01
+  - code: endpoint.interface.bytes
+    unit: GB
+    rate: 0.01
+  - code: public_ipv4.hours          # every in-use public IPv4 address (since 2024-02-01)
+    unit: Hrs
+    rate: 0.005

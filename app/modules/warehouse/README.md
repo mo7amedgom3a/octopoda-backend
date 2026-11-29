@@ -85,7 +85,7 @@ Full contract: [08 §2–§7](../../../../docs/product_context/08-architecture-s
 | `EdgeIntent` | `routes_to`, `invokes`, `reads_from`, `writes_to`, `reads_writes`, `triggers`, `publishes_to`, `subscribes_to`, `uses_identity`, `secured_by`, `egress_to` | Final vocabulary is ADR D2; API may map a smaller set |
 | `GraphRevision` | Monotonic revision per architecture | Server is ordering authority; never moves backwards |
 | `ChangeSet` | Typed mutation envelope | `id`, `baseRevision`, `actor`, `source`, `idempotencyKey`, `ops`, status |
-| `ChangeOp` | `component.add/update/reparent/remove`, `edge.add/update/remove`, `layout.update` (delegated), `evidence.attach`, `version.create`, `proposal.resolve` | Atomic; validated in order |
+| `ChangeOp` | `component.add/update/reparent/remove`, `edge.add/update/remove`, `layout.update` (delegated), `evidence.attach`, `version.create`, `proposal.resolve` | Atomic; validated in order. `component.add` accepts `parentId`, `ownedById` (a declared catalog companion) and `extensions` |
 | `ValidationIssue` | Stable code + path + severity | Warnings don’t block; violations do |
 | `Conflict` | Field authority / concurrent / structural | Both sides + provenance; never silent overwrite |
 | `Proposal` | Unapplied change set + rationale/diff | Always human/policy approval; accepted → apply |

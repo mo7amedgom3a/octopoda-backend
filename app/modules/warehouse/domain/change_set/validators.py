@@ -216,6 +216,8 @@ def _containment_issues(
                 )
             )
 
+        issues.extend(_ownership_issues(index, component, kinds, final_components))
+
     for removed in plan.removed_component_ids:
         children = [
             subject_id
@@ -247,6 +249,49 @@ def _cycle_from(start: UUID, parents: Mapping[UUID, UUID | None]) -> list[UUID] 
         if cursor is not None and cursor not in parents:
             return None  # a dangling parent is INVALID_PARENT, not a cycle
     return None
+
+
+def _ownership_issues(
+    index: int,
+    component: Component,
+    kinds: Mapping[str, KindSnapshot],
+    final_components: Mapping[UUID, Component],
+) -> list[ValidationIssue]:
+    """A companion must be a kind its owner declares (``companion_rules``), and never itself."""
+    if component.owned_by_id is None:
+        return []
+    if component.owned_by_id == component.id:
+        return [
+            _issue(
+                codes.ERROR_INVALID_PARENT,
+                "a component cannot own itself",
+                f"/ops/{index}/component/ownedById",
+            )
+        ]
+    owner = final_components.get(component.owned_by_id)
+    if owner is None:
+        return [
+            _issue(
+                codes.ERROR_INVALID_PARENT,
+                "owner must be a live component of this architecture",
+                f"/ops/{index}/component/ownedById",
+            )
+        ]
+    owner_kind = kinds.get(owner.resource_type_key)
+    if owner_kind is None:
+        return []
+    if component.resource_type_key not in owner_kind.companions:
+        declared = ", ".join(owner_kind.companions) or "none"
+        return [
+            _issue(
+                codes.ERROR_INVALID_PARENT,
+                f"{component.resource_type_key} is not a companion of {owner.resource_type_key}; "
+                f"companions: {declared}",
+                f"/ops/{index}/component/ownedById",
+                target_id=owner.id,
+            )
+        ]
+    return []
 
 
 # --- edges ------------------------------------------------------------------------------------

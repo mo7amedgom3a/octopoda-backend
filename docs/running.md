@@ -195,7 +195,9 @@ The canonical list is [`.env.example`](../.env.example).
 | `OPENAI_API_KEY` | unset | unset | Agent features are not wired yet |
 
 **Never put real cloud credentials in this stack.** The backend intentionally has no field for
-AWS/GCP/Azure keys. `AWS_REGION`, `S3_ENDPOINT_URL` and `S3_BUCKET` configure artifact storage,
+AWS/GCP/Azure keys. Plans and export bundles go to **Cloudflare R2** when its credentials are set
+(`R2_ARTIFACTS_BUCKET`, or the assets bucket when unset), then to S3/LocalStack
+(`AWS_REGION`, `S3_ENDPOINT_URL`, `S3_BUCKET`), then to `ARTIFACTS_DIR` on disk,
 not cloud access.
 
 ### Signing in locally
@@ -317,6 +319,42 @@ websocat "ws://localhost:8000/v1/ws?ticket=$TICKET"   # or any WS client
 Delivery is at-least-once: dedupe by envelope `id`, and reconnect with a fresh ticket (60 s TTL).
 `REALTIME_ENABLED=false` disables the relay when only the worker should publish.
 
+### Terraform import and export
+
+The example stack lives in [`examples/orders-infra/`](../examples/orders-infra/README.md) with a
+committed `plan.json` (generated credential-free: `terraform init -plugin-dir
+~/.terraform.d/plugin-cache`, `plan -refresh=false`, `show -json`). Import it, poll the job, accept
+the proposal, export the version:
+
+```bash
+IMP=$(curl -s -X POST "localhost:8000/v1/projects/$PRJ/imports" -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: $(uuidgen)" -F "architecture=$ARC" \
+  -F "file=@examples/orders-infra/plan.json" | jq -r .id)
+curl -s "localhost:8000/v1/imports/$IMP" -H "Authorization: Bearer $TOKEN" \
+  | jq '{status, coverage, unmapped, proposalId}'
+curl -s "localhost:8000/v1/imports/$IMP/logs" -H "Authorization: Bearer $TOKEN" \
+  | jq -r '.data[] | "\(.payload.step) \(.payload.percent // "-")"'
+
+PRP=$(curl -s "localhost:8000/v1/imports/$IMP" -H "Authorization: Bearer $TOKEN" | jq -r .proposalId)
+curl -s -X POST "localhost:8000/v1/proposals/$PRP/accept" -H "Authorization: Bearer $TOKEN"
+VER=$(curl -s "localhost:8000/v1/architectures/$ARC/versions" -H "Authorization: Bearer $TOKEN" \
+  | jq -r '.data[0].id')
+
+EXP=$(curl -s -X POST "localhost:8000/v1/architectures/$ARC/versions/$VER/exports" \
+  -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' -d '{"target":"terraform"}' | jq -r .id)
+curl -s "localhost:8000/v1/exports/$EXP" -H "Authorization: Bearer $TOKEN" \
+  | jq '{status, bundleHash, diagnostics}'
+curl -s "localhost:8000/v1/exports/$EXP/artifact" -H "Authorization: Bearer $TOKEN" -o module.zip
+```
+
+The job runs **in-process** by default (no worker required). `TERRAFORM_TEMPORAL_ENABLED=true`
+routes it to the Temporal worker instead. Validation is `terraform fmt -check` offline; set
+`TERRAFORM_PLUGIN_DIR=~/.terraform.d/plugin-cache` to also run `init -backend=false` + `validate`
+(the diagnostics land on the export job). Without object storage the zip is kept under
+`ARTIFACTS_DIR` (`var/artifacts/` by default); with S3 configured the job stores it there and `GET
+/v1/exports/{id}` returns a presigned `downloadUrl`.
+
 ### Ports
 
 Change these in `.env` if a port is taken:
@@ -373,9 +411,25 @@ docker compose down -v
 docker compose up -d --build
 ```
 
-## 8. LocalStack / S3
+## 8. Object storage (R2 / LocalStack)
 
-Start the optional profile:
+Artifacts are stored on **Cloudflare R2** when `R2_API_ENDPOINT`,
+`CLOUDFLARE_R2_ACCESS_KEY_ID` and `CLOUDFLARE_SECRET_ACCESS_KEY` are set: the adapter uses
+`R2_ARTIFACTS_BUCKET` when configured and otherwise the existing assets bucket (keys are namespaced
+`icons/` vs `imports/`/`exports/`). The private bucket is provisioned once:
+
+```bash
+npx wrangler login
+npx wrangler r2 bucket create octopoda-artifacts
+# then in .env:
+R2_ARTIFACTS_BUCKET=octopoda-artifacts
+```
+
+`uv run python -m scripts.r2_provision --check` reports both buckets (it falls back to the S3
+credentials when the Cloudflare API token cannot manage R2). Do **not** enable an r2.dev domain on
+the artifacts bucket: downloads are short-lived presigned URLs (or the authenticated API).
+
+LocalStack is the fallback when R2 is not configured. Start the optional profile:
 
 ```bash
 docker compose --profile aws up -d localstack

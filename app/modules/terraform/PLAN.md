@@ -1,263 +1,136 @@
-# `terraform` module — build plan (P4: M-INT-02 → M-TF-01)
+# `terraform` module — build plan (import → render → packaging)
 
-**Status:** proposed (29 Nov 2026) · **Prereq:** P2 (proposal path) **done**, P3 **done**
-**Tickets:** M-INT-02 (3 h) → M-TF-01 (10 h) · **Phase:** P4 in
-[mvp-execution-plan.md](../../../../docs/backlog/mvp-execution-plan.md)
-**Contract:** [README](README.md) · [08 §4.3](../../../../docs/product_context/08-architecture-sync-contracts.md) ·
-[08 §5 adapter contract](../../../../docs/product_context/08-architecture-sync-contracts.md#5-adapter-contract)
+**Status:** delivered (29 Nov 2026) · **Contract:** [README](README.md) · [templates](templates/README.md)
+**Phases:** **A** import (P4, M-INT-02 → M-TF-01) · **B** HCL rendering (P5, M-TF-02 T1) · **C** export jobs/artifacts (P6, M-TF-02 T2)
+**Specs:** [08 §4.3](../../../../docs/product_context/08-architecture-sync-contracts.md) · [08 §5](../../../../docs/product_context/08-architecture-sync-contracts.md#5-adapter-contract) · [06 IM-1…IM-4](../../../../docs/product_context/06-prd-v3.md)
 
 ## Goal
 
-A real `plan.json` becomes a reviewable graph through the **normal proposal path**: upload → job →
-sanitize → map → propose → a person accepts → a new version. No route writes graph tables, and no
-secret or account id lands in the database.
+A real `plan.json` becomes a reviewable graph through the **proposal path**, and that graph renders
+back to **deterministic, validating HCL**. No route writes graph tables, no secret or account id
+lands in the database, no apply, no cloud credentials.
 
-## Success criteria (verifiable)
+## Exit gates (all verified by tests)
 
-| # | Gate |
-| --- | --- |
-| AC1 | `POST /v1/projects/{p}/imports` with the `orders-infra` plan → `202 {importId}`; the job reaches `succeeded` |
-| AC2 | `GET /v1/imports/{id}` → `coverage.supported ≥ 90%`, `unmapped = ["aws_cloudwatch_dashboard"]`, `changeSetId` set |
-| AC3 | `GET /v1/proposals/{p}` → a diff with ~15–20 added components, every op `component.add`/`edge.add` |
-| AC4 | Accepting it applies at the head and creates **version 2**; the WS client receives `graph.patched` |
-| AC5 | The same `Idempotency-Key` yields **one** job (second call returns the same id, `202`) |
-| AC6 | No secret, no 12-digit account id in `import_jobs`, `proposals`, `change_sets` or `revisions` (scanned, not assumed) |
-| AC7 | `make lint test` green (445 → ~470), `make openapi` + `pnpm gen:api` + `pnpm typecheck` clean, no migration |
+| # | Gate | Test |
+| --- | --- | --- |
+| A1 | Upload → `202` → job `succeeded`, coverage `23/25`, two generic kinds | `test_terraform_import.py` |
+| A2 | Accepting the import proposal creates a version | `test_terraform_import.py` |
+| A3 | Same `Idempotency-Key` replays; different bytes → `409` | `test_terraform_import.py` |
+| A4 | `/logs` returns `sanitize → map → propose → done` | `test_terraform_import.py` |
+| A5 | No fixture secret or account id in jobs/proposals/change sets/revisions (scanned) | `test_terraform_import.py` |
+| B1 | Render is `fmt`-clean and byte-identical across runs | `test_terraform_exporter.py` |
+| B2 | Every `compiles` value has a compiler; generic kinds are warnings | `test_terraform_exporter.py` |
+| B3 | A redacted secret becomes `var.…` + `variables.tf` (`sensitive = true`) | `test_terraform_exporter.py` |
+| C1 | `POST exports` → `202` → `succeeded`, zip downloadable, manifest hash set | `test_terraform_export.py` |
+| C2 | Second export of the same version is byte-identical | `test_terraform_export.py` |
+| C3 | Export idempotency replays, different key creates a job, cross-tenant is `404` | `test_terraform_export.py` |
 
-## Starting point (verified)
+## Starting point (verified before the build)
 
 | Thing | State |
 | --- | --- |
-| Baseline | `make test` = **445 passed**, lint/mypy/import-contracts green, 34 API paths |
-| Domain | `ImportJob`, `ExportJob`, `FileOwnership` entities; `Coverage`, `UnmappedResource`, `JobStatus`, `SourceFile`, `ImportSource`, `IacFormat` value objects; ORM rows + mappers — **implemented** |
-| Tables | `terraform.{import_jobs, export_jobs, file_ownership}`; `uq_import_jobs_org_id_idempotency_key` exists → **no migration** |
-| Stubs to fill | `application/{importer,sanitizer,services,exporter,queries}.py`, `infrastructure/repositories.py`, `ports/{inbound,outbound}.py`, `workflows/{workflows,activities}.py`, `api/{router,schemas}.py` |
-| Proposal path | `WarehousePort.propose` + `ProposalDraft(source="terraform-import")` → `origin=import` → **authority `terraform`** already wired in P2 |
-| Versions/WS | Version per apply and `graph.patched` over the socket are live (P3), so "accept → version 2" and progress events need no new plumbing |
-| Upload | `python-multipart` 0.0.34 installed (multipart works) |
-| Temporal | Server + worker running; `ModuleSpec.workflows/activities` are collected from every module — registering is two lines |
-| Fixture tooling | `terraform` **v1.17.1** installed; the pinned **hashicorp/aws 6.36.0** provider is already in `~/.terraform.d/plugin-cache`, so `init` works offline |
-| Gaps found | **no `generic` catalog kind** (18 kinds only); **no `owned_by_id` on `component.add`**, so companions cannot be folded; **`app/core/storage/s3.py` is a 1-line stub**; `localstack` sits behind the `aws` compose profile |
+| Baseline | 445 tests, lint/mypy/import-contracts green, 34 API paths |
+| Domain + tables | `ImportJob`, `ExportJob`, `FileOwnership`; `terraform.*` tables and indexes already existed → **no migration in A, B or C** |
+| Proposal path | `WarehousePort.propose` + `source="terraform-import"` → `origin=import`, authority `terraform` |
+| Catalog | 18 kinds, `containment_rules.via_attribute` seeded, `companion_rules` seeded, `connection_implementations.injects` always `{}` |
+| Provider surface | `catalog/aws/6.36.0/*.attributes.json` with nested blocks, `required/optional/computed/sensitive` |
+| Fixture tooling | `terraform` 1.17.1 + `hashicorp/aws 6.36.0` cache → offline `init`, `plan -refresh=false`, `show -json` |
 
 ## Decisions
 
-Everything not listed follows the module README and the ticket. These are the points where the
-ticket, the contract and the code disagree, or where the plan has to choose.
+### Phase A — import (P4-1…P4-12 kept; A-1…A-6 correct what the build found)
 
 | # | Decision | Why |
 | --- | --- | --- |
-| **P4-1** | **Always propose, never apply.** Drop the ticket's "apply directly when the graph is empty". | 08 §"Proposals" says imports *always* produce a proposal, and `WarehousePort` has `propose` only (no submit). The empty-graph case is one accept. |
-| **P4-2** | A **`generic` kind** is added to the catalog (synthetic: free-form schema, neutral icon, `role: helper`). | The warehouse validates every component's kind against the catalog, so "unknown type → `generic`" is impossible without it. Ripple: the 18-kind assertions become 19. |
-| **P4-3** | **Resolve references through `configuration`, not ids.** Parents and edges come from `configuration…expressions.<attr>.references` (address → address), with literal `after` values as the fallback. | A pre-apply plan has `after.*.id = null`; address-based resolution is what actually works on a credential-free plan and on a re-import alike. |
-| **P4-4** | **Companions need a warehouse change first**: `owned_by_id` is added to `component.add` (domain, pipeline, API schema) and validated against the owner kind's catalog `companions`. | The ticket asks the importer to fold companions into owners; P2's op has no such field, and inventing a second write path is worse. |
-| **P4-5** | **S3 is optional.** `app/core/storage/s3.py` becomes a real client; if it is not configured, `plan_uri` stays `null` and the sanitized plan is parsed in memory. | The demo must not depend on a localstack profile, and the exit gate does not read `plan_uri`. Enabling `--profile aws` switches storage on with no code change. |
-| **P4-6** | **One runner, two callers.** The whole job is one activity `run_import(job_id)`; the API starts the Temporal workflow when the client is connected, otherwise an in-process task runs the same function. | Tests and `make dev` have no Temporal client attached to the API; production keeps the durable path. The activity is identical either way. |
-| **P4-7** | The fixture lives in **`octopoda-backend/examples/orders-infra/`**, not in the outer checkout. | The backend is its own git repo and its tests must run from a clean clone. |
-| **P4-8** | `total` counts `resource_changes` whose actions are not `no-op`/`delete`; `supported` = mapped to a catalog kind, `generic` = mapped to `generic`. | A plan file lists unchanged resources too; counting them would deflate coverage for no reason. |
-| **P4-9** | `source_refs = [{type: "terraform", address, module?}]`; `file`/`line` stay `null`. | `plan.json` carries addresses, not source positions — the positions live in a sanitized plan's `configuration`, not per resource. Honest beats invented. |
-| **P4-10** | The upload is **validated before the job exists** (`format_version`, non-empty `resource_changes`) → `422`. | A malformed file must not leave a queued job that can only fail. |
-| **P4-11** | Progress is one `job.progress` outbox row per step (`sanitize` 20 → `map` 60 → `propose` 90 → `done` 100), published on the architecture channel. | The relay and the WS gateway already exist; the import UI just listens. |
-| **P4-12** | Importing into a graph that already has `user`-authority paths yields a **conflicted** proposal (409 on submit is impossible — it is a proposal). | P2's authority rules apply unchanged; P4's demo path imports into a fresh architecture, and the conflict UI is P5/FE work. |
+| **P4-1** | Always propose, never apply. | 08 §Proposals; the empty-graph case is one accept. |
+| **P4-2** | A synthetic **`generic`** kind (`synthetic: true`, free-form schema, `role: helper`). | The warehouse validates kinds against the catalog; unknown types need a home (I10). |
+| **P4-3** | Resolve references through `configuration…expressions.<attr>.references`, not ids. | A pre-apply plan has `id: null` (verified). |
+| **P4-4** | `ownedById` on `component.add`, validated against the owner kind's `companions`. | Companions cannot be folded otherwise. |
+| **P4-5** | Object storage is optional and **R2-first** (S3 fallback, then disk); a configured-but-down bucket does not fail an upload. | The project already owns the R2 account; the demo and tests never need LocalStack, and the runner keeps the plan in memory when storage is unavailable. |
+| **P4-6** | One activity `run_import(job_id)`, callable from Temporal **or** in-process. | The API cannot depend on a worker running the same revision; `terraform_temporal_enabled` selects it. |
+| **P4-7** | Fixture in `octopoda-backend/examples/orders-infra/`. | The backend is its own git repo. |
+| **P4-8** | Coverage counts `create`/`update` changes only. | A plan lists unchanged resources too. |
+| **P4-9** | `source_refs = [{type: terraform, address, module}]`; no file/line. | The plan format has no source positions. |
+| **P4-10** | Validate the upload before creating the row (`422`). | A malformed file must not leave a job that can only fail. |
+| **P4-11** | `job.progress` 20/60/90/100, written to the outbox at each step. | The relay and socket already exist; `/logs` reads the same rows. |
+| **P4-12** | Conflicts surface as a proposal/validation failure, never a silent write. | P2 authority rules apply unchanged. |
+| **A-1** | Parents come from `KindDTO.parents` (`{kind, via, required}`), not a hard-coded table. | The 12 containment rows are seeded; one reader, no drift. |
+| **A-2** | `proposalId` is resolved through `WarehousePort.proposal_for_change_set`. | No column, no migration. |
+| **A-3** | The sanitizer uses **`after_sensitive`/`before_sensitive`** (there is no `sensitive_values` key) **plus** a key regex **plus** ARN account ids → `000000000000`; secrets → `***` with their paths recorded. | The provider does not flag Lambda env vars: flags alone are insufficient; a placeholder keeps ARNs valid. |
+| **A-4** | Plan block-lists are normalized to the schema shape (`environment: [{"variables": …}]` → object). | Verified shape; single-nesting blocks are objects in JSON Schema. |
+| **A-5** | `/imports/{id}/logs` is derived from `core.outbox_events` (7-day retention). | No new table. |
+| **A-6** | `quarantined` only when a credential pattern survives sanitization. | Quarantine means a security stop, not a crash. |
 
-## Scope of this build
+### Phase B — rendering (B-1…B-8)
 
-**In:** `examples/orders-infra` fixture + committed `plan.json`, sanitizer, mapping (kinds, parents,
-edges, companions, generic, coverage, source refs), import job + repository, upload/read API,
-Temporal activity/workflow with the in-process fallback, optional S3 artifact, `job.progress`
-events, docs + OpenAPI + generated client.
+| # | Decision | Why |
+| --- | --- | --- |
+| **B-1** | **Schema-driven emitter, not per-kind `.tf.tmpl`.** | A template listing 8 fields would silently drop the other 32 the import preserved. One path covers 19 kinds; output is `fmt`-canonical. `templates/` keeps the module scaffold only. |
+| **B-2** | Blocks are annotated in the JSON Schema (`x-tf-block: single|list|set|map`). | A schema cannot otherwise tell `vpc_config { … }` from `tags = { … }`. |
+| **B-3** | References, not literals: `via` → `<parent>.<id|arn|name>`; companions wire `role`/`db_subnet_group_name`/`parameter_group_name`/SG lists. | Hard-coded ARNs would diff on every apply. |
+| **B-4** | Edge compilation is a **closed table keyed by the catalog's `compiles`** (`env_ref`, `iam_statement`, `sg_attachment` compiled; the rest warn). `injects` stays `{}`. | Catalog declares *which* pairs are legal, the exporter owns *how*; uncovered compiles warn instead of vanishing. |
+| **B-5** | `TerraformPort.render(org, arch, version, target)` is pure; versions arrive through a new `VersionSnapshots` read port. | `evidence` needs HCL bytes with no HTTP and no job. |
+| **B-6** | Redacted attributes become `var.<kind>_<handle>_<path>` + a `variables.tf` entry (`sensitive = true`). | No secret in generated code. |
+| **B-7** | `generic` components are omitted **with a warning diagnostic**. | `null_resource` is forbidden; the report lists them. |
+| **B-8** | Validation is separate: `fmt` always (offline), `init`/`validate` only with `TERRAFORM_PLUGIN_DIR`. | The renderer must stay pure and offline-testable. |
 
-**Out (with owner):**
+### Phase C — jobs and artifacts (C-1…C-6)
 
-| Deferred | Why / owner |
+| # | Decision | Why |
+| --- | --- | --- |
+| **C-1** | Export idempotency uses `core.idempotency_keys` (`scope` + `sha256(version:target)`). | N1: work-starting POSTs; `export_jobs` gets no key column. |
+| **C-2** | Artifacts via `ArtifactStorePort`: **R2** when configured (private bucket or the assets bucket), S3 fallback, else `var/artifacts/`; presigned URL or the authenticated stream. | One deployment shape: presigned R2 URLs with no extra bucket, and no object storage for tests. |
+| **C-3** | Deterministic zip (sorted entries, fixed timestamp) and `bundle_hash = sha256(zip)`. | "Export twice → identical bytes" is a gate. |
+| **C-4** | `fmt` failure fails the job; `init`/`validate` run when a plugin dir is configured; otherwise `diagnostics` says `fmt`. | Unvalidated is explicit, never silent. |
+| **C-5** | `moved {}` comes from the parent version: same subject id, different address. | Rename detection needs identity, not diffing text. |
+| **C-6** | `ExportTarget.MERMAID/OCTO` → `422 OCTO_TF_422_TARGET`. | Partial targets must not silently no-op. |
+
+## Delivered
+
+| Area | Files |
 | --- | --- |
-| HCL export (`exporter.py`, `ExportJob`) | P5 (the plan moved T1 there) |
-| Git / PR sync, `file_ownership`, `ImportSource.CI` | P6; the columns exist |
-| Re-import diffing against a previous version, `generic` → real kind promotion | P6; needs versions in the UI |
-| Import into a graph with user-authority conflicts (resolution UX) | P5/FE-06 |
-| Raw `plan.json` retention in S3 as evidence | P5 (needs the same storage client) |
-
-## Work packages
-
-Eight packages, **≈16.5 h** against the 13 h ticket estimate — the delta is the two cross-module
-prerequisites (P4-2, P4-4) that the ticket assumed away, plus the API/codegen tail.
-
-### W1 — `generic` catalog kind (1.5 h) · P4-2
-
-- `app/modules/catalog/definitions/aws/generic.yaml`: `canonicalKind: generic`, `placement.container: false`,
-  `allowedParents: []`, `schema.defaults: {}`, free-form JSON Schema
-  (`{type: object, additionalProperties: true}`), a neutral existing icon key, minimal `ui` hints.
-- The loader rejects a definition with no generated snapshot (`catalog_set.py`: "no generated
-  attributes for kinds"), so either ship a minimal `catalog/aws/6.36.0/generic.attributes.json` or
-  teach the loader a `synthetic: true` flag. Prefer the flag: one code path, no fake provider data.
-- Update the tests that assert **18** kinds (`test_catalog_kinds_api`, `test_catalog_definitions`,
-  icons) to 19 and add the new kind to any expected list.
-- **Done when:** `make catalog-check && make seed-catalog` green, `GET /v1/catalog/kinds` = 19.
-
-### W2 — `examples/orders-infra` fixture (3 h) · **M-INT-02**
-
-- `examples/orders-infra/*.tf` + `versions.tf` pinning `hashicorp/aws 6.36.0`; provider config with
-  `skip_credentials_validation`, `skip_requesting_account_id`, `skip_metadata_api_check`,
-  `access_key`/`secret_key` set to dummy values.
-- Resources: VPC, 2 public + 2 private subnets, 2 SGs (+ rules), ALB → target group → listener →
-  Lambda (`orders`), `aws_lambda_permission`, RDS Postgres (`orders-db`, multi-AZ) with subnet group
-  and parameter group, S3 `invoices` with a bucket policy, SQS `orders-queue` + DLQ, one IAM role,
-  one log group, and `aws_cloudwatch_dashboard` (the unsupported kind).
-- `terraform init -plugin-dir ~/.terraform.d/plugin-cache` (the cache already holds
-  `registry.terraform.io/hashicorp/aws/6.36.0/darwin_arm64`, so init works offline), then
-  `terraform plan -refresh=false -out=tfplan` + `terraform show -json tfplan > plan.json`.
-  Commit `plan.json`; `.gitignore` the state and the binary plan.
-- **Done when:** `plan.json` parses, contains `format_version`, `resource_changes` (≈18 entries) and
-  `configuration`, and `after.*.id` is `null` for new resources (which is what makes P4-3 real).
-
-### W3 — Warehouse: `owned_by_id` on `component.add` (1.5 h) · P4-4
-
-- `domain/value_objects.ComponentDraft`: `owned_by_id: UUID | str | None`.
-- `domain/change_set/pipeline`: resolve it like `parent_id` (temp id or real id) and set
-  `Component.owned_by_id`; the semantic document already includes `ownedById`.
-- `domain/change_set/validators`: if `owned_by_id` is set, the **owner's** kind must list this kind in
-  its catalog `companions` → else `OCTO_WH_400_INVALID_PARENT` with the owner's handle.
-- `api/schemas.ComponentDraftIn`: accept `ownedById` (public id or temp id).
-- **Done when:** the five-op demo still applies, and a new warehouse test proves a role folded under
-  a Lambda is linked by `owned_by_id` and rejected when the catalog does not declare the companion.
-
-### W4 — Sanitizer (1 h)
-
-- `application/sanitizer.py`, pure: `sanitize(plan: dict) -> tuple[dict, int]`.
-- Redact `sensitive_values` and any value under a secret-ish key (`secret|password|token|api_?key|
-  credential|private_key`), and every 12-digit account id inside an ARN (`arn:aws:…:123456789012:…`),
-  replacing with `"***"`; count replacements.
-- **Done when:** unit tests prove a nested secret, a policy document with an account id, and a
-  Lambda env-var password are all redacted, and that the original is not mutated.
-
-### W5 — Mapping (4 h) · P4-3, P4-8, P4-9
-
-- `application/importer.py`, pure: `build_import(plan, known_kinds) -> ImportPlan {ops, coverage,
-  unmapped, source_refs}`; no I/O, no database.
-- Address index from `resource_changes` (`address`, `module_address`, `type`, `name`,
-  `change.after`, `change.after_unknown`, `configuration` expressions).
-- Kind mapping: `type` in catalog → itself; else `generic` with raw `after` in `extensions`, plus an
-  `unmapped` entry (`{address, type, reason}`).
-- Handles: slugified `type_name` (`aws_lambda_function.orders` → `orders`, prefixed by the type's
-  short name when it would collide: `lambda_orders`), unique within the import.
-- Parents: `_PARENT_ATTRIBUTES` (child attr → parent kind): `vpc_id`→`aws_vpc`,
-  `subnet_id`→`aws_subnet`, `subnet_ids`/`vpc_config.subnet_ids`→n×`aws_subnet`,
-  `db_subnet_group_name`→`aws_db_subnet_group`, `load_balancer_arn`→`aws_lb`,
-  `security_group_id`→`aws_security_group`, `route_table_id`→`aws_route_table`.
-- Edges: Lambda env var / IAM statement referencing another address → `reads_from`/`writes_to`/
-  `reads_writes` by target kind; `aws_lambda_event_source_mapping` → queue `triggers` lambda;
-  ALB listener + target group → ALB `routes_to` lambda; SG rule → `secured_by`; IAM role attachment →
-  `uses_identity`. Intents are the ones the catalog declares for the pair (P4 validates against the
-  same rules the warehouse enforces, so an unsupported pair is dropped and counted).
-- Companions: a resource whose kind is in the **owner's** `companions` and whose address is
-  referenced by the owner (`role`, `log group`, `target group`, `listener`, `db subnet group`,
-  `db parameter group`, `route table`) is emitted with `ownedById`, not as a top-level node.
-- `coverage = {supported, generic, total}`, `unmapped` sorted by address.
-- **Done when:** unit tests cover a VPC→subnet→lambda chain resolved through `configuration`
-  references with `id = null`, the dashboard as `generic`, a companion folded, and coverage math.
-
-### W6 — Job service, repository and API (2.5 h) · P4-6, P4-10
-
-- `infrastructure/repositories.ImportJobRepository`: `insert`, `get`, `get_by_key(org, key)`,
-  `update`, `find(project, after, limit)`.
-- `application/services.ImportService`:
-  - `create(actor, project, *, architecture, filename, payload, idempotency_key)` — authz
-    (`arch:write`, project visible), parse/validate JSON, replay by key, insert `queued`, enqueue;
-  - `get(actor, job)` — read policy + project visibility;
-  - `enqueue(job)` — Temporal `start_workflow` if connected, else `asyncio.create_task` on the
-    in-process runner.
-- `api/router.py`: `POST /v1/projects/{project}/imports` (multipart `file`, form `architecture`,
-  `Idempotency-Key` header), `GET /v1/imports/{import}`; `api/schemas.py` `ImportJobOut`
-  (`id, status, coverage, unmapped, architectureId, changeSetId, proposalId?, error, timestamps`).
-- `app/api/deps.py`: `get_import_service`, `ImportServiceDep`, `ResolvedImport` +
-  `get_import_context` (decode `imp_` → load → resolve org via identity → 404 `OCTO_TF_404_NOT_FOUND`).
-- `IdPrefix`: reuse `IdPrefix.JOB` (`job_…`) or add `IMPORT = "imp"`; prefer adding one.
-- **Done when:** AC1, AC5 and the cross-tenant/malformed-payload cases pass.
-
-### W7 — Activity, workflow, storage and progress (2 h) · P4-5, P4-6, P4-11
-
-- `app/core/storage/s3.py`: `boto3` client from settings (`S3_ENDPOINT_URL`, `S3_BUCKET`), `enabled`
-  property, `put_json(key, payload)`, `get_json(key)`; mirrors `r2.py`'s construction.
-- `workflows/activities.run_import(job_id)`: own session → load job → `running` + `job.progress(20)`
-  → sanitize → optional `put_json("imports/{job}/{plan}.json")` → `known kinds` via `CatalogPort` →
-  `build_import` → `job.progress(60)` → `WarehousePort.propose(source="terraform-import")` →
-  `job.progress(90)` → store `coverage`, `unmapped`, `redaction_count`, `change_set_id`, `plan_uri`,
-  `succeeded` + `job.progress(100)`; any exception → `failed` with `{code,message}`.
-- `workflows/workflows.ImportPlanWorkflow`: one activity with an explicit retry policy
-  (`maximum_attempts=3`, backoff) and a 5-minute timeout.
-- `module.py`: register the workflow and the activity.
-- **Done when:** AC2/AC4 pass through the in-process runner, and the activity is exercised directly
-  in a test with a fake warehouse port.
-
-### W8 — Docs, OpenAPI, frontend (1 h)
-
-- `terraform/README.md` status + API table; `catalog` README (the `generic` kind);
-  `warehouse/README.md` (the `ownedById` field); backend README "API today" + `/docs/running.md`
-  (upload + poll + accept curl, offline plan generation); execution-plan P4 boxes;
-  `docs/backlog/mohamed-tasks.md` ticks.
-- `make openapi` → `OPENAPI_URL=../octopoda-backend/openapi.json pnpm gen:api` → `pnpm typecheck`.
+| Catalog | `definitions/aws/generic.yaml`, `synthetic`/`role` in the definition model, `KindDTO.parents`, `x-tf-block` annotations |
+| Fixture | `examples/orders-infra/` (7 `.tf` + committed `plan.json` + README) |
+| Warehouse | `ownedById` and `extensions` on `component.add`, ownership validator, `proposal_for_change_set` |
+| Versions | `VersionSnapshots` read port + `VersionsService.snapshot()` |
+| Terraform | `sanitizer.py`, `importer.py`, `hcl.py`, `exporter.py`, `validation.py`, `archive.py`, `export_runner.py`, `runner.py`, `services.py`, adapters, repositories, activity/workflow, 6 routes |
+| Core | real `storage/s3.py`, `core/db/idempotency.py`, `IdPrefix.IMPORT/EXPORT`, artifact store |
+| Tests | 626 total (67 in this module): sanitizer 15, importer 15, HCL 7, exporter 8, artifacts 9, import API 8, export API 5, catalog/warehouse/versions additions. The suite also grew with a parallel cost-engine module. |
 
 ## API
 
-| Method | Path | Who | Success |
+| Method | Path | Auth | Success |
 | --- | --- | --- | --- |
-| `POST` | `/v1/projects/{project}/imports` | engineer / `arch:write` | `202 ImportJobOut` (`Idempotency-Key` required; multipart `file` + `architecture`) |
-| `GET` | `/v1/imports/{import}` | viewer / `arch:read` | `200 ImportJobOut` (status, coverage, unmapped, changeSetId) |
+| `POST` | `/v1/projects/{project}/imports` | `arch:write` | `202` job (multipart `file` + `architecture`, `Idempotency-Key`) |
+| `GET` | `/v1/imports/{import}` | `arch:read` | status, coverage, unmapped, `changeSetId`, `proposalId` |
+| `GET` | `/v1/imports/{import}/logs` | `arch:read` | progress events (keyset cursor) |
+| `POST` | `/v1/architectures/{a}/versions/{v}/exports` | `arch:read` | `202` job (`Idempotency-Key`, `{target}`) |
+| `GET` | `/v1/exports/{export}` | `arch:read` | status, `bundleHash`, diagnostics, `downloadUrl` |
+| `GET` | `/v1/exports/{export}/artifact` | `arch:read` | the zip |
 
-Errors: `422 OCTO_TF_422_PLAN` (not a plan / missing `resource_changes`), `404 OCTO_TF_404_NOT_FOUND`
-(project/architecture not visible), `409 OCTO_TF_409_IDEMPOTENCY_MISMATCH` (same key, different
-bytes), `403 OCTO_TF_403_FORBIDDEN`.
-
-## Pipeline (one job, one activity)
-
-```
-1 parse+validate   upload → format_version, resource_changes           → 422 before any row
-2 replay           get_by_key(org, key)                                → 202 same job
-3 insert           import_jobs(status=queued, idempotency_key, …)      → commit, then enqueue
-4 sanitize         sensitive_values / secrets / 12-digit account ids   → redaction_count
-5 store            S3 put_json when configured, else plan_uri=None
-6 kinds            CatalogPort.get_kind per distinct type (cached)
-7 map              addresses → handles → parents → edges → companions → coverage + unmapped
-8 propose          WarehousePort.propose(origin=import, base=head)     → proposal + change_set
-9 finish           coverage/unmapped/change_set_id/plan_uri, status=succeeded
-```
-
-Every step writes a `job.progress` outbox row; the proposal itself emits `proposal.created` and the
-accept emits `graph.patched` — the UI needs no new event type.
-
-## Tests (≈25 new)
-
-**Unit** — sanitizer (secret key, ARN account id, nested policy, non-mutation, count) · mapping
-(reference-based parent with `id: null`, `subnet_ids` list → n parents, nested
-`vpc_config.subnet_ids`, edge intents per catalog pair, unknown → `generic` + `extensions` +
-`unmapped`, companion folded into `ownedById`, handle collision, coverage math) · job service
-(replay by key, mismatch → 409, malformed plan → 422).
-
-**Integration** (`tests/integration/test_terraform_import.py`, self-purging `p4-%` orgs) — the
-`orders-infra` fixture: `202` → poll → `succeeded`, coverage ≥ 90 %, dashboard unmapped; the
-proposal diff has ~15–20 added components; accept → version 2; the same key twice → one job;
-`GET /imports/{id}` cross-tenant → 404; a secret scan over `import_jobs`/`proposals`/`change_sets`/
-`revisions` finds nothing; the `job.progress` rows exist in `core.outbox_events`.
+Errors: `OCTO_TF_422_PLAN`, `OCTO_TF_422_TARGET`, `OCTO_TF_404_NOT_FOUND`, `OCTO_TF_403_FORBIDDEN`,
+`OCTO_TF_409_IDEMPOTENCY_MISMATCH`, `OCTO_TF_409_EXPORT_MISSING`, `OCTO_TF_422_QUARANTINED`.
 
 ## Verification
 
 ```bash
-cd octopoda-backend && make lint && make test            # 445 → ~470
-make catalog-check && make seed-catalog                  # 19 kinds
+cd octopoda-backend && make lint && make test            # 626 passed
+make catalog-check && make seed-catalog                   # 19 kinds
 make openapi && cd ../octopoda-front && OPENAPI_URL=../octopoda-backend/openapi.json pnpm gen:api && pnpm typecheck
-
-# the exit gate
-curl -s -X POST "localhost:8000/v1/projects/$PRJ/imports" -H "Authorization: Bearer $TOKEN" \
-  -H "Idempotency-Key: $(uuidgen)" -F "architecture=$ARC" -F "file=@examples/orders-infra/plan.json"
-curl -s "localhost:8000/v1/imports/$IMP" -H "Authorization: Bearer $TOKEN" | jq '{status, coverage, unmapped}'
-curl -s -X POST "localhost:8000/v1/proposals/$PRP/accept" -H "Authorization: Bearer $TOKEN" | jq '{revision}'
-curl -s "localhost:8000/v1/architectures/$ARC/versions" -H "Authorization: Bearer $TOKEN" | jq '.data[0].seq'
 ```
+
+The fixture is regenerated offline with `terraform init -plugin-dir ~/.terraform.d/plugin-cache`,
+`plan -refresh=false`, `show -json` (see `examples/orders-infra/README.md`).
 
 ## Hand-off
 
-- **P5 evidence/exporter:** reads `versions` + `WarehousePort.get_graph`/`load_revisions`; the S3
-  client built here is what stores plan/scan/bundle artifacts.
-- **P6 git sync:** `file_ownership` and `ImportSource.CI` are already modelled; a CI import is the
-  same activity with `source=ci` and a commit sha.
-- **Catalog:** the `generic` kind is the escape hatch I10 needs; a later promotion flow can turn a
-  `generic` component into a real kind through a normal change set.
+- **Evidence (P5):** call `TerraformPort.render(org, arch, version)`; the module writes no artifact.
+- **Git (P6):** `file_ownership` and `ImportSource.CI` are modelled and deferred; the execution path
+  is the same runner with a commit sha.
+- **Catalog:** fill `connection_implementations.injects` to move edge compilation from code to data;
+  the coverage test in `test_terraform_exporter.py` fails if a compiled value becomes unhandled.
+- **Object storage:** R2 credentials make plans/bundles remote and `GET /exports/{id}` return a
+  presigned URL; set a private `R2_ARTIFACTS_BUCKET` in production.
+- **Full validation:** set `TERRAFORM_PLUGIN_DIR` where the pinned provider is installable; the job
+  then runs `init -backend=false` + `validate` and stores the CLI diagnostics.

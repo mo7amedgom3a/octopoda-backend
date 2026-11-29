@@ -95,10 +95,12 @@ class ComponentDraftIn(ApiInput):
     kind: str = Field(min_length=1, max_length=128)
     canonical_kind: str | None = Field(default=None, max_length=64)
     parent_id: str | None = Field(default=None, max_length=64)
+    owned_by_id: str | None = Field(default=None, max_length=64)
     overrides: dict[str, Any] = Field(default_factory=dict)
     tags: dict[str, str] = Field(default_factory=dict)
     ownership: Ownership | None = None
     source_refs: list[SourceRef] = Field(default_factory=list)
+    extensions: dict[str, Any] = Field(default_factory=dict)
 
 
 class ComponentAddIn(ApiInput):
@@ -453,10 +455,12 @@ def _op_to_domain(op: OpIn) -> ChangeOp:  # noqa: PLR0911 - one branch per op ty
                 kind=draft.kind,
                 canonical_kind=draft.canonical_kind,
                 parent_id=_component_ref(draft.parent_id),
+                owned_by_id=_component_ref(draft.owned_by_id),
                 overrides=draft.overrides,
                 tags=draft.tags,
                 ownership=draft.ownership,
                 source_refs=draft.source_refs,
+                extensions=draft.extensions,
             )
         )
     if isinstance(op, ComponentUpdateIn):

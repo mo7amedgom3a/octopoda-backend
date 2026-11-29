@@ -1,0 +1,34 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+# Synthetic kind: no Terraform provider schema exists for it, so there is no generated snapshot.
+# Every imported resource whose `type` is not modelled becomes `generic` with its raw attributes
+# preserved in `extensions` + `sourceRefs` (I10: no silent loss). It is never rendered back to HCL
+# (the exporter reports it as an unrenderable kind instead of inventing a resource).
+synthetic: true
+role: helper
+
+metadata:
+  name: generic
+  provider: aws
+  service: generic
+  canonicalKind: external_resource
+  displayName: Generic resource
+  description: Imported resource Octopoda does not model yet; attributes are preserved verbatim.
+  icon: aws/category/application-integration
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+
+schema:
+  defaults: {}
+
+terraform:
+  resource: generic
+  importFrom: []

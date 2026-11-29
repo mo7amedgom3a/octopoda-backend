@@ -26,7 +26,7 @@ from app.modules.warehouse.domain.entities import (
     Connection,
 )
 from app.modules.warehouse.domain.graph import blast_radius
-from app.modules.warehouse.domain.repositories import GraphRepository
+from app.modules.warehouse.domain.repositories import GraphRepository, ProposalRepository
 from app.modules.warehouse.domain.value_objects import ChangeOrigin, ChangeSource, Lifecycle
 from app.modules.warehouse.ports.inbound import (
     ComponentDTO,
@@ -62,11 +62,13 @@ class WarehouseQueries:
         validator: ChangeSetValidator,
         service: ChangeSetService,
         projects: ProjectsScope,
+        proposals: ProposalRepository,
     ) -> None:
         self._graph = graph
         self._validator = validator
         self._service = service
         self._projects = projects
+        self._proposals = proposals
 
     async def get_graph(self, org_id: UUID, architecture_id: UUID) -> GraphDTO | None:
         live = await self._graph.load_live_graph(org_id, architecture_id)
@@ -152,6 +154,16 @@ class WarehouseQueries:
             )
             for row in rows
         ]
+
+    async def proposal_for_change_set(self, org_id: UUID, change_set_id: UUID) -> ProposalRef | None:
+        proposal = await self._proposals.get_by_change_set(org_id, change_set_id)
+        if proposal is None:
+            return None
+        return ProposalRef(
+            proposal_id=proposal.id,
+            change_set_id=proposal.change_set_id,
+            status=proposal.status.value,
+        )
 
     async def propose(
         self,

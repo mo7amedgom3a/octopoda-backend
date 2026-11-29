@@ -55,7 +55,7 @@ flowchart TB
 
     GitHub[GitHub API]
     LLM[OpenAI / Bedrock]
-    Scanners[tofu, checkov, trivy,<br/>tflint, opa, infracost]
+    Scanners[tofu, checkov, trivy,<br/>tflint, opa]
 
     Architect --> Studio --> API
     Agent --> MCP --> API
@@ -235,6 +235,7 @@ flowchart TD
     dsl[dsl]
     terraform[terraform]
     evidence[evidence]
+    cost[cost]
     sync[sync]
     git[git_integration]
     agents[agents]
@@ -255,6 +256,8 @@ flowchart TD
     terraform --> warehouse
     terraform --> versions
     terraform --> sync
+    cost --> warehouse
+    evidence --> cost
     evidence --> catalog
     evidence --> warehouse
     evidence --> versions
@@ -396,7 +399,8 @@ The exact order of scan vs. proposal is adjustable, but the invariants are not: 
 ```
 Temporal ModelRunWorkflow
   → terraform export (render HCL for the version)
-  → sandbox activity (tofu init/validate/plan, checkov, trivy, tflint, opa, infracost)
+  → sandbox activity (tofu init/validate/plan, checkov, trivy, tflint, opa)
+  → cost estimate (cost port: in-house engine, no external pricing tools)
   → evidence normalizers (tool output → stable evidence records)
   → target mapping (component/edge IDs; unmapped → architecture-level)
   → append-only evidence rows + artifacts in S3
@@ -425,6 +429,7 @@ Each module owns one Postgres schema. Full design: [data-model.md](data-model.md
 | `dsl` | — | none | Pure parse/print |
 | `terraform` | `terraform` | `import_jobs`, `export_jobs`, `file_ownership` | Artifacts in S3; change sets via warehouse |
 | `evidence` | `evidence` | `runs`, `run_steps`, `evidence`, `evidence_targets`, `findings`, `finding_waivers`, `cost_estimates`, `cost_lines` | Append-only |
+| `cost` | `cost` | `skus`, `price_sources` | Global (no `org_id`); seeded from rate cards |
 | `sync` | `sync` | `adapter_manifests`, `adapter_states`, `sync_attempts`, `quarantine_items` | Registry + read model |
 | `git_integration` | `git` | `repositories`, `webhook_deliveries`, `ci_syncs`, `pull_requests`, `pr_comments` | Idempotent deliveries |
 | `agents` | `agents` | `sessions`, `messages`, `runs`, `tool_calls`, `knowledge_chunks` | pgvector HNSW; LangGraph checkpoints in same schema (library-managed) |

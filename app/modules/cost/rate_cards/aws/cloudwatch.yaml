@@ -1,0 +1,13 @@
+# CloudWatch Logs (standard log class).
+provider: aws
+serviceCode: AmazonCloudWatch
+sourceUrl: https://aws.amazon.com/cloudwatch/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: logs.ingestion
+    unit: GB
+    rate: 0.50
+  - code: logs.storage
+    unit: GB-Mo
+    rate: 0.03

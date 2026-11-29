@@ -10,9 +10,11 @@ The worker is a **second runtime role** of the same application image. It connec
 builds a worker for the configured task queue, registers the workflows/activities contributed
 by every module plus the system ping, and runs until stopped.
 
-> **Status:** the entrypoint, connection and worker construction are implemented. Only
-> `SystemPingWorkflow` / `ping_activity` are registered today; module `ModuleSpec.workflows`
-> and `.activities` are empty tuples.
+> **Status:** the entrypoint, connection and worker construction are implemented. On start the
+> worker initializes the database engine, so activities can open sessions, and runs every module's
+> `ModuleSpec.worker_startup` hook. The `cost` module uses that hook to keep its pricing-ingest
+> Temporal Schedule in place. Registered workflows: `SystemPingWorkflow` plus each module's
+> `ModuleSpec.workflows` (terraform import/export, cost pricing ingest).
 
 ## How it works
 
