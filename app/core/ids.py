@@ -39,6 +39,7 @@ class IdPrefix(StrEnum):
     MESSAGE = "msg"
     EVENT = "evt"
     REQUEST = "req"
+    WORKSPACE = "ws"
 
 
 def encode(prefix: IdPrefix, value: UUID) -> str:

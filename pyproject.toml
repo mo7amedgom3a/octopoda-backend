@@ -19,7 +19,7 @@ dependencies = [
     "pgvector>=0.5.1",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
-    "pyjwt>=2.15.1",
+    "pyjwt[crypto]>=2.15.1",
     "python-ulid>=4.2.0",
     "pyyaml>=6.0.4",
     "redis>=8.2.0",
@@ -110,6 +110,7 @@ modules = [
     "app.modules.mcp",
     "app.modules.ui_schema",
     "app.modules.audit",
+    "app.modules.execution",
 ]
 ignore_imports = [
     "app.modules.*.adapters.** -> app.modules.*.ports.inbound",
@@ -143,6 +144,7 @@ containers = [
     "app.modules.mcp",
     "app.modules.ui_schema",
     "app.modules.audit",
+    "app.modules.execution",
 ]
 layers = [
     "module",

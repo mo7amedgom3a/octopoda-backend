@@ -28,6 +28,7 @@ from app.core.db.session import get_session, session_scope
 from app.core.db.unit_of_work import get_write_session
 from app.core.errors import NotFoundError, UnauthorizedError
 from app.core.ids import IdPrefix, decode, encode
+from app.core.temporal.client import get_temporal_client
 from app.modules.catalog.application.queries import KindQueries
 from app.modules.catalog.infrastructure.repositories import SqlKindRepository
 from app.modules.catalog.ports.inbound import CatalogPort
@@ -36,6 +37,18 @@ from app.modules.cost.application.ingest.service import PricingIngestService
 from app.modules.cost.application.services import CostService
 from app.modules.cost.infrastructure.repositories import SqlSkuRepository
 from app.modules.cost.ports.outbound import PriceListSource
+from app.modules.execution.application.dto import StatusUpdate
+from app.modules.execution.application.policy import ERROR_NOT_FOUND as EXECUTION_NOT_FOUND
+from app.modules.execution.application.services import StatusRecorder, WorkspaceService
+from app.modules.execution.domain.entities import Workspace
+from app.modules.execution.infrastructure.orchestrator import (
+    Ed25519TicketSigner,
+    TemporalWorkspaceOrchestrator,
+)
+from app.modules.execution.infrastructure.repositories import (
+    SqlTerminalTicketRepository,
+    SqlWorkspaceRepository,
+)
 from app.modules.identity.application import policy
 from app.modules.identity.application.services import IdentityService
 from app.modules.identity.infrastructure.repositories import (
@@ -726,3 +739,69 @@ async def get_export_context(
 
 
 ExportContext = Annotated[ResolvedExport, Depends(get_export_context)]
+
+
+# --- execution (sandboxes) -----------------------------------------------------------------------
+
+_ticket_signer: Ed25519TicketSigner | None = None
+
+
+def _get_ticket_signer(settings: Settings) -> Ed25519TicketSigner:
+    """One signer per process: the private key is read once."""
+    global _ticket_signer
+    if _ticket_signer is None:
+        _ticket_signer = Ed25519TicketSigner(settings)
+    return _ticket_signer
+
+
+def get_workspace_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    settings: AppSettings,
+) -> WorkspaceService:
+    client = get_temporal_client()
+    return WorkspaceService(
+        SqlWorkspaceRepository(session),
+        SqlTerminalTicketRepository(session),
+        orchestrator=TemporalWorkspaceOrchestrator(client, settings) if client is not None else None,
+        signer=_get_ticket_signer(settings),
+        settings=settings,
+    )
+
+
+WorkspaceServiceDep = Annotated[WorkspaceService, Depends(get_workspace_service)]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedWorkspace:
+    """``{workspace}`` plus the caller, resolved against the workspace's organization."""
+
+    actor: ActorContext
+    workspace: Workspace
+
+
+async def get_workspace_context(
+    workspace: Annotated[str, Path(min_length=1, max_length=64, description="Workspace public id (ws_…)")],
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+) -> ResolvedWorkspace:
+    """Load the workspace unscoped, then prove the caller may see its org (404 either way)."""
+    workspace_id = _decode_or_404(workspace, IdPrefix.WORKSPACE, EXECUTION_NOT_FOUND, "Workspace")
+    found = await SqlWorkspaceRepository(session).get(workspace_id)
+    if found is None:
+        raise NotFoundError("Workspace not found", code=EXECUTION_NOT_FOUND)
+    actor = await _resolve_org_actor(
+        identity, principal, found.org_id, error_code=EXECUTION_NOT_FOUND, what="Workspace"
+    )
+    return ResolvedWorkspace(actor=actor, workspace=found)
+
+
+WorkspaceContext = Annotated[ResolvedWorkspace, Depends(get_workspace_context)]
+
+
+async def record_workspace_status(update: StatusUpdate) -> bool:
+    """Lifecycle workflow status write, in its own short transaction (worker activity)."""
+    async with session_scope() as session:
+        changed = await StatusRecorder(SqlWorkspaceRepository(session)).apply(update)
+        await session.commit()
+        return changed

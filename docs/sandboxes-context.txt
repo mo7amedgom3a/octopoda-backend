@@ -1,0 +1,939 @@
+Can this machine work on it for sanboxes?
+octopoda-sanboxs
+Add additional tags
+Application and OS Images (Amazon Machine Image)  Info
+An AMI contains the operating system, application server, and applications for your instance. If you don't see a suitable AMI below, use the search field or choose Browse more AMIs.
+
+Recents
+
+Quick Start
+Amazon Linux
+macOS
+Ubuntu
+Windows
+Red Hat
+SUSE Linux
+Debian
+
+
+
+Amazon Machine Image (AMI)
+
+Ubuntu Server 24.04 LTS (HVM), SSD Volume Type
+ami-0a951420c495183dc (64-bit (x86)) / ami-04512f58a86d569d1 (64-bit (Arm))
+Virtualization: hvm
+ENA enabled: true
+Root device type: ebs
+Description
+Ubuntu Server 24.04 LTS (HVM),EBS General Purpose (SSD) Volume Type. Support available from Canonical (http://www.ubuntu.com/cloud/services).
+
+Canonical, Ubuntu, 24.04, arm64 noble image
+Architecture
+
+64-bit (Arm)
+AMI ID
+ami-04512f58a86d569d1
+Creation Date
+2026-11-20
+Username
+ubuntu
+Verified provider
+Instance type  Info | Get advice
+Instance type
+
+t4g.large
+Family: t4g
+AWS Graviton
+2 vCPU
+8 GiB Memory
+Current generation: true
+On-Demand Linux base pricing: 0.0672 USD per Hour
+On-Demand Ubuntu Pro base pricing: 0.0707 USD per Hour
+On-Demand RHEL base pricing: 0.096 USD per Hour
+On-Demand SUSE base pricing: 0.1235 USD per Hour
+All generations
+Compare instance types
+Additional costs apply for AMIs with pre-installed software
+…
+Yes. Your t4g.large with Ubuntu Server 24.04 ARM64 (8 GiB RAM, 2 vCPUs) can run Octopoda sandboxes, including containerd, runc, and gVisor with the Systrap platform.
+
+However, there are a few things to consider before launching it.
+
+1. Your selected configuration
+octopoda-sanboxs
+
+Suitable for development
+t4g.large
+CPU
+
+2 vCPU (Graviton ARM64)
+
+Memory
+
+8 GiB
+
+Operating system
+
+Ubuntu 24.04
+
+Hourly price
+
+$0.0672
+
+Approximate compute cost at 730 hours/month
+
+$49.06/month
+Excludes storage, data transfer, and other AWS charges.
+
+2. What can it run?
+Component
+
+Supported
+
+Go execution engine
+
+Yes
+
+containerd + runc
+
+Yes
+
+gVisor Systrap
+
+Yes, subject to kernel compatibility
+
+Terraform ARM64
+
+Yes
+
+AWS CLI
+
+Yes
+
+Checkov
+
+Yes
+
+WebSocket terminal / PTY
+
+Yes
+
+Multiple isolated sandboxes
+
+Yes, within resource limits
+
+Important ARM64 consideration: Your sandbox images and binaries must support ARM64. Some Terraform providers or third-party tools may only offer AMD64 binaries. Test your actual provider set before committing to ARM64 for production.
+
+3. Suggested initial sandbox capacity
+With 8 GiB RAM, I would start conservatively:
+
+Resource
+
+Allocation
+
+Ubuntu + system services
+
+1–1.5 GiB
+
+containerd + gVisor overhead
+
+0.5–1 GiB
+
+Execution engine
+
+0.5 GiB
+
+Available for sandbox workloads
+
+~5 GiB
+
+For example:
+
+2 small sandboxes: 512 MB each.
+
+1 medium sandbox: 2 GB.
+
+Remaining memory for overhead and temporary usage.
+
+These are planning estimates, not guaranteed capacity. Measure actual gVisor and Terraform memory consumption.
+
+4. Recommended EC2 settings
+Before launching:
+
+Setting
+
+Recommendation
+
+AMI
+
+Ubuntu Server 24.04 ARM64
+
+Instance
+
+t4g.large
+
+Storage
+
+80 GB gp3
+
+Architecture
+
+ARM64
+
+Security group
+
+SSH only from your IP initially
+
+Key pair
+
+Your development SSH key
+
+IAM role
+
+Dedicated EC2 role with limited S3 permissions
+
+Detailed monitoring
+
+Enable if you need 1-minute CloudWatch metrics
+
+I would also configure:
+
+cgroups v2
+
+AppArmor
+
+containerd
+
+gVisor (runsc)
+
+Systrap rather than KVM
+
+Non-root sandbox users
+
+CPU, memory, PID, and disk quotas
+
+5. One architectural recommendation
+Good initial architecture
+Use this machine as your first dedicated execution node:
+
+Octopoda Backend (FastAPI)
+          |
+          v
+       Temporal
+          |
+          v
+   Go Execution Worker
+          |
+          v
+   containerd + gVisor
+          |
+     +----+----+
+     |         |
+ Sandbox 1  Sandbox 2
+ Terraform  Terraform
+     |         |
+     +----+----+
+          |
+     Local NVMe/EBS
+          |
+          v
+      S3 Artifacts
+Do not expose containerd's socket to your application users. Only the trusted Go execution engine should control the runtime.
+
+My verdict: Go ahead with t4g.large. It's a reasonable low-cost development node for validating the execution engine and sandbox lifecycle. Keep in mind that it is a burstable instance, so it is not the right choice for sustained heavy concurrent workloads.
+
+One additional recommendation: keep the runtime abstraction architecture-neutral so you can later add an AMD64 execution node without changing the FastAPI or Temporal workflow.
+
+now we need the baclokg to do tasks to build this module end-to-end using go and deploy on t4g.large
+
+I recommend treating this as a dedicated Octopoda Execution Engine project, with a phased backlog that takes it from an empty Go repository to a working sandbox service deployed on your t4g.large EC2 instance.
+
+The implementation should integrate with your existing FastAPI, Temporal, PostgreSQL, and S3 infrastructure—not replace them. The Go service will own sandbox execution, container lifecycle, resource enforcement, terminal sessions, and node-level operations.
+
+The backlog below is structured so you can assign tasks to AI coding agents or developers, implement them incrementally, and verify each phase before moving on.
+
+Octopoda Execution Engine — implementation backlog
+Target: end-to-end development deployment Go + containerd + gVisor
+
+
+
+# Octopoda Execution Engine — Engineering Backlog
+
+**Project:** `octopoda-execution-engine`  
+**Deployment target:** AWS EC2 `t4g.large`, Ubuntu Server 24.04 ARM64  
+**Runtime:** containerd + runc, with gVisor Systrap as the isolated runtime  
+**Orchestration:** Existing Temporal cluster  
+**Backend integration:** Existing FastAPI backend  
+**Persistence:** Existing PostgreSQL and S3  
+**Initial scope:** One execution node, development environment, end-to-end sandbox lifecycle.
+
+---
+
+## 1. Project objective
+
+Build a Go-based execution engine that allows Octopoda users to create isolated development environments, execute Terraform and other tools, interact through a browser terminal, and persist execution artifacts.
+
+The execution engine is responsible for:
+
+- Managing container lifecycle through containerd.
+- Supporting multiple runtime implementations.
+- Creating and destroying isolated workspaces.
+- Enforcing CPU, memory, PID, and disk limits.
+- Managing workspace files and execution artifacts.
+- Providing interactive terminal sessions over WebSocket.
+- Providing non-interactive command execution.
+- Managing warm sandbox pools.
+- Reporting execution-node health and capacity.
+- Integrating with existing Temporal workflows.
+
+### Architecture ownership
+
+| Component | Responsibility |
+|---|---|
+| FastAPI | Authentication, authorization, projects, workspace API, business rules |
+| Temporal | Durable orchestration, provisioning, expiration, retries, cleanup |
+| Go Execution Engine | Runtime management, sandboxes, terminals, resource enforcement |
+| containerd | Container lifecycle and runtime integration |
+| gVisor | Additional workload isolation |
+| PostgreSQL | Workspace metadata, leases, operations, node state |
+| S3 | Durable artifacts, logs, archives |
+| Frontend | Workspace UI, terminal, execution status |
+
+**Important:** Do not create another Temporal cluster, another business backend, or another PostgreSQL database for this module.
+
+---
+
+# 2. Architecture
+
+```text
+                    Octopoda Frontend
+                           |
+                           v
+                    FastAPI Backend
+                    /             \
+                   /               \
+          Workspace API        Terminal Ticket
+                 |                    |
+                 v                    v
+              Temporal          Go Terminal Gateway
+                 |                    |
+          execution task queue        |
+                 |                    |
+                 v                    |
+          Go Temporal Worker <--------+
+                 |
+                 v
+           Runtime Manager
+                 |
+              containerd
+              /        \
+            runc       runsc
+                       Systrap
+                 |
+          +------+------+
+          |             |
+       Sandbox 1     Sandbox 2
+          |             |
+          +------+------+
+                 |
+          Local workspace storage
+                 |
+              S3 artifacts
+```
+
+## 3. Repository structure
+
+Create a standalone repository:
+
+`octopoda-execution-engine`
+
+```text
+octopoda-execution-engine/
+├── cmd/
+│   ├── worker/
+│   │   └── main.go
+│   ├── gateway/
+│   │   └── main.go
+│   └── node-agent/
+│       └── main.go
+│
+├── api/
+│   └── contracts/
+│       ├── workspace.go
+│       ├── execution.go
+│       └── terminal.go
+│
+├── internal/
+│   ├── config/
+│   ├── runtime/
+│   │   ├── runtime.go
+│   │   ├── factory.go
+│   │   ├── containerd/
+│   │   └── gvisor/
+│   ├── workspace/
+│   ├── pool/
+│   ├── execution/
+│   ├── terminal/
+│   ├── temporal/
+│   │   └── activities/
+│   ├── storage/
+│   ├── security/
+│   ├── network/
+│   ├── node/
+│   └── observability/
+│
+├── migrations/
+├── deployments/
+│   ├── systemd/
+│   ├── containerd/
+│   ├── gvisor/
+│   └── scripts/
+│
+├── images/
+│   ├── terraform/
+│   ├── python/
+│   └── node/
+│
+├── tests/
+│   ├── integration/
+│   ├── e2e/
+│   └── security/
+│
+├── docs/
+├── Makefile
+├── go.mod
+└── README.md
+```
+
+Build three binaries, but initially deploy the worker and gateway on the same EC2 instance. The node agent can initially run inside the worker process and become independent when multiple nodes are introduced.
+
+---
+
+# 4. Implementation epics and tasks
+
+## EPIC 0 — Project foundation
+
+**Goal:** Establish the Go project, development conventions, configuration, and CI.
+
+| ID | Task | Priority |
+|---|---|---|
+| ENG-001 | Initialize Go module and repository structure | P0 |
+| ENG-002 | Define configuration management using environment variables | P0 |
+| ENG-003 | Add structured logging with slog or Zap | P0 |
+| ENG-004 | Add graceful shutdown and context cancellation | P0 |
+| ENG-005 | Add Makefile for build, test, lint, and run | P1 |
+| ENG-006 | Configure Go formatting, linting, and unit-test CI | P1 |
+| ENG-007 | Build ARM64 Linux binary in CI | P0 |
+| ENG-008 | Add version, commit SHA, and build metadata | P1 |
+
+**Acceptance criteria:**
+
+- `go test ./...` passes.
+- `go vet ./...` passes.
+- ARM64 Linux binary builds successfully.
+- Configuration can be loaded without hardcoded secrets.
+- All services support graceful shutdown.
+
+## EPIC 1 — EC2 infrastructure and runtime installation
+
+**Goal:** Prepare the `t4g.large` instance as an execution node.
+
+| ID | Task | Priority |
+|---|---|---|
+| INF-001 | Provision Ubuntu 24.04 ARM64 instance | P0 |
+| INF-002 | Configure EBS gp3 volume and workspace directories | P0 |
+| INF-003 | Install and configure containerd | P0 |
+| INF-004 | Install runc and CNI plugins | P0 |
+| INF-005 | Install gVisor runsc for ARM64 | P0 |
+| INF-006 | Verify gVisor Systrap operation | P0 |
+| INF-007 | Configure cgroups v2 and AppArmor | P0 |
+| INF-008 | Configure systemd services and automatic startup | P0 |
+| INF-009 | Configure CloudWatch or Prometheus node metrics | P1 |
+| INF-010 | Create automated EC2 setup and verification scripts | P0 |
+
+**Acceptance criteria:**
+
+- `containerd` starts after reboot.
+- A basic ARM64 container starts and stops.
+- A gVisor sandbox starts using Systrap.
+- `runsc` and its required supporting binaries are installed correctly.
+- No sandbox requires access to the containerd socket.
+- Runtime verification scripts report the actual runtime being used.
+
+## EPIC 2 — Runtime abstraction and containerd integration
+
+**Goal:** Implement a runtime-independent Go interface and a working containerd adapter.
+
+| ID | Task | Priority |
+|---|---|---|
+| RUN-001 | Define Runtime interface | P0 |
+| RUN-002 | Define WorkspaceSpec and ResourceSpec | P0 |
+| RUN-003 | Implement containerd client initialization | P0 |
+| RUN-004 | Implement image pull and image validation | P0 |
+| RUN-005 | Implement container creation | P0 |
+| RUN-006 | Implement container start and stop | P0 |
+| RUN-007 | Implement container inspection | P0 |
+| RUN-008 | Implement container deletion and cleanup | P0 |
+| RUN-009 | Implement runtime factory | P0 |
+| RUN-010 | Implement runc runtime handler | P0 |
+| RUN-011 | Implement gVisor runtime handler | P0 |
+| RUN-012 | Add runtime integration tests | P0 |
+
+**Required interface:**
+
+```go
+type Runtime interface {
+    Create(ctx context.Context, spec WorkspaceSpec) (*Workspace, error)
+    Start(ctx context.Context, id string) error
+    Stop(ctx context.Context, id string) error
+    Delete(ctx context.Context, id string) error
+    Inspect(ctx context.Context, id string) (*Workspace, error)
+
+    Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error)
+    Attach(ctx context.Context, id string, req ExecRequest) (ExecSession, error)
+}
+```
+
+The interface must not expose containerd-specific types to other application modules.
+
+**Acceptance criteria:**
+
+- The same workspace service can select either runc or gVisor.
+- Runtime selection is server-controlled, not supplied as arbitrary user configuration.
+- Create, start, inspect, stop, and delete work against the actual EC2 containerd installation.
+- All operations support context cancellation and meaningful errors.
+- Integration tests verify both runtime paths.
+
+## EPIC 3 — Workspace lifecycle and persistence
+
+**Goal:** Manage workspace identity and lifecycle independently of the container implementation.
+
+| ID | Task | Priority |
+|---|---|---|
+| WKS-001 | Define workspace domain model | P0 |
+| WKS-002 | Create PostgreSQL migrations | P0 |
+| WKS-003 | Implement workspace repository | P0 |
+| WKS-004 | Implement workspace provisioning service | P0 |
+| WKS-005 | Implement workspace start and stop | P0 |
+| WKS-006 | Implement workspace deletion | P0 |
+| WKS-007 | Implement workspace status reconciliation | P0 |
+| WKS-008 | Implement operation idempotency | P0 |
+| WKS-009 | Implement partial-provision cleanup | P0 |
+| WKS-010 | Implement workspace expiration | P1 |
+
+**Initial workspace statuses:**
+
+```text
+PENDING
+  |
+PROVISIONING
+  |
+READY
+  |
+STOPPING
+  |
+STOPPED
+  |
+DELETING
+  |
+DELETED
+```
+
+Failure state:
+
+```text
+PROVISIONING -> FAILED
+```
+
+**Database tables:**
+
+- `execution_nodes`
+- `execution_workspaces`
+- `execution_operations`
+- `execution_leases`
+- `execution_sessions`
+
+Workspace records should contain:
+
+- Workspace ID.
+- User ID.
+- Project ID.
+- Execution node ID.
+- Container ID.
+- Runtime type.
+- Image identifier.
+- Resource profile.
+- Status.
+- Created and updated timestamps.
+- Expiration timestamp.
+
+Use the existing PostgreSQL database and its established migration conventions. Do not create a separate database.
+
+**Acceptance criteria:**
+
+- Workspace operations persist their status.
+- Retried operations do not create duplicate containers.
+- A failed provisioning operation can be safely retried or compensated.
+- The database can reconcile a workspace with its actual containerd state.
+- Deleting a workspace removes its runtime resources and temporary data.
+
+## EPIC 4 — Temporal integration
+
+**Goal:** Connect the existing Python Temporal workflows to Go execution activities.
+
+| ID | Task | Priority |
+|---|---|---|
+| TMP-001 | Define cross-language activity contract | P0 |
+| TMP-002 | Configure Go Temporal client | P0 |
+| TMP-003 | Create Go worker and task queue | P0 |
+| TMP-004 | Register ProvisionWorkspace activity | P0 |
+| TMP-005 | Register DestroyWorkspace activity | P0 |
+| TMP-006 | Register ExecuteCommand activity | P1 |
+| TMP-007 | Implement activity heartbeats and timeouts | P0 |
+| TMP-008 | Implement retry-safe activities | P0 |
+| TMP-009 | Add cleanup compensation workflow steps | P0 |
+| TMP-010 | Test Python workflow calling Go activities | P0 |
+
+**Task queue:**
+
+`octopoda-execution`
+
+**Activity names:**
+
+```text
+ProvisionWorkspace
+DestroyWorkspace
+ExecuteWorkspaceCommand
+InspectWorkspace
+```
+
+Use a single structured JSON-compatible object as the input and output contract. Explicitly register stable activity names so Python and Go do not rely on SDK-specific default naming.
+
+Example provisioning request:
+
+```json
+{
+  "workspace_id": "ws_123",
+  "user_id": "user_123",
+  "project_id": "project_123",
+  "image": "octopoda/terraform:arm64-v1",
+  "runtime": "gvisor",
+  "profile": "small",
+  "network_policy": "restricted-egress"
+}
+```
+
+**Acceptance criteria:**
+
+- Existing Python workflow successfully dispatches an activity to the Go worker.
+- Go provisions a real sandbox and returns its identifiers.
+- Retried activities are idempotent.
+- Long-running activities send heartbeats.
+- Temporal cancellation is propagated to provisioning and execution.
+- The Go worker reconnects automatically after restart.
+
+## EPIC 5 — Command execution and workspace files
+
+**Goal:** Allow Octopoda to execute commands inside a sandbox and manage workspace data.
+
+| ID | Task | Priority |
+|---|---|---|
+| EXE-001 | Implement non-interactive Exec | P0 |
+| EXE-002 | Capture stdout and stderr | P0 |
+| EXE-003 | Capture exit code and execution duration | P0 |
+| EXE-004 | Implement command timeout and cancellation | P0 |
+| EXE-005 | Implement workspace directory management | P0 |
+| EXE-006 | Implement file upload and download | P1 |
+| EXE-007 | Implement S3 artifact upload | P1 |
+| EXE-008 | Implement execution log persistence | P1 |
+| EXE-009 | Add Terraform plan and Checkov execution tests | P0 |
+
+Example commands:
+
+```bash
+terraform init
+terraform validate
+terraform plan
+checkov -d .
+```
+
+**Acceptance criteria:**
+
+- Commands run only inside the requested workspace.
+- The host filesystem cannot be accessed through arbitrary user-supplied paths.
+- Execution returns stdout, stderr, exit code, and duration.
+- Timeouts terminate the execution process.
+- Terraform artifacts can be uploaded to S3.
+
+## EPIC 6 — Interactive terminal and WebSocket gateway
+
+**Goal:** Provide an interactive browser terminal using xterm.js.
+
+| ID | Task | Priority |
+|---|---|---|
+| TTY-001 | Create Go gateway binary | P0 |
+| TTY-002 | Implement WebSocket endpoint | P0 |
+| TTY-003 | Implement short-lived terminal ticket verification | P0 |
+| TTY-004 | Implement workspace authorization | P0 |
+| TTY-005 | Implement PTY creation and containerd exec attach | P0 |
+| TTY-006 | Implement stdin and stdout streaming | P0 |
+| TTY-007 | Implement terminal resize | P0 |
+| TTY-008 | Implement reconnect and session cleanup | P1 |
+| TTY-009 | Implement heartbeat and idle timeout | P1 |
+| TTY-010 | Integrate frontend xterm.js | P0 |
+
+**Endpoint:**
+
+```text
+wss://execution.octopoda.io/v1/workspaces/{workspace_id}/terminal
+```
+
+**Connection protocol:**
+
+- Binary frames: terminal input and output.
+- JSON control messages: resize, connected, exit, error.
+- Ping/pong: connection health.
+
+**Authentication flow:**
+
+1. Frontend asks FastAPI for a terminal ticket.
+2. FastAPI verifies workspace ownership and permissions.
+3. FastAPI issues a short-lived, single-use ticket.
+4. Frontend opens a WebSocket connection.
+5. Go gateway validates the ticket and workspace access.
+6. Gateway attaches a PTY to the correct sandbox.
+
+Do not place long-lived access tokens in WebSocket URLs or logs.
+
+**Acceptance criteria:**
+
+- A user can open a terminal in their workspace.
+- Commands execute inside the correct sandbox.
+- Terminal resize works.
+- Disconnecting the WebSocket does not destroy the workspace.
+- Users cannot attach to another user's workspace.
+- The gateway handles concurrent sessions safely.
+
+## EPIC 7 — Sandbox security and resource isolation
+
+**Goal:** Enforce boundaries between users and prevent sandbox access to host resources.
+
+| ID | Task | Priority |
+|---|---|---|
+| SEC-001 | Run workloads as non-root | P0 |
+| SEC-002 | Drop unnecessary Linux capabilities | P0 |
+| SEC-003 | Enable no-new-privileges | P0 |
+| SEC-004 | Apply seccomp and AppArmor policies | P0 |
+| SEC-005 | Configure CPU limits | P0 |
+| SEC-006 | Configure memory limits | P0 |
+| SEC-007 | Configure PID limits | P0 |
+| SEC-008 | Implement workspace disk quotas | P0 |
+| SEC-009 | Isolate workspace networking | P0 |
+| SEC-010 | Restrict outbound traffic and block metadata/private endpoints | P0 |
+| SEC-011 | Implement short-lived credential delivery | P1 |
+| SEC-012 | Add sandbox escape and cross-tenant security tests | P0 |
+
+**Mandatory security rules:**
+
+- Never mount the containerd socket into a sandbox.
+- Never run user workloads as privileged containers.
+- Never mount the host root filesystem.
+- Never expose host credentials or instance role credentials to sandbox processes.
+- Never trust runtime settings, paths, image names, or network policies supplied directly by the frontend.
+- Do not allow access to EC2 metadata endpoints from sandbox networking.
+- Do not share writable workspace directories between users.
+
+The first release should be considered a development environment until the security tests and network restrictions are independently validated.
+
+## EPIC 8 — Warm sandbox pool
+
+**Goal:** Reduce provisioning latency by maintaining clean, ready-to-use sandbox slots.
+
+| ID | Task | Priority |
+|---|---|---|
+| POL-001 | Define sandbox pool profiles | P1 |
+| POL-002 | Implement pool manager | P1 |
+| POL-003 | Implement atomic slot acquisition | P1 |
+| POL-004 | Implement slot activation | P1 |
+| POL-005 | Implement pool replenishment | P1 |
+| POL-006 | Implement slot health checks | P1 |
+| POL-007 | Implement stale lease cleanup | P1 |
+| POL-008 | Implement pool metrics | P1 |
+| POL-009 | Implement cold provisioning fallback | P1 |
+
+Initial profiles:
+
+| Profile | CPU | Memory | Disk |
+|---|---:|---:|---:|
+| Small | 0.5 vCPU | 512 MB | 2 GB |
+| Medium | 1 vCPU | 2 GB | 5 GB |
+
+The initial `t4g.large` host has limited capacity. Start with a maximum of two active sandboxes and measure actual memory and CPU usage before increasing concurrency.
+
+**Pool security requirements:**
+
+- Warm slots contain no user credentials.
+- Warm slots contain no previous tenant data.
+- Every acquired slot receives a fresh workspace.
+- A used slot is destroyed or fully reset using a verified cleanup procedure before reuse.
+- A failed health check removes the slot from availability.
+- Pool allocation is atomic and lease-based.
+
+Do not build the warm pool before direct provisioning, execution, cleanup, and security enforcement work reliably.
+
+## EPIC 9 — Node monitoring and observability
+
+**Goal:** Make the execution node observable and manageable.
+
+| ID | Task | Priority |
+|---|---|---|
+| OBS-001 | Add Prometheus metrics endpoint | P1 |
+| OBS-002 | Track CPU and memory per sandbox | P1 |
+| OBS-003 | Track active and idle sandboxes | P1 |
+| OBS-004 | Track provisioning duration | P1 |
+| OBS-005 | Track execution failures | P1 |
+| OBS-006 | Track terminal sessions | P1 |
+| OBS-007 | Implement node heartbeat | P1 |
+| OBS-008 | Implement disk capacity monitoring | P1 |
+| OBS-009 | Add structured correlation IDs | P0 |
+| OBS-010 | Add alerts for unhealthy runtime and disk pressure | P1 |
+
+Suggested metrics:
+
+```text
+octopoda_sandboxes_active
+octopoda_sandboxes_ready
+octopoda_sandbox_provision_duration_seconds
+octopoda_sandbox_execution_duration_seconds
+octopoda_sandbox_memory_bytes
+octopoda_sandbox_cpu_usage_seconds_total
+octopoda_terminal_sessions_active
+octopoda_execution_node_disk_available_bytes
+octopoda_pool_ready_slots
+```
+
+---
+
+# 5. Deployment and release
+
+## EPIC 10 — EC2 deployment automation
+
+| ID | Task | Priority |
+|---|---|---|
+| DEP-001 | Create ARM64 build pipeline | P0 |
+| DEP-002 | Package worker and gateway binaries | P0 |
+| DEP-003 | Create systemd worker service | P0 |
+| DEP-004 | Create systemd gateway service | P0 |
+| DEP-005 | Configure environment and secrets | P0 |
+| DEP-006 | Configure TLS and reverse proxy | P0 |
+| DEP-007 | Configure restricted inbound firewall | P0 |
+| DEP-008 | Implement deployment script | P0 |
+| DEP-009 | Implement health checks | P0 |
+| DEP-010 | Implement rollback to previous release | P1 |
+| DEP-011 | Document operational procedures | P0 |
+
+**Deployment layout:**
+
+```text
+/opt/octopoda/
+├── bin/
+│   ├── execution-worker
+│   ├── execution-gateway
+│   └── execution-node-agent
+│
+├── releases/
+├── current -> releases/current-version
+│
+└── config/
+    └── execution.env
+
+/var/lib/octopoda/
+├── workspaces/
+├── snapshots/
+└── temp/
+
+/var/log/octopoda/
+```
+
+Use systemd to manage the processes. Keep containerd and the Go runtime manager on the host, not inside a normal application container.
+
+---
+
+# 6. End-to-end acceptance tests
+
+The module is not complete until the following scenarios work against the actual EC2 instance.
+
+| Test | Expected result |
+|---|---|
+| Provision workspace | A real sandbox is created |
+| Select gVisor | Sandbox runs through runsc |
+| Select runc | Sandbox runs through runc |
+| Run Terraform | Terraform executes successfully |
+| Run Checkov | Security scan executes successfully |
+| Stream output | stdout and stderr are captured |
+| Open terminal | Browser terminal connects to PTY |
+| Resize terminal | PTY dimensions update |
+| Cancel execution | Process is terminated |
+| Stop workspace | Sandbox stops cleanly |
+| Delete workspace | Runtime and temporary resources are removed |
+| Retry provisioning | No duplicate sandbox is created |
+| Restart worker | Existing workspaces are reconciled |
+| Cross-tenant test | Unauthorized workspace access is denied |
+| Resource limit test | Sandbox cannot exceed configured limits |
+| Network isolation test | Metadata and forbidden private destinations are inaccessible |
+| Upload artifacts | Files are persisted in S3 |
+
+---
+
+# 7. Recommended implementation milestones
+
+| Milestone | Deliverable | Target |
+|---|---|---|
+| M1 | Go foundation and EC2 runtime setup | Week 1 |
+| M2 | containerd abstraction and sandbox lifecycle | Week 2 |
+| M3 | PostgreSQL and Temporal integration | Week 3 |
+| M4 | Command execution and S3 artifacts | Week 4 |
+| M5 | WebSocket terminal | Week 5 |
+| M6 | Security and resource enforcement | Week 6 |
+| M7 | Warm pool and monitoring | Week 7 |
+| M8 | Automated deployment and E2E validation | Week 8 |
+
+These are planning estimates for a focused implementation, not guaranteed delivery dates.
+
+---
+
+# 8. Explicitly out of scope for the first release
+
+Do not spend time on these before the single-node execution engine works:
+
+- Firecracker microVM implementation.
+- Kubernetes or K3s.
+- ArgoCD.
+- Multi-node scheduling.
+- GPU workloads.
+- Multi-region execution.
+- Arbitrary custom Docker images from untrusted users.
+- Distributed warm pools.
+- Complex autoscaling.
+
+Design interfaces so these can be added later without rewriting the workspace domain or FastAPI integration.
+
+---
+
+# 9. Definition of Done
+
+The first release is complete when:
+
+1. FastAPI can request workspace provisioning through Temporal.
+2. The Go worker receives and executes the provisioning activity.
+3. A sandbox is created on the `t4g.large` instance.
+4. The sandbox runs using the selected runtime.
+5. A user can execute Terraform and Checkov.
+6. A user can interact through the browser terminal.
+7. Workspace data and artifacts are persisted correctly.
+8. CPU, memory, PID, disk, and network policies are enforced.
+9. Workspace destruction and expiration work reliably.
+10. The EC2 services restart automatically and pass health checks.
+11. End-to-end and cross-tenant security tests pass.
+
+**Release objective:** A working, observable, single-node Octopoda execution environment—not yet a production-grade multi-tenant cloud sandbox service.

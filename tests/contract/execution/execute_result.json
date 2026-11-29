@@ -1,0 +1,13 @@
+{
+  "workspace_id": "ws_01JF3K9ZQ8XW2",
+  "command_id": "cmd_01JF3K9ZQ8XW2",
+  "exit_code": 0,
+  "duration_ms": 1834,
+  "timed_out": false,
+  "stdout": "Success! The configuration is valid.\n",
+  "stderr": "",
+  "stdout_truncated": false,
+  "stderr_truncated": false,
+  "stdout_uploaded": true,
+  "stderr_uploaded": true
+}

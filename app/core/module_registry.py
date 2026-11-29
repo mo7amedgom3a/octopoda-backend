@@ -25,6 +25,7 @@ MODULE_NAMES: tuple[str, ...] = (
     "mcp",
     "ui_schema",
     "audit",
+    "execution",
 )
 
 

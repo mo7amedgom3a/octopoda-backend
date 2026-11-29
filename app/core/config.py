@@ -58,6 +58,19 @@ class Settings(BaseSettings):
     #: together.
     terraform_temporal_enabled: bool = False
 
+    # Sandboxes (execution module ↔ Go execution engine on the ``octopoda-execution`` queue).
+    execution_enabled: bool = True
+    execution_task_queue: str = "octopoda-execution"
+    #: PEM (PKCS#8) Ed25519 private key; the gateway holds the matching public key. Unset = no terminals.
+    execution_ticket_private_key_path: str | None = None
+    execution_ticket_ttl_seconds: int = 30
+    execution_ticket_audience: str = "octopoda-exec"
+    #: Absolute gateway base (e.g. ``wss://exec.example.com``). Unset = same origin as the API.
+    execution_gateway_public_url: str | None = None
+    execution_max_active_per_org: int = 2
+    execution_default_ttl_minutes: int = 60
+    execution_max_ttl_minutes: int = 480
+
     # Cost pricing ingestion (AWS Price List bulk CSV → cost.skus). The worker registers a weekly
     # Temporal Schedule only when enabled; `make ingest-aws-prices` runs the same job by hand.
     cost_pricing_ingest_enabled: bool = False

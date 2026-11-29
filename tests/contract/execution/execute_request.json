@@ -1,0 +1,9 @@
+{
+  "workspace_id": "ws_01JF3K9ZQ8XW2",
+  "command_id": "cmd_01JF3K9ZQ8XW2",
+  "argv": ["terraform", "validate", "-no-color"],
+  "cwd": "module",
+  "timeout_seconds": 300,
+  "stdout_upload_url": "https://example.invalid/put-stdout",
+  "stderr_upload_url": "https://example.invalid/put-stderr"
+}
