@@ -1,8 +1,10 @@
 # `ui_schema` module
 
-> **Status: scaffold.** Registered as the `ui_schema` context. `view_models.py`,
-> `form_schema.py` and `controllers.py` are docstring stubs; no routes exist. This README is the
-> design contract.
+> **Status: implemented (29 Nov 2026) — M-UI-01.** `GET /v1/architectures/{a}/view` composes the
+> `DynamicComponent` tree (graph ⊕ catalog kinds ⊕ shared layout) and
+> `GET …/view/kinds/{kind}` merges the kind's JSON Schema with its field hints. Stateless: it
+> stores nothing, and the effective config is `defaults ⊕ overrides ⊕ injected`.
+> `controllers.py` (UI action → change set) stays planned.
 
 Owns **backend-driven UI read models**: component view models with `ui / resource / parent /
 children / version` paths, inspector form schemas derived from the catalog, and controllers that

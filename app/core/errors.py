@@ -77,6 +77,16 @@ def _envelope(request: Request, code: str, message: str, **extra: Any) -> dict[s
     return {"error": payload}
 
 
+def error_envelope(request: Request, code: str, message: str, **extra: Any) -> dict[str, Any]:
+    """The stable error body, for handlers that must return a 4xx **and** still commit.
+
+    A stored rejection (a rejected change set, a recorded conflict) cannot be raised: raising would
+    roll the audit row back with the transaction. The handler returns a ``JSONResponse`` built here
+    instead, so clients see exactly the same envelope as the exception handler produces.
+    """
+    return _envelope(request, code, message, **extra)
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(OctopodaError)
     async def _octopoda_error(request: Request, exc: OctopodaError) -> JSONResponse:

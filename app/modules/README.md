@@ -408,9 +408,9 @@ Route ownership:
 | `/v1/me`, `/v1/orgs`, `/v1/orgs/{id}/members`, `/v1/orgs/{id}/tokens` | identity |
 | `/v1/orgs/{id}/projects`, `/v1/projects/{id}`, `/v1/projects/{id}/architectures`, `/v1/architectures/{id}` | projects |
 | `/v1/catalog` | catalog |
-| `/v1/orgs/{id}/architectures/{a}/...` (graph, changesets, proposals) | warehouse |
-| `/v1/orgs/{id}/architectures/{a}/layout` | layout |
-| `/v1/orgs/{id}/architectures/{a}/versions...` | versions |
+| `/v1/architectures/{a}/graph`, `/v1/architectures/{a}/change-sets`, `/v1/change-sets/{id}`, `/v1/architectures/{a}/proposals`, `/v1/proposals/{id}` | warehouse |
+| `/v1/orgs/{id}/architectures/{a}/layout` | layout (implemented flat: `/v1/architectures/{a}/layout`) |
+| `/v1/orgs/{id}/architectures/{a}/versions...` | versions (implemented flat: `/v1/architectures/{a}/versions`, `…/diff`) |
 | `/v1/dsl/parse`, `/v1/dsl/print` | dsl |
 | `/v1/projects/{id}/imports`, `/v1/imports/{id}`, `.../exports` | terraform |
 | `/v1/runs`, `/v1/findings`, `.../estimate` | evidence |
@@ -418,14 +418,23 @@ Route ownership:
 | `/v1/adapters/github/...`, `.../pull-request` | git_integration |
 | `/v1/projects/{id}/agent/...` | agents |
 | MCP transport (`/v1/mcp` target) | mcp |
-| `/v1/architectures/{a}/ui/...` | ui_schema |
+| `/v1/architectures/{a}/ui/...` | ui_schema (implemented as `/v1/architectures/{a}/view`) |
 | `/v1/audit` | audit |
 
-Identity, catalog and projects routes are implemented; the rest of the table is the design
-target. Note the **hybrid shape** the projects module settled on: collections stay nested under
-their scope, a single resource is addressed flat (`/v1/projects/{id}`), while warehouse keeps
-its org-nested architecture sub-paths (`/v1/orgs/{id}/architectures/{a}/...`). The full target
-contract is in [`api-data-structure.md`](../../../docs/product_context/api-data-structure.md).
+Identity, catalog, projects, **warehouse**, **versions**, **layout** and **ui_schema** routes are
+implemented, plus the core realtime surface (`/v1/ws`, `/v1/ws/ticket`); the rest of the table is
+the design target. Note the **hybrid shape** P1 settled on and P2 followed: collections stay nested
+under their scope (`/v1/orgs/{id}/projects`), while a single resource and its sub-resources are
+addressed flat (`/v1/projects/{id}`, `/v1/architectures/{a}/change-sets`, `/v1/change-sets/{cs}`)
+because the row carries its tenant and the composition root re-checks it.
+
+Warehouse is the one module whose writes are **not** ordinary POSTs: a graph mutation is a typed
+change set applied atomically at a known revision, with `Idempotency-Key` required and a stored
+rejection returned as a 4xx body (`details.issues`). Its `/v1/architectures/{a}/graph` and
+`/v1/architectures/{a}/components/{c}` reads are what the canvas and `ui_schema` consume, and
+`WarehousePort` is the in-process equivalent for other modules — no module reads warehouse tables.
+The full target contract is in
+[`api-data-structure.md`](../../../docs/product_context/api-data-structure.md).
 
 ## 10. Transactions, consistency and failure
 

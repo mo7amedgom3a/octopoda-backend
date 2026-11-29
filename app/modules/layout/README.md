@@ -1,11 +1,10 @@
 # `layout` module
 
-> **Status: scaffold.** Registered as the `layout` context; no domain logic, persistence or
-> routes are implemented. This README is the design contract.
-
-> **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
-> documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,
-> services and routes are still stubs.
+> **Status: implemented (29 Nov 2026) — M-LAY-01.** `GET|PUT /v1/architectures/{a}/layout`
+> (shared by default, `?mine=true` for the caller's own row), last-write-wins on a layout revision,
+> `layout.changed` in the outbox. **A layout write never bumps `graph_heads.revision` and creates no
+> version** — that invariant is pinned by a test. `LayoutPort` serves the shared layout to
+> `ui_schema`.
 
 Owns **presentation state**: where a component sits on a canvas, how big it is, which edges it
 uses, how an edge is routed, what is collapsed or hidden, and the viewport — per architecture

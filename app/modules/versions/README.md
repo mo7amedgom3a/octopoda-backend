@@ -1,12 +1,9 @@
 # `versions` module
 
-> **Status: scaffold.** Registered as the `versions` context; no domain logic, persistence or
-> routes are implemented. Temporal workflow files are empty stubs. This README is the design
-> contract.
-
-> **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
-> documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,
-> services and routes are still stubs.
+> **Status: implemented (29 Nov 2026) — M-VER-01.** One version per applied change set, created by
+> the warehouse **inside** the apply transaction (`VersionsPort.record_version`). History, a graph
+> rebuilt from the manifest, `diff?from=&to=` and restore-as-proposal are live: 5 routes, 8 unit +
+> 7 integration tests. `version_evidence` and `share_links` stay for P5/RE-1.
 
 Owns **immutable versions** of an architecture: the frozen graph snapshot, its hash, the change
 set and actor that produced it, the decision record, Git commit link and evidence references.

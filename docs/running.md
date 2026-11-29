@@ -1,8 +1,9 @@
 # Running the backend
 
-> **Status:** the Docker stack and health checks work. The API has no business routes yet;
-> `/health` and `/ready` are the only endpoints. Migrations `0001` (pgvector) and `0002`
-> (73 tables in 13 module schemas) are applied by the `migrate` service.
+> **Status:** the Docker stack and health checks work, and the P1–P3 spine is live — identity,
+> catalog, projects, warehouse (change sets, graph reads, proposals), versions, layout, view models
+> and the realtime relay. Migrations `0001` (pgvector) and `0002` (73 tables in 13 module schemas)
+> are applied by the `migrate` service.
 
 This is the practical runbook. For design context read [`architecture.md`](architecture.md);
 for the backend overview read [`../README.md`](../README.md).
@@ -231,6 +232,90 @@ curl -s -X PATCH "localhost:8000/v1/projects/$PRJ" -H "Authorization: Bearer $TO
 
 Every route accepts `Authorization: Bearer <jwt>` or `Authorization: Bearer oct_…` (an API token).
 A tenant the credential cannot see returns **404**, not 403.
+
+### The graph: one change set per action
+
+The warehouse is the only writer of graph state. Every authoring path (canvas, DSL, import, agent)
+submits the same typed change set; it applies atomically at a known `baseRevision`, and the
+`Idempotency-Key` makes a retry a replay instead of a second apply.
+
+```bash
+# 5 ops: vpc -> subnet -> lambda, a root bucket, one edge. attribute names are Terraform's.
+curl -s -X POST "localhost:8000/v1/architectures/$ARC/change-sets" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '{"baseRevision":0,"source":{"component":"dsl"},"ops":[
+        {"op":"component.add","component":{"tempId":"vpc","handle":"orders-vpc","kind":"aws_vpc",
+          "overrides":{"cidr_block":"10.0.0.0/16"}}},
+        {"op":"component.add","component":{"tempId":"subnet","handle":"orders-private-a",
+          "kind":"aws_subnet","parentId":"vpc",
+          "overrides":{"cidr_block":"10.0.1.0/24","availability_zone":"me-central-1a"}}},
+        {"op":"component.add","component":{"tempId":"api","handle":"orders-api",
+          "kind":"aws_lambda_function","parentId":"subnet"}},
+        {"op":"component.add","component":{"tempId":"bucket","handle":"invoices","kind":"aws_s3_bucket"}},
+        {"op":"edge.add","edge":{"tempId":"e1","fromId":"api","toId":"bucket","intent":"writes_to"}}]}' \
+  | jq '{revision, status: .changeSet.status, idMap}'
+
+curl -s "localhost:8000/v1/architectures/$ARC/graph" -H "Authorization: Bearer $TOKEN" \
+  | jq '{revision, components: [.components[].handle], connections: (.connections | length)}'
+
+# inspect what is wrong before submitting: nothing is persisted
+curl -s -X POST "localhost:8000/v1/architectures/$ARC/change-sets/validate" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"baseRevision":0,"source":{"component":"canvas"},"ops":[
+        {"op":"component.update","targetId":"cmp_…","path":"/overrides/multi_az","value":true}]}' \
+  | jq '{ok, currentRevision, issues: [.issues[] | {code, path, blocking}]}'
+```
+
+A rejected change set is **stored**: the 400 body carries `details.issues` and `details.changeSetId`,
+and replaying the same key returns the same 400. `source.component` must be one of
+`dsl`, `canvas`, `agent`, `mcp`, `cli` — `import` is server-derived and only the importer may claim it.
+
+### History, layout, the canvas document and realtime
+
+Every applied change set freezes a **version**; the graph can be rebuilt from its manifest at any
+time, compared, or restored as a proposal.
+
+```bash
+# history (newest first) and one version's graph
+curl -s "localhost:8000/v1/architectures/$ARC/versions" -H "Authorization: Bearer $TOKEN" | jq '.data[] | {seq, label, graphRevision}'
+VER=$(curl -s "localhost:8000/v1/architectures/$ARC/versions" -H "Authorization: Bearer $TOKEN" | jq -r '.data[0].id')
+curl -s "localhost:8000/v1/architectures/$ARC/versions/$VER" -H "Authorization: Bearer $TOKEN" \
+  | jq '[.components[].document.handle]'
+
+# what changed between v1 and v2
+curl -s "localhost:8000/v1/architectures/$ARC/diff?from=1&to=2" -H "Authorization: Bearer $TOKEN" | jq .
+
+# restore v1 — this creates a PROPOSAL; the head does not move until a person accepts it
+curl -s -X POST "localhost:8000/v1/architectures/$ARC/versions/$VER/restore" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{}' | jq
+
+# the canvas document: DynamicComponent tree + connections
+curl -s "localhost:8000/v1/architectures/$ARC/view" -H "Authorization: Bearer $TOKEN" \
+  | jq '{revision, components: [.components[] | {handle, type, size: .ui.size, children: (.children.childIds // [])}]}'
+
+# layout is last-write-wins and never touches the revision
+curl -s -X PUT "localhost:8000/v1/architectures/$ARC/layout" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"nodes":{"'$VER'":{"position":{"x":40,"y":60},"size":{"width":400,"height":300}}}}' | jq '{revision, nodes}'
+```
+
+### Realtime
+
+The API lifespan runs the outbox relay (rows → Redis channel `arch:{id}` → WebSocket). A ticket
+authorises exactly one architecture, so the socket cannot subscribe to someone else's graph:
+
+```bash
+TICKET=$(curl -s -X POST localhost:8000/v1/ws/ticket -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"architecture\":\"$ARC\"}" | jq -r .ticket)
+websocat "ws://localhost:8000/v1/ws?ticket=$TICKET"   # or any WS client
+# -> {"type":"hello","architectures":["arc_…"],"expiresAt":"…"}
+# apply a change set in another shell; the socket receives
+# -> {"id":"evt_…","type":"graph.patched","ts":"…","architectureId":"arc_…","revision":2,"payload":{…}}
+```
+
+Delivery is at-least-once: dedupe by envelope `id`, and reconnect with a fresh ticket (60 s TTL).
+`REALTIME_ENABLED=false` disables the relay when only the worker should publish.
 
 ### Ports
 

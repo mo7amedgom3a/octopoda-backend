@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     # Redis
     redis_url: str = "redis://localhost:6379/0"
 
+    # Realtime: the outbox relay runs in the API lifespan; disable it when only the worker
+    # should publish (or in a test that does not want background traffic).
+    realtime_enabled: bool = True
+    realtime_interval_seconds: float = 0.25
+
     # Temporal
     temporal_host: str = "localhost:7233"
     temporal_namespace: str = "default"

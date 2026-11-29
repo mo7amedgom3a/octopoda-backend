@@ -259,7 +259,8 @@ Settings are typed in [`app/core/config.py`](app/core/config.py) and read from e
 | `CORS_ORIGINS` | `["http://localhost:5173"]` | JSON list |
 | `DATABASE_URL` | `postgresql+asyncpg://...` | Async SQLAlchemy |
 | `DATABASE_POOL_SIZE` | `10` | Pool |
-| `REDIS_URL` | `redis://localhost:6379/0` | Cache/pub-sub |
+| `REDIS_URL` | `redis://localhost:6379/0` | Cache/pub-sub (realtime fan-out) |
+| `REALTIME_ENABLED` / `REALTIME_INTERVAL_SECONDS` | `true` / `0.25` | Outbox relay in the API lifespan |
 | `TEMPORAL_HOST` / `NAMESPACE` / `TASK_QUEUE` | `localhost:7233` / `default` / `octopoda-main` | Durable workflows |
 | `S3_ENDPOINT_URL` / `S3_BUCKET` / `AWS_REGION` | LocalStack / `octopoda-artifacts` / `me-central-1` | Artifacts |
 | `OPENAI_API_KEY` | unset | Agent features (not wired yet) |
@@ -288,14 +289,51 @@ provider keys.
 | `GET`, `PATCH` | `/v1/projects/{project}` | implemented (read / rename / archive) |
 | `GET`, `POST` | `/v1/projects/{project}/architectures` | implemented (list / create) |
 | `GET`, `PATCH` | `/v1/architectures/{architecture}` | implemented (read / rename / archive) |
+| `POST` | `/v1/architectures/{architecture}/change-sets` | implemented (atomic apply; `Idempotency-Key` required) |
+| `POST` | `/v1/architectures/{architecture}/change-sets/validate` | implemented (dry run) |
+| `GET` | `/v1/change-sets/{changeSet}` | implemented (status, validation, conflicts) |
+| `POST` | `/v1/change-sets/{changeSet}/resolve` | implemented (`mine` / `theirs`) |
+| `GET` | `/v1/architectures/{architecture}/graph` | implemented (head graph) |
+| `GET` | `/v1/architectures/{architecture}/components/{component}` | implemented (+ per-path provenance) |
+| `GET` | `/v1/architectures/{architecture}/versions` | implemented (history, cursor-paged) |
+| `GET` | `/v1/architectures/{architecture}/versions/{version}` | implemented (graph rebuilt from the manifest) |
+| `GET` | `/v1/architectures/{architecture}/diff?from=&to=` | implemented (added / changed / removed) |
+| `POST` | `/v1/architectures/{architecture}/versions/{version}/restore` | implemented (creates a proposal) |
+| `GET`, `PUT` | `/v1/architectures/{architecture}/layout` | implemented (LWW; `?mine=true`; never bumps the graph) |
+| `GET` | `/v1/architectures/{architecture}/view` | implemented (`DynamicComponent` tree) |
+| `GET` | `/v1/architectures/{architecture}/view/kinds/{kind}` | implemented (inspector form schema) |
+| `POST` | `/v1/ws/ticket` | implemented (60 s ticket) |
+| `WS` | `/v1/ws?ticket=…` | implemented (outbox events, at-least-once) |
+| `GET`, `POST` | `/v1/architectures/{architecture}/proposals` | implemented (list / propose) |
+| `GET` | `/v1/proposals/{proposal}` | implemented |
+| `POST` | `/v1/proposals/{proposal}/accept`, `.../reject` | implemented (people only) |
 | `GET` | `/v1/...` | other product routes are still empty |
 
 Planned contracts: [API/data structures](../docs/product_context/api-data-structure.md) and
 [08 §8](../docs/product_context/08-architecture-sync-contracts.md#8-api-and-event-surface).
 Conventions: camelCase at the edge, prefixed ULIDs, UTC ISO timestamps, cursor pagination,
 `Idempotency-Key` on work-starting POSTs, stable `OCTO_*` errors, tenant scope from path +
-principal. **Gap:** the error envelope has no `requestId` yet; add it before the first public
-write route.
+principal (the envelope carries `requestId`).
+
+The warehouse is the only writer of graph state: `POST .../change-sets` is the sole mutation path,
+it applies one transaction at a known `baseRevision`, and it replays an `Idempotency-Key` instead of
+applying twice. Rejected and conflicted change sets are **stored** (`status=rejected|conflicted`)
+and returned as `400`/`409` with `details.issues` or `details.conflicts`.
+
+Read surfaces are projections, never a second write path:
+
+- **versions** — every applied change set freezes a version in the same transaction (manifest =
+  `{componentId: revisionId}`, graph hash, parent). `GET …/versions/{v}` rebuilds the graph from
+  the immutable revision documents; `diff?from=&to=` compares manifests (a rename is one changed
+  component); `restore` creates a **proposal**, never an overwrite.
+- **layout** — `GET|PUT …/layout` is last-write-wins on its own revision and per-user when
+  `?mine=true`. It never bumps `graph_heads.revision` and never creates a version.
+- **ui_schema** — `GET …/view` composes `DynamicComponent`s: `type` from the kind's `ui_hints.shape`,
+  `resource` = catalog defaults ⊕ overrides ⊕ injected, `children` from `parent_id`, `ui` from the
+  layout or the catalog default, `iconUrl` absolute.
+- **realtime** — the API lifespan runs the outbox relay: rows → Redis channel `arch:{id}` →
+  `WS /v1/ws`. A ticket from `POST /v1/ws/ticket` (60 s, signed) authorises one architecture, so the
+  gateway never resolves tenancy itself. Delivery is at-least-once; dedupe by envelope `id`.
 
 ## Data and migrations
 

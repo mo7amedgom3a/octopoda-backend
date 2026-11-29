@@ -55,6 +55,10 @@ ignore = ["PLR0913", "PLW0603"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004"]
+# The warehouse purge helpers build constant DELETE statements around one subquery; nothing is
+# interpolated from input, so S608 is a false positive there (the projects suite noqa's each line).
+"tests/integration/test_warehouse_*.py" = ["S101", "PLR2004", "S608"]
+"tests/integration/test_p3_surface.py" = ["S101", "PLR2004", "S608"]
 # Pydantic copies mutable defaults per instance, so RUF012 is a false positive for models.
 "app/**/domain/**" = ["RUF012"]
 "app/shared/**" = ["RUF012"]

@@ -38,6 +38,9 @@ from app.modules.identity.infrastructure.repositories import (
     SqlTokenRepository,
     SqlUserRepository,
 )
+from app.modules.layout.application.services import LayoutService
+from app.modules.layout.infrastructure.repositories import SqlLayoutRepository
+from app.modules.layout.ports.inbound import LayoutPort
 from app.modules.projects.application.policy import (
     ERROR_ARCHITECTURE_NOT_FOUND,
     ERROR_PROJECT_NOT_FOUND,
@@ -48,6 +51,31 @@ from app.modules.projects.infrastructure.repositories import (
     SqlArchitectureRepository,
     SqlProjectRepository,
 )
+from app.modules.projects.ports.inbound import ProjectsFacade
+from app.modules.ui_schema.adapters.catalog_adapter import CatalogKindReader
+from app.modules.ui_schema.adapters.layout_adapter import LayoutReaderAdapter
+from app.modules.ui_schema.adapters.warehouse_adapter import WarehouseGraphReader
+from app.modules.ui_schema.application.services import ViewService
+from app.modules.versions.adapters.warehouse_adapter import WarehouseReaderAdapter
+from app.modules.versions.application.services import VersionRecorder, VersionsService
+from app.modules.versions.infrastructure.repositories import SqlVersionRepository
+from app.modules.versions.ports.inbound import VersionsPort as VersionsInbound
+from app.modules.warehouse.adapters.catalog_adapter import CatalogKindLookupAdapter
+from app.modules.warehouse.adapters.projects_adapter import ProjectsScopeAdapter
+from app.modules.warehouse.adapters.versions_adapter import VersionsRecorder
+from app.modules.warehouse.application.queries import WarehouseQueries
+from app.modules.warehouse.application.services import ChangeSetService
+from app.modules.warehouse.application.validation import ChangeSetValidator
+from app.modules.warehouse.domain.change_set.codes import ERROR_NOT_FOUND as WAREHOUSE_NOT_FOUND
+from app.modules.warehouse.domain.entities import ChangeSet, Proposal
+from app.modules.warehouse.infrastructure.repositories import (
+    SqlChangeSetRepository,
+    SqlConflictRepository,
+    SqlGraphRepository,
+    SqlProposalRepository,
+    SqlProvenanceRepository,
+)
+from app.modules.warehouse.ports.inbound import WarehousePort
 from app.shared.authz import ActorContext, Principal, Role
 
 _bearer = HTTPBearer(
@@ -188,13 +216,17 @@ async def get_project_context(
     return ResolvedProject(actor=actor, project=found)
 
 
-async def get_architecture_context(
-    architecture: ArchitecturePath,
-    principal: PrincipalDep,
-    identity: IdentityServiceDep,
-    service: ProjectsServiceDep,
+async def resolve_architecture_access(
+    principal: Principal,
+    identity: IdentityService,
+    service: ProjectsService,
+    architecture: str,
 ) -> ResolvedArchitecture:
-    """Load ``{architecture}`` and its project unscoped, then check the caller's tenancy."""
+    """Load an architecture unscoped, then prove the caller may see its org (404 either way).
+
+    Shared by the path dependency and by routes that receive the id in a body (the WebSocket
+    ticket), so tenancy is proven once, in one place.
+    """
     architecture_id = _decode_or_404(
         architecture, IdPrefix.ARCHITECTURE, ERROR_ARCHITECTURE_NOT_FOUND, "Architecture"
     )
@@ -209,6 +241,16 @@ async def get_architecture_context(
         what="Architecture",
     )
     return ResolvedArchitecture(actor=actor, project=found.project, architecture=found.architecture)
+
+
+async def get_architecture_context(
+    architecture: ArchitecturePath,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    service: ProjectsServiceDep,
+) -> ResolvedArchitecture:
+    """The path-shaped form of :func:`resolve_architecture_access`."""
+    return await resolve_architecture_access(principal, identity, service, architecture)
 
 
 ProjectContext = Annotated[ResolvedProject, Depends(get_project_context)]
@@ -236,3 +278,188 @@ async def _resolve_org_actor(
         return await identity.resolve_actor(principal, encode(IdPrefix.ORGANIZATION, org_id))
     except NotFoundError as exc:
         raise NotFoundError(f"{what} not found", code=error_code) from exc
+
+
+# --- warehouse ---------------------------------------------------------------------------------
+
+
+def get_projects_facade(service: ProjectsServiceDep) -> ProjectsFacade:
+    """Projects' inbound port, for modules that must not import its internals (warehouse.propose)."""
+    return service
+
+
+def get_warehouse_validator(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    catalog: Annotated[CatalogPort, Depends(get_catalog_port)],
+) -> ChangeSetValidator:
+    """One validator per request: it caches the catalog and reads the live graph."""
+    return ChangeSetValidator(SqlGraphRepository(session), CatalogKindLookupAdapter(catalog))
+
+
+WarehouseValidatorDep = Annotated[ChangeSetValidator, Depends(get_warehouse_validator)]
+
+
+def get_versions_port(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+) -> VersionsInbound:
+    """Versions' inbound port: the warehouse freezes a version inside its apply transaction."""
+    return VersionRecorder(SqlVersionRepository(session))
+
+
+VersionsInboundDep = Annotated[VersionsInbound, Depends(get_versions_port)]
+
+
+def get_warehouse_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    validator: WarehouseValidatorDep,
+    versions: VersionsInboundDep,
+) -> ChangeSetService:
+    """Warehouse shares the request's write session, so graph writes commit with everything else."""
+    return ChangeSetService(
+        session,
+        graph=SqlGraphRepository(session),
+        change_sets=SqlChangeSetRepository(session),
+        provenance=SqlProvenanceRepository(session),
+        proposals=SqlProposalRepository(session),
+        conflicts=SqlConflictRepository(session),
+        validator=validator,
+        versions=VersionsRecorder(versions),
+    )
+
+
+WarehouseServiceDep = Annotated[ChangeSetService, Depends(get_warehouse_service)]
+
+
+def get_warehouse_port(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    validator: WarehouseValidatorDep,
+    service: WarehouseServiceDep,
+    projects: Annotated[ProjectsFacade, Depends(get_projects_facade)],
+) -> WarehousePort:
+    """The read/propose switch other modules use instead of touching warehouse tables."""
+    return WarehouseQueries(
+        SqlGraphRepository(session),
+        validator,
+        service,
+        ProjectsScopeAdapter(projects),
+    )
+
+
+WarehousePortDep = Annotated[WarehousePort, Depends(get_warehouse_port)]
+
+
+def get_versions_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    warehouse: WarehousePortDep,
+) -> VersionsService:
+    """Versions reads the graph and proposes a restore through the warehouse port."""
+    return VersionsService(SqlVersionRepository(session), WarehouseReaderAdapter(warehouse))
+
+
+VersionsServiceDep = Annotated[VersionsService, Depends(get_versions_service)]
+
+
+# --- layout ------------------------------------------------------------------------------------
+
+
+def get_layout_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+) -> LayoutService:
+    return LayoutService(session, SqlLayoutRepository(session))
+
+
+LayoutServiceDep = Annotated[LayoutService, Depends(get_layout_service)]
+
+
+def get_layout_port(service: LayoutServiceDep) -> LayoutPort:
+    """The shared layout, for ``ui_schema`` (the service implements the port structurally)."""
+    return service
+
+
+LayoutPortDep = Annotated[LayoutPort, Depends(get_layout_port)]
+
+
+# --- ui_schema ---------------------------------------------------------------------------------
+
+
+def get_view_service(
+    warehouse: WarehousePortDep,
+    catalog: Annotated[CatalogPort, Depends(get_catalog_port)],
+    layouts: LayoutPortDep,
+) -> ViewService:
+    return ViewService(
+        WarehouseGraphReader(warehouse),
+        CatalogKindReader(catalog),
+        LayoutReaderAdapter(layouts),
+    )
+
+
+ViewServiceDep = Annotated[ViewService, Depends(get_view_service)]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedChangeSet:
+    """``{change_set}`` plus the caller, resolved against that change set's organization."""
+
+    actor: ActorContext
+    change_set: ChangeSet
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedProposal:
+    """``{proposal}`` plus the caller, resolved against that proposal's organization."""
+
+    actor: ActorContext
+    proposal: Proposal
+
+
+ChangeSetPath = Annotated[str, Path(min_length=1, max_length=64, description="Change-set public id (cs_…)")]
+ProposalPath = Annotated[str, Path(min_length=1, max_length=64, description="Proposal public id (prp_…)")]
+
+
+async def get_change_set_context(
+    change_set: ChangeSetPath,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+) -> ResolvedChangeSet:
+    """Load ``{change_set}`` unscoped, then prove the caller may see its org (404 either way)."""
+    change_set_id = _decode_or_404(change_set, IdPrefix.CHANGE_SET, WAREHOUSE_NOT_FOUND, "Change set")
+    found = await SqlChangeSetRepository(session).get(change_set_id)
+    if found is None:
+        raise NotFoundError("Change set not found", code=WAREHOUSE_NOT_FOUND)
+    actor = await _resolve_org_actor(
+        identity,
+        principal,
+        found.org_id,
+        error_code=WAREHOUSE_NOT_FOUND,
+        what="Change set",
+    )
+    return ResolvedChangeSet(actor=actor, change_set=found)
+
+
+ChangeSetContext = Annotated[ResolvedChangeSet, Depends(get_change_set_context)]
+
+
+async def get_proposal_context(
+    proposal: ProposalPath,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+) -> ResolvedProposal:
+    """Load ``{proposal}`` unscoped, then prove the caller may see its org (404 either way)."""
+    proposal_id = _decode_or_404(proposal, IdPrefix.PROPOSAL, WAREHOUSE_NOT_FOUND, "Proposal")
+    found = await SqlProposalRepository(session).get(proposal_id)
+    if found is None:
+        raise NotFoundError("Proposal not found", code=WAREHOUSE_NOT_FOUND)
+    actor = await _resolve_org_actor(
+        identity,
+        principal,
+        found.org_id,
+        error_code=WAREHOUSE_NOT_FOUND,
+        what="Proposal",
+    )
+    return ResolvedProposal(actor=actor, proposal=found)
+
+
+ProposalContext = Annotated[ResolvedProposal, Depends(get_proposal_context)]

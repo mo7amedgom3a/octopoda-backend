@@ -1,21 +1,24 @@
 # Warehouse change-set protocol
 
-> **Status: scaffold.** Every file in this folder is a one-line docstring stub. This README is
-> the contract the implementation must satisfy; it is the most safety-critical part of the
-> backend.
+> **Status: implemented (29 Nov 2026).** `envelope.py`, `ops.py`, `pipeline.py`, `validators.py`
+> and `conflict.py` all exist; the pipeline is pure and the only writer of graph state. This
+> README is the contract the implementation satisfies. Build order and the places where the code
+> settled an open question: [../../PLAN.md](../../PLAN.md) and
+> [../../README.md](../../README.md#decisions-taken-2829-nov-2026).
 
 The change-set package defines **how the warehouse mutates**. A change set is a typed,
 atomic, attributable, replayable description of a graph change, based on a known revision.
 
 ## Files
 
-| File | Responsibility | Status |
-| --- | --- | --- |
-| `envelope.py` | Envelope, actor/source, idempotency, status machine | stub |
-| `ops.py` | Typed operations and their validation | stub |
-| `pipeline.py` | Ordered validation/apply pipeline | stub |
-| `validators.py` | Graph/catalog validators (parent, cycles, edges, duplicates) | stub |
-| `conflict.py` | Field-authority conflict detection/resolution | stub |
+| File | Responsibility |
+| --- | --- |
+| `envelope.py` | Envelope, request hash (idempotency), status machine |
+| `ops.py` | Typed operations (`ChangeOp` discriminated union, 11 ops) |
+| `codes.py` | The stable `OCTO_WH_*` strings (no imports: the domain stays free of `app.core`) |
+| `pipeline.py` | Pure plan builder: temp ids, ordered apply, JSON-Pointer edits, content hashes |
+| `validators.py` | Structural rules: kinds, handles, containment, cycles, edges, unsupported ops |
+| `conflict.py` | Field-authority conflict detection (`user` path vs a `terraform` writer) |
 
 The surrounding domain (`entities.py`, `provenance.py`, repositories) and application service
 live in the parent module; see [`../../README.md`](../../README.md).
@@ -95,7 +98,12 @@ Rules:
 - Do not mix semantic and layout ops in one change set; reject/split.
 - Do not delete a component another change set is editing; the later one conflicts.
 - `evidence.attach` may only reference existing immutable evidence.
-- IDs/handles: server assigns stable IDs; a rename changes the handle, not the ID.
+- IDs/handles: server assigns stable IDs; a rename changes the handle, not the ID. A client
+  cannot supply `id`; `tempId` is the only client-chosen identity, unique within the set.
+- `tempId` references: `component.add.parentId`, `edge.add.fromId`/`toId`,
+  `component.reparent.parentId`. `component.update|reparent|remove` and `edge.update|remove`
+  address an **existing** row by id — an add carries the full initial state, so add-then-edit
+  is two change sets (widen `targetId` to accept a temp id before designing for it).
 - Operations are deterministic and validated in a stable order (adds/updates before removes
   where the graph permits) so replay is consistent.
 
@@ -249,20 +257,20 @@ Codes are API contract; add, don’t rename.
 - Tenant isolation on every op/target.
 - Replay/audit reconstructs the action.
 
-## Open questions / next steps
+## Resolved while building P2
 
-1. **Op naming** (D2): internal `component.add` vs API `addNode`; pick one and map.
-2. **Version transaction boundary** (D4): exact ordering of graph apply, snapshot write, version
-   row; recovery for orphaned snapshots.
-3. **Rebase policy:** when is a change set `rebaseable`; how are paths compared?
-4. **Idempotency payload hash:** store a canonical hash to detect key reuse with a different
-   body.
-5. **Approval policy:** which ops require approval (delete, reparent, policy-relevant config);
-   who can approve.
-6. **Partial validation:** dry-run returns all issues or stops at the first failing stage? Prefer
-   collecting within a stage, stopping before apply.
-7. **Event publishing:** outbox relay choice (DB poller vs Redis fan-out); dedupe strategy.
-8. **Change-log retention:** append-only forever vs snapshot+archive; audit requirements.
+1. **Op naming (D2):** one vocabulary, `component.add` … `edge.remove`, used by the API too.
+2. **Idempotency payload hash:** `envelope.canonical_hash` over `{baseRevision, source, origin,
+   ops}`, recomputed from the stored row; a mismatch is `409 OCTO_WH_409_IDEMPOTENCY_MISMATCH`.
+3. **Validation order:** schema → authz → replay → head → validate → conflict → claim → apply.
+   Validation and conflict detection write nothing, so a rejected change set never consumes a
+   revision. The claim is the only serialisation point.
+4. **Event publishing:** rows are written to `core.outbox_events` in the same transaction; the
+   relay is M-RT-01.
+5. **Partial validation:** all issues of the current stage are collected and returned together
+   (`details.issues`); nothing is applied.
+
+Still open: version transaction boundary (D4), rebase policy, change-log retention.
 
 ## Related
 

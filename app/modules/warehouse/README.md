@@ -1,12 +1,10 @@
 # `warehouse` module
 
-> **Status: scaffold.** Registered as the `warehouse` context. The change-set package, domain
-> model, application services, repositories and routes are docstring stubs. This README is the
-> design contract for the most important module in the backend.
-
-> **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
-> documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,
-> services and routes are still stubs.
+> **Status: implemented (29 Nov 2026) — P2, tickets M-WH-01 → M-WH-04.** Change-set
+> submit/validate/apply, the head-graph and component reads, the real `WarehousePort`, field-level
+> provenance + authority conflicts, and proposals are live: 10 routes, 99 new tests
+> (`make test` = 413). Build plan, work packages and the decisions taken where the plan met the
+> code: [PLAN.md](PLAN.md). This README remains the design contract; the code enforces it.
 
 The warehouse is **the canonical architecture graph and the only writer of semantic state**.
 Every authoring path — canvas, DSL, import, template, agent, MCP — produces the same typed
@@ -112,22 +110,29 @@ effective = catalog.defaults(kind)
 | Path | Purpose | Status |
 | --- | --- | --- |
 | `module.py` | `ModuleSpec` | wired |
-| `api/router.py` | Empty router | empty |
-| `api/schemas.py` | Graph/change-set/proposal schemas | stub |
-| `api/dependencies.py` | Auth/scope/service wiring | stub |
-| `application/services.py` | Graph reads, change-set submit/validate, proposals | stub |
-| `application/commands.py`, `queries.py`, `dto.py` | Intents/reads/outputs | stub |
-| `domain/entities.py` | Graph, component, connection | implemented |
+| `api/router.py` | 10 routes (change sets, graph, components, proposals) | implemented |
+| `api/schemas.py` | Graph/change-set/proposal schemas + public-id op mapping | implemented |
+| `api/dependencies.py` | (wiring lives in `app/api/deps.py`, the composition root) | unused |
+| `application/services.py` | submit/validate/get, resolve, proposals | implemented |
+| `application/queries.py` | `WarehousePort` implementation (graph, blast radius, propose) | implemented |
+| `application/validation.py` | plan + catalog + structural + JSON-Schema validation | implemented |
+| `application/dto.py`, `application/policy.py`, `application/serialization.py` | reads/outputs, authz, public ids | implemented |
+| `application/commands.py` | command objects — not needed: the envelope *is* the command | unused |
+| `domain/entities.py` | Graph, component, connection, change set, proposal, conflict | implemented |
 | `domain/value_objects.py` | IDs, handles, config, intent, authority | implemented |
-| `domain/provenance.py` | Field authority/provenance rules | stub |
-| `domain/events.py` | Domain events | stub |
-| `domain/exceptions.py` | Stable codes | stub |
-| `domain/repositories.py` | Graph/change-set/proposal repository ports | stub |
-| `domain/change_set/` | **Change-set protocol** | stub; see [README](domain/change_set/README.md) |
-| `ports/inbound.py` | `WarehouseFacade` for other modules | stub |
-| `ports/outbound.py` | Catalog, projects, versions, audit ports | stub |
-| `infrastructure/models.py`, `mappers.py`, `repositories.py` | Persistence | models + mappers implemented; repositories stub |
-| `adapters/catalog_adapter.py` | Catalog inbound-port adapter | stub |
+| `domain/change_set/` | **Change-set protocol** (envelope, ops, pipeline, validators, conflict) | implemented |
+| `domain/catalog.py` | `KindSnapshot`: what validation needs from a catalog kind | implemented |
+| `domain/graph.py` | blast radius / descendants (pure traversal) | implemented |
+| `domain/provenance.py` | authority per origin, protected paths | implemented |
+| `domain/events.py` | outbox event names | implemented |
+| `domain/exceptions.py` | `PlanError` (a change set that cannot be planned) | implemented |
+| `domain/repositories.py` | Graph/change-set/provenance/proposal/conflict ports | implemented |
+| `ports/inbound.py` | `WarehousePort` + DTOs for other modules | implemented |
+| `ports/outbound.py` | Catalog and projects ports | implemented |
+| `infrastructure/models.py`, `mappers.py` | Persistence | implemented |
+| `infrastructure/repositories.py` | SQL repositories | implemented |
+| `adapters/catalog_adapter.py` | `CatalogPort` → `KindSnapshot`, cached per request | implemented |
+| `adapters/projects_adapter.py` | `ProjectsFacade` → `ProjectsScope` (for `propose`) | implemented |
 
 ## The write pipeline
 
@@ -187,37 +192,49 @@ proposed → validated → approved? → applied
 
 Never overwrite or delete the version being restored.
 
-## Planned API
+## API
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/v1/orgs/{orgId}/architectures/{a}` | Metadata + head revision (may live in projects) |
-| `GET` | `/v1/orgs/{orgId}/architectures/{a}/graph?revision=` | Graph snapshot (head or version) |
-| `GET` | `/v1/orgs/{orgId}/architectures/{a}/components/{componentId}` | Component record + provenance |
-| `POST` | `/v1/orgs/{orgId}/architectures/{a}/changesets` | Submit a change set |
-| `POST` | `/v1/orgs/{orgId}/architectures/{a}/changesets/validate` | Dry-run validation |
-| `GET` | `/v1/change-sets/{changeSetId}` | Status/validation/diff |
-| `POST` | `/v1/change-sets/{changeSetId}/approve` | Approve |
-| `POST` | `/v1/change-sets/{changeSetId}/reject` | Reject with reason |
-| `POST` | `/v1/change-sets/{changeSetId}/resolve` | Resolve a conflict |
-| `GET`, `POST` | `/v1/orgs/{orgId}/architectures/{a}/proposals` | List/create proposals |
-| `GET` | `/v1/proposals/{proposalId}` | Proposal + diff + evidence |
-| `POST` | `/v1/proposals/{proposalId}/accept` / `reject` | Accept/reject |
-| `POST` | `/v1/orgs/{orgId}/architectures/{a}/versions/{v}/restore` | Restore as proposal |
+Implemented (10 routes, flat single-resource paths — decision WH1). Collections are nested under
+the architecture; a stored resource is addressed flat because the row carries its tenant and the
+composition root re-checks it.
+
+| Method | Path | Who | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/v1/architectures/{a}/change-sets` | engineer / `arch:write` | Submit and apply atomically; `Idempotency-Key` **required** |
+| `POST` | `/v1/architectures/{a}/change-sets/validate` | engineer / `arch:write` | Dry run: same pipeline, nothing persisted |
+| `GET` | `/v1/change-sets/{cs}` | viewer / `arch:read` | Status, validation, applied revision, conflict paths |
+| `POST` | `/v1/change-sets/{cs}/resolve` | engineer / `arch:write` | `mine` or `theirs` (`merge` → 400) |
+| `GET` | `/v1/architectures/{a}/graph` | viewer / `arch:read` | Head graph: live components + connections |
+| `GET` | `/v1/architectures/{a}/components/{c}` | viewer / `arch:read` | Component record + per-path provenance |
+| `GET`, `POST` | `/v1/architectures/{a}/proposals` | viewer / `arch:propose` | List / propose (validated, never applied) |
+| `GET` | `/v1/proposals/{p}` | viewer / `arch:read` | Diff, impact, validation |
+| `POST` | `/v1/proposals/{p}/accept` | **person** (engineer+) | Applies at the head; stale base → 409 |
+| `POST` | `/v1/proposals/{p}/reject` | **person** (engineer+) | Reason required; the change set is kept |
+
+`POST /change-sets` answers `200 {changeSet, revision, idMap}`, and on failure a **stored**
+rejection: `400` with `details.issues`, or `409` with `OCTO_WH_409_STALE_REVISION`
+(`details.currentRevision`, `details.paths`) / `OCTO_WH_409_CONFLICT` (`details.conflicts`) /
+`OCTO_WH_409_IDEMPOTENCY_MISMATCH`. A replay returns the original outcome — the stored status
+decides the code. `origin` is server-derived from `source.component`, never accepted in the body.
+
+Two codes worth knowing: an architecture the caller cannot see is `404` with the **projects** code
+(`OCTO_PRJ_404_ARCH_NOT_FOUND`) because the projects port resolves it; warehouse-owned resources
+(change set, proposal, component) answer `OCTO_WH_404_NOT_FOUND`.
 
 Contract: [API/data structures](../../../../docs/product_context/api-data-structure.md) and
 [08 §8](../../../../docs/product_context/08-architecture-sync-contracts.md#8-api-and-event-surface).
-Exact paths are being finalized; keep the change-set semantics fixed even if the URL changes.
 
 ## Events and workflows
 
 | Event | When | Payload (target) |
 | --- | --- | --- |
-| `graph.patched` | Change set applied | `{revision, ops, changedIds}` |
+| `graph.patched` | Change set applied | `{revision, changeSetId, ops, changedIds}` (ids public) |
 | `change_set.status` | Status change | `{changeSetId, status, validation}` |
-| `conflict.detected` | Conflict found | `{changeSetId, paths, sides}` |
-| `proposal.created` / `proposal.updated` | Proposal lifecycle | `{proposalId, architectureId, status, diff}` |
+| `conflict.detected` | Conflict found | `{changeSetId, paths, conflicts}` |
+| `proposal.created` / `proposal.updated` | Proposal lifecycle | `{proposalId, changeSetId, status}` |
 | `version.created` | Version frozen (emitted by versions) | `{versionId, number, revision}` |
+
+All events are written to `core.outbox_events` in the same transaction; the relay is M-RT-01.
 
 No Temporal workflow is required for a normal apply; keep it synchronous and fast (p95 ≤ 500 ms).
 Long validation (sandbox plan/scans) belongs to `evidence`. A repair/rebase workflow can be
@@ -284,20 +301,28 @@ Property-based and contract tests are essential here:
 - **Performance:** p95 ≤ 500 ms at 100 concurrent users (load test).
 - **No silent loss:** unknown kind preserved as generic; partial import flagged.
 
-## Open questions / next steps
+## Decisions taken (28–29 Nov 2026)
 
-1. **Ops naming** (D2): product uses `component.add`; API types use `addNode`. Pick one internal
-   model and map at the edge.
-2. **Version transaction boundary** (D4): graph apply + snapshot pointer in one transaction? See
-   [architecture §15](../../../docs/architecture.md#15-decisions-to-record-as-adrs).
-3. **Proposal ownership:** this module owns proposals; confirm no separate module is needed.
-4. **Head version pointer:** owned by `projects` or `versions`? Decide one writer (D3).
-5. **Snapshot storage:** JSONB + S3 dual write vs S3 only with a cache.
-6. **Policy engine:** in-process Python rules for MVP vs OPA later; keep rule codes stable.
-7. **Graph read model:** assemble from normalized tables or a JSONB snapshot per revision? A
-   hybrid (normalized writes + snapshot reads) is likely for performance.
-8. **Idempotency store:** database unique key vs Redis with DB fallback. Database is durable;
-   prefer it for correctness.
+Settled while building P2; the ones that change the design are also in [PLAN.md §4](PLAN.md).
+
+1. **Op naming (D2):** internal and API vocabulary are the same (`component.add`, `edge.add`, …).
+   `layout.update` is *accepted by the schema* and rejected at the pipeline so the client reads
+   "use PUT /layout", not a bare 422.
+2. **Idempotency (WH3):** the change-set row is the record; the canonical hash is recomputed from
+   the stored row. `core.idempotency_keys` stays for job-starting routes (N1 in the execution plan).
+3. **`idMap` on replay:** the applied ops in `warehouse.revisions.ops` keep the `tempId` next to the
+   resolved id, so a replay rebuilds the map without a new column.
+4. **A rejected/conflicted change set is committed:** the service returns the outcome and the route
+   answers with a `JSONResponse`, because raising would roll the audit row back with the request.
+5. **Proposal ownership:** this module owns proposals (no separate module). Accept/reject are
+   person-only: *any* API token is refused, including `personal` tokens (identity maps those to
+   `ActorType.USER`, so the token id is the real signal).
+6. **Graph read model:** normalized tables, read whole and traversed in memory. A JSONB snapshot
+   per revision is still the likely answer if graphs grow past a few hundred nodes (P3 versions
+   will tell us); the port shape does not change either way.
+
+Still open: version transaction boundary (D4), head version pointer (D3), snapshot storage,
+policy engine.
 
 ## Related
 
