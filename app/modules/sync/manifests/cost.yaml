@@ -1,0 +1,16 @@
+component: cost
+displayName: Cost estimate
+description: In-house cost engine snapshot per version (no Infracost); lines pinned to components.
+direction: inbound
+contractVersion: 1.0.0
+schemaVersion: 1.0.0
+triggers: [scan.run]
+capabilities: [estimate.monthly]
+writeMode: append
+authority: evidence
+conflictPolicy: append_only
+idempotency: header:Idempotency-Key
+healthCheck: sync.attempts
+expectedIntervalSeconds: null
+evidenceTypes: [cost_estimate]
+failureBehavior: retry_then_skip

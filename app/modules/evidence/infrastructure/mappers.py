@@ -13,6 +13,8 @@ ROW_FOR: dict[type, type] = {
     e.FindingWaiver: m.FindingWaiverRow,
     e.CostEstimate: m.CostEstimateRow,
     e.CostLine: m.CostLineRow,
+    e.ScanPolicy: m.ScanPolicyRow,
+    e.VersionWatch: m.VersionWatchRow,
 }
 
 __all__ = ["ROW_FOR", "to_entity", "to_row", "to_values"]

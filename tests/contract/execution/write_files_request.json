@@ -1,0 +1,14 @@
+{
+  "workspace_id": "ws_01JF3K9ZQ8XW2",
+  "files": [
+    {
+      "path": "main.tf",
+      "content": "resource \"null_resource\" \"scan\" {}\n"
+    },
+    {
+      "path": "modules/network/main.tf",
+      "content": "locals {\n  name = \"network\"\n}\n",
+      "mode": 420
+    }
+  ]
+}

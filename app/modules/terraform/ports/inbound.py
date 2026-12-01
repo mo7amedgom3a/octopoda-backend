@@ -5,8 +5,10 @@ terraform tables or the job runner.
 """
 
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
+
+from app.shared.vocabulary import ActorRef
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +29,9 @@ class HclModuleDTO:
     bundle_hash: str
     components: int
     diagnostics: list[HclDiagnosticDTO] = field(default_factory=list)
+    #: Rendered Terraform address (``aws_s3_bucket.invoices``) → component id. Scanner findings
+    #: are pinned to components through this map; generic/unrendered kinds are absent.
+    addresses: dict[str, UUID] = field(default_factory=dict)
 
 
 class TerraformPort(Protocol):
@@ -40,3 +45,35 @@ class TerraformPort(Protocol):
         *,
         target: str = "terraform",
     ) -> HclModuleDTO | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class PlanImportRequest:
+    """A ``plan.json`` produced by CI or a repository sync, imported as a proposal."""
+
+    org_id: UUID
+    project_id: UUID
+    architecture_id: UUID
+    requested_by: ActorRef
+    document: dict[str, Any]
+    idempotency_key: str
+    commit_sha: str | None = None
+    branch: str | None = None
+    root_path: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PlanImportResult:
+    import_id: UUID
+    status: str  # succeeded | failed | quarantined
+    coverage: dict[str, int]
+    unmapped: tuple[str, ...]
+    change_set_id: UUID | None
+    proposal_id: UUID | None
+    error: dict[str, Any] | None = None
+
+
+class PlanImportPort(Protocol):
+    """Run the importer synchronously (sanitize → map → propose); never applies."""
+
+    async def import_plan(self, request: PlanImportRequest) -> PlanImportResult: ...

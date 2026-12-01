@@ -76,6 +76,13 @@ CREATE SCHEMA evidence;
 
 
 --
+-- Name: execution; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA execution;
+
+
+--
 -- Name: git; Type: SCHEMA; Schema: -; Owner: -
 --
 
@@ -199,7 +206,9 @@ CREATE TABLE agents.runs (
     proposal_id uuid,
     error jsonb,
     started_at timestamp with time zone NOT NULL,
-    finished_at timestamp with time zone
+    finished_at timestamp with time zone,
+    agent character varying(32) NOT NULL,
+    report jsonb
 );
 
 
@@ -781,7 +790,8 @@ CREATE TABLE evidence.findings (
     status character varying(32) NOT NULL,
     first_seen_at timestamp with time zone NOT NULL,
     last_seen_at timestamp with time zone NOT NULL,
-    created_at timestamp with time zone NOT NULL
+    created_at timestamp with time zone NOT NULL,
+    orphaned_at timestamp with time zone
 );
 
 
@@ -827,6 +837,78 @@ CREATE TABLE evidence.runs (
     started_at timestamp with time zone,
     finished_at timestamp with time zone,
     created_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: scan_policies; Type: TABLE; Schema: evidence; Owner: -
+--
+
+CREATE TABLE evidence.scan_policies (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    auto_scan boolean DEFAULT false NOT NULL,
+    updated_by jsonb,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: version_watch; Type: TABLE; Schema: evidence; Owner: -
+--
+
+CREATE TABLE evidence.version_watch (
+    org_id uuid NOT NULL,
+    architecture_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    last_version_id uuid NOT NULL,
+    scan_pending boolean DEFAULT false NOT NULL,
+    run_id uuid,
+    processed_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: terminal_tickets; Type: TABLE; Schema: execution; Owner: -
+--
+
+CREATE TABLE execution.terminal_tickets (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    issued_to jsonb NOT NULL,
+    jti character varying(64) NOT NULL,
+    node_id character varying(128),
+    issued_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: workspaces; Type: TABLE; Schema: execution; Owner: -
+--
+
+CREATE TABLE execution.workspaces (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    created_by jsonb NOT NULL,
+    profile character varying(32) NOT NULL,
+    image_key character varying(32) NOT NULL,
+    status character varying(32) NOT NULL,
+    node_id character varying(128),
+    container_id character varying(128),
+    runtime character varying(32),
+    workflow_id character varying(255),
+    error jsonb,
+    idempotency_key character varying(255) NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    ready_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL
 );
 
 
@@ -906,7 +988,8 @@ CREATE TABLE git.repositories (
     ci_token_id uuid,
     disconnected_at timestamp with time zone,
     created_at timestamp with time zone NOT NULL,
-    updated_at timestamp with time zone NOT NULL
+    updated_at timestamp with time zone NOT NULL,
+    architecture_id uuid
 );
 
 
@@ -1866,6 +1949,38 @@ ALTER TABLE ONLY evidence.runs
 
 
 --
+-- Name: scan_policies pk_scan_policies; Type: CONSTRAINT; Schema: evidence; Owner: -
+--
+
+ALTER TABLE ONLY evidence.scan_policies
+    ADD CONSTRAINT pk_scan_policies PRIMARY KEY (id);
+
+
+--
+-- Name: version_watch pk_version_watch; Type: CONSTRAINT; Schema: evidence; Owner: -
+--
+
+ALTER TABLE ONLY evidence.version_watch
+    ADD CONSTRAINT pk_version_watch PRIMARY KEY (architecture_id);
+
+
+--
+-- Name: terminal_tickets pk_terminal_tickets; Type: CONSTRAINT; Schema: execution; Owner: -
+--
+
+ALTER TABLE ONLY execution.terminal_tickets
+    ADD CONSTRAINT pk_terminal_tickets PRIMARY KEY (id);
+
+
+--
+-- Name: workspaces pk_workspaces; Type: CONSTRAINT; Schema: execution; Owner: -
+--
+
+ALTER TABLE ONLY execution.workspaces
+    ADD CONSTRAINT pk_workspaces PRIMARY KEY (id);
+
+
+--
 -- Name: ci_syncs pk_ci_syncs; Type: CONSTRAINT; Schema: git; Owner: -
 --
 
@@ -2538,6 +2653,13 @@ CREATE INDEX ix_findings_org_id_architecture_id_fingerprint ON evidence.findings
 
 
 --
+-- Name: ix_findings_org_id_architecture_id_orphaned_at; Type: INDEX; Schema: evidence; Owner: -
+--
+
+CREATE INDEX ix_findings_org_id_architecture_id_orphaned_at ON evidence.findings USING btree (org_id, architecture_id, orphaned_at);
+
+
+--
 -- Name: ix_findings_org_id_version_id_severity; Type: INDEX; Schema: evidence; Owner: -
 --
 
@@ -2573,6 +2695,20 @@ CREATE INDEX ix_runs_workflow_id ON evidence.runs USING btree (workflow_id);
 
 
 --
+-- Name: ix_version_watch_org_id_architecture_id; Type: INDEX; Schema: evidence; Owner: -
+--
+
+CREATE INDEX ix_version_watch_org_id_architecture_id ON evidence.version_watch USING btree (org_id, architecture_id);
+
+
+--
+-- Name: ix_version_watch_scan_pending; Type: INDEX; Schema: evidence; Owner: -
+--
+
+CREATE INDEX ix_version_watch_scan_pending ON evidence.version_watch USING btree (scan_pending) WHERE scan_pending;
+
+
+--
 -- Name: uq_evidence_org_id_idempotency_key; Type: INDEX; Schema: evidence; Owner: -
 --
 
@@ -2580,10 +2716,59 @@ CREATE UNIQUE INDEX uq_evidence_org_id_idempotency_key ON evidence.evidence USIN
 
 
 --
+-- Name: uq_findings_org_id_version_id_fingerprint; Type: INDEX; Schema: evidence; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_findings_org_id_version_id_fingerprint ON evidence.findings USING btree (org_id, version_id, fingerprint);
+
+
+--
 -- Name: uq_run_steps_run_id_name_attempt; Type: INDEX; Schema: evidence; Owner: -
 --
 
 CREATE UNIQUE INDEX uq_run_steps_run_id_name_attempt ON evidence.run_steps USING btree (run_id, name, attempt);
+
+
+--
+-- Name: uq_scan_policies_org_id_project_id; Type: INDEX; Schema: evidence; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_scan_policies_org_id_project_id ON evidence.scan_policies USING btree (org_id, project_id);
+
+
+--
+-- Name: ix_terminal_tickets_org_id_workspace_id_issued_at; Type: INDEX; Schema: execution; Owner: -
+--
+
+CREATE INDEX ix_terminal_tickets_org_id_workspace_id_issued_at ON execution.terminal_tickets USING btree (org_id, workspace_id, issued_at);
+
+
+--
+-- Name: ix_workspaces_org_id_project_id_created_at; Type: INDEX; Schema: execution; Owner: -
+--
+
+CREATE INDEX ix_workspaces_org_id_project_id_created_at ON execution.workspaces USING btree (org_id, project_id, created_at);
+
+
+--
+-- Name: ix_workspaces_org_id_status; Type: INDEX; Schema: execution; Owner: -
+--
+
+CREATE INDEX ix_workspaces_org_id_status ON execution.workspaces USING btree (org_id, status);
+
+
+--
+-- Name: uq_terminal_tickets_jti; Type: INDEX; Schema: execution; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_terminal_tickets_jti ON execution.terminal_tickets USING btree (jti);
+
+
+--
+-- Name: uq_workspaces_org_id_idempotency_key; Type: INDEX; Schema: execution; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_workspaces_org_id_idempotency_key ON execution.workspaces USING btree (org_id, idempotency_key);
 
 
 --
@@ -2626,6 +2811,13 @@ CREATE INDEX ix_pull_requests_proposal_id ON git.pull_requests USING btree (prop
 --
 
 CREATE INDEX ix_pull_requests_repository_id_number ON git.pull_requests USING btree (repository_id, number);
+
+
+--
+-- Name: ix_repositories_org_id_architecture_id; Type: INDEX; Schema: git; Owner: -
+--
+
+CREATE INDEX ix_repositories_org_id_architecture_id ON git.repositories USING btree (org_id, architecture_id);
 
 
 --
@@ -2885,6 +3077,13 @@ CREATE INDEX ix_versions_architecture_id_graph_hash ON versions.versions USING b
 --
 
 CREATE INDEX ix_versions_architecture_id_source_commit ON versions.versions USING btree (architecture_id, source_commit);
+
+
+--
+-- Name: ix_versions_created_at; Type: INDEX; Schema: versions; Owner: -
+--
+
+CREATE INDEX ix_versions_created_at ON versions.versions USING btree (created_at);
 
 
 --

@@ -54,6 +54,8 @@ def _purge_test_orgs() -> Iterator[None]:
         engine = create_async_engine(get_settings().database_url)
         test_users = "SELECT id FROM identity.users WHERE email LIKE :user_pattern"
         statements: tuple[str, ...] = (
+            "DELETE FROM audit.events WHERE org_id IN "
+            "(SELECT id FROM identity.organizations WHERE slug LIKE :org_pattern)",
             "DELETE FROM identity.api_tokens WHERE org_id IN "
             "(SELECT id FROM identity.organizations WHERE slug LIKE :org_pattern)",
             f"DELETE FROM identity.api_tokens WHERE created_by IN ({test_users})",  # noqa: S608

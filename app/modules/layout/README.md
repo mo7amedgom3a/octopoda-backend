@@ -250,3 +250,11 @@ enforce every rule. Design: [data model](../../../docs/data-model.md); columns:
 - [Sync contracts §3.4](../../../../docs/product_context/08-architecture-sync-contracts.md#34-layout)
 - [UI contract](../../../../docs/product_context/ui-contract.md)
 - [Backend architecture](../../../docs/architecture.md)
+
+
+## Geometry ownership
+
+`layout` owns stored positions and the `pinned` flag. `ui_schema` reads the shared layout and
+resolves the canvas document: `pinned: true` boxes are authoritative; non-pinned stored positions
+are seed hints that the backend may pack to avoid overlaps. Layout writes never touch the graph or
+`ui_schema`; `ui_schema` never persists geometry.

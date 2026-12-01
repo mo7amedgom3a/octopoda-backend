@@ -1,5 +1,6 @@
 """Postgres repositories for workspaces and terminal tickets."""
 
+from collections.abc import Collection
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -8,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.mapping import to_entity, to_row, to_values
 from app.modules.execution.domain.entities import TerminalTicket, Workspace
-from app.modules.execution.domain.value_objects import ACTIVE_STATUSES, WorkspaceStatus
+from app.modules.execution.domain.value_objects import ACTIVE_STATUSES, ImageKey, WorkspaceStatus
 from app.modules.execution.infrastructure import models as m
 
 
@@ -53,22 +54,41 @@ class SqlWorkspaceRepository:
         return workspace
 
     async def list_for_project(
-        self, org_id: UUID, project_id: UUID, *, include_deleted: bool, limit: int
+        self,
+        org_id: UUID,
+        project_id: UUID,
+        *,
+        include_deleted: bool,
+        limit: int,
+        exclude_images: Collection[ImageKey] | None = None,
     ) -> list[Workspace]:
         query = sa.select(m.WorkspaceRow).where(
             m.WorkspaceRow.org_id == org_id, m.WorkspaceRow.project_id == project_id
         )
         if not include_deleted:
             query = query.where(m.WorkspaceRow.status != WorkspaceStatus.DELETED)
+        if exclude_images is not None:
+            query = query.where(m.WorkspaceRow.image_key.not_in([image.value for image in exclude_images]))
         rows = await self._session.scalars(query.order_by(m.WorkspaceRow.created_at.desc()).limit(limit))
         return [to_entity(Workspace, row) for row in rows]
 
-    async def count_active(self, org_id: UUID) -> int:
-        count = await self._session.scalar(
+    async def count_active(
+        self,
+        org_id: UUID,
+        *,
+        images: Collection[ImageKey] | None = None,
+        exclude_images: Collection[ImageKey] | None = None,
+    ) -> int:
+        query = (
             sa.select(sa.func.count())
             .select_from(m.WorkspaceRow)
             .where(m.WorkspaceRow.org_id == org_id, m.WorkspaceRow.status.in_(list(ACTIVE_STATUSES)))
         )
+        if images is not None:
+            query = query.where(m.WorkspaceRow.image_key.in_([image.value for image in images]))
+        if exclude_images is not None:
+            query = query.where(m.WorkspaceRow.image_key.not_in([image.value for image in exclude_images]))
+        count = await self._session.scalar(query)
         return int(count or 0)
 
 

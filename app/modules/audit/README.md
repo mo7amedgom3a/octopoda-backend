@@ -1,11 +1,23 @@
 # `audit` module
 
-> **Status: scaffold.** Registered as the `audit` context; no domain logic, persistence or
-> routes are implemented. This README is the design contract.
+> **Status: MVP implemented (M-AUD-01, 1 Dec 2026).** Append from every module, owner/admin query,
+> `AuditPort` for agents/MCP. Export, retention/legal hold and hash chains are still *(target)*.
 
-> **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
-> documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,
-> services and routes are still stubs.
+### What is live
+
+| Piece | Where |
+| --- | --- |
+| Contract (shared kernel) | `app/shared/audit.py`: `AuditTrail.record(AuditEntry)`, closed `AuditAction` taxonomy, `AuditOutcome` |
+| Redaction (pure) | `domain/redaction.py`: secret-looking keys and values masked, strings ≤512, depth ≤4, ≤50 items, ≤8 KB |
+| Service | `application/services.py`: `AuditService.record` (same session as the action → fail closed; `request_id` from the request context; optional idempotency key), `query` |
+| API | `GET /v1/orgs/{org}/audit?projectId=&actor=&action=&subjectType=&subjectId=&from=&to=&cursor=&limit=` — owner/admin, or a token with `admin`; project-pinned tokens must filter by their project |
+| Port | `ports/inbound.py` (`AuditPort` = `AuditTrail`); `app/api/deps.py`: `get_audit_port`, `build_audit_port(session)` |
+
+**Audited actions:** `change_set.applied|rejected|conflicted`, `conflict.resolved`,
+`proposal.created|accepted|rejected`, `token.created|revoked` (no secret; a no-op revoke is not
+logged), `import.started|finished`, `export.started`, `scan.started`,
+`finding.waived|waiver_revoked|fix_proposed`. Reserved for Adel/Git: `mcp.tool_call`, `agent.run`,
+`agent.tool_call`, `git.webhook`. The outcome is stored in `detail.outcome` (no migration).
 
 Owns the **append-only audit log** of security- and trust-relevant actions: authentication,
 membership/role changes, change sets and approvals, exports, adapter events, admin actions and

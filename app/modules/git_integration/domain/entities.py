@@ -20,6 +20,7 @@ from app.shared.entity import Entity
 class Repository(Entity):
     org_id: UUID
     project_id: UUID
+    architecture_id: UUID | None = None  # the sync target (migration 0008)
     provider: GitProvider = GitProvider.GITHUB
     full_name: str  # 'acme/orders-infra'
     root_path: str = "."

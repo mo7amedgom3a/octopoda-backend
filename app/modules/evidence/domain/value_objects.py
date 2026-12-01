@@ -73,7 +73,8 @@ class PlanSummary(Document):
 
 class Artifact(Document):
     name: str
-    uri: str  # s3 key
+    uri: str
+    key: str | None = None  # object key inside the remote bucket; local URIs carry the path
     sha256: str | None = None
     size_bytes: int | None = None
 
@@ -90,3 +91,9 @@ class CostAssumptions(Document):
     requests_per_month: int | None = None
     rps: float | None = None
     notes: list[str] = []
+    #: The in-house cost engine's snapshot metadata (hidden costs, what it could not price).
+    profile: str | None = None
+    price_book_version: str | None = None
+    hidden_cents: int = 0
+    unpriced: list[dict[str, Any]] = []
+    hints: list[str] = []

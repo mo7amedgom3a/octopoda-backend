@@ -68,6 +68,8 @@ ui:
   shape: node                    # container | node | hybrid (defaults from `container`)
   defaultSize: {width: 220, height: 76}
   color: {background: "#FF9900", border: "#CC7A00"}
+  # Optional geometry hints consumed by ui_schema's resolver:
+  layout: {margin: 24, padding: 24}
   fieldOrder: [runtime, handler, memory_size, timeout]
   fields:
     runtime: {label: Runtime, widget: select}

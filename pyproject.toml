@@ -32,6 +32,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.170.26",
     "import-linter>=2.17",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
@@ -149,7 +150,7 @@ containers = [
 layers = [
     "module",
     "api | (workflows)",
-    "infrastructure | adapters",
+    "infrastructure | adapters | (mock) | (testing)",
     "application",
     "ports",
     "domain",

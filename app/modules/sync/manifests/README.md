@@ -1,7 +1,9 @@
 # Adapter manifests
 
-> **Status: scaffold.** This folder contains only `.gitkeep`. No manifest is implemented or
-> registered. This README defines the contract; the module README defines Sync Health behavior.
+> **Status: implemented (1 Dec 2026).** One YAML per `SyncComponent`; loaded strictly
+> (`extra="forbid"`, file name = component, write mode allowed for the direction, `writableFields`
+> for direct/propose). Registered into `sync.adapter_manifests` on first use. `enabled: false` hides
+> an adapter and rejects its attempts. `expectedIntervalSeconds: null` = on demand.
 
 Every integration that reads or writes the warehouse declares a **manifest** here. The manifest
 is the machine-readable contract used by the registry, Sync Health, conflict policy and contract
@@ -87,7 +89,7 @@ Global rules:
 | `trivy` | inbound | append | evidence | append_only |
 | `tflint` | inbound | append | evidence | append_only |
 | `opa` | inbound | append | evidence | append_only |
-| `infracost` | inbound | append | evidence | append_only |
+| `cost` | inbound | append | evidence | append_only |
 | `mcp` | inbound | propose | user (on approval) | propose_only |
 | `octopoda-agent` | inbound | propose | user (on approval) | propose_only |
 | `reports` | outbound | render | — | — |

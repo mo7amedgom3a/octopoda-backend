@@ -22,6 +22,7 @@ class VersionRow(IdMixin, TenantMixin, CreatedAtMixin, Base):
         index("versions", "org_id", "architecture_id"),
         index("versions", "architecture_id", "graph_hash"),
         index("versions", "architecture_id", "source_commit"),
+        index("versions", "created_at"),
         {"schema": SCHEMA},
     )
 

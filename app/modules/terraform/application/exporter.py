@@ -101,6 +101,7 @@ class _Rendered:
     diagnostics: list[HclDiagnosticDTO] = field(default_factory=list)
     variables: dict[str, str] = field(default_factory=dict)
     iam: dict[UUID, set[str]] = field(default_factory=dict)
+    addresses: dict[str, UUID] = field(default_factory=dict)
     components: int = 0
 
     def warn(self, code: str, message: str, *, address: str | None = None) -> None:
@@ -149,6 +150,7 @@ class TerraformExporter:
             bundle_hash=_bundle_hash(files),
             components=rendered.components,
             diagnostics=diagnostics,
+            addresses=dict(rendered.addresses),
         )
 
     async def _moved(
@@ -452,11 +454,12 @@ def _emit_block(body: Body, name: str, marker: str, value: Any) -> None:
 
 
 def _emit(rendered: _Rendered, component: _Component, body: Body) -> None:
-    lines = hcl.block(component.kind, body, labels=[component.handle])
+    lines = hcl.block("resource", body, labels=[component.kind, component.handle])
     header = hcl.comment(
         f"octopoda: component={encode(IdPrefix.COMPONENT, component.id)} kind={component.kind}"
     )
     rendered.components += 1
+    rendered.addresses[component.address] = component.id
     filename = _filename(component.kind)
     chunk = hcl.document([header, *lines])
     existing = rendered.files.get(filename)
@@ -486,7 +489,7 @@ def _emit_iam(rendered: _Rendered, renderable: Mapping[UUID, _Component]) -> Non
                 Raw("jsonencode(" + json.dumps(statement, sort_keys=True, separators=(",", ": ")) + ")"),
             )
         )
-        chunks.extend(hcl.block("aws_iam_role_policy", body, labels=[handle]))
+        chunks.extend(hcl.block("resource", body, labels=["aws_iam_role_policy", handle]))
         chunks.append("")
     if chunks:
         rendered.files["iam.tf"] = hcl.document(chunks)

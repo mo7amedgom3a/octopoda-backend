@@ -4,7 +4,7 @@ The warehouse is the only caller: on every apply it hands over a finished manife
 so a version is a side effect of the change set that produced it — in the same transaction.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
@@ -71,3 +71,40 @@ class VersionSnapshots(Protocol):
     async def snapshot(
         self, org_id: UUID, architecture_id: UUID, version_id: UUID
     ) -> VersionSnapshotDTO | None: ...
+
+
+class VersionLookup(Protocol):
+    """Resolve a version reference for a caller that already authorized itself.
+
+    ``ref`` is a public id (``ver_…``), a sequence number (``"3"``) or a label-style ``"v3"``.
+    ``None`` when it does not parse or names no version of that architecture (callers answer 404).
+    """
+
+    async def resolve(self, org_id: UUID, architecture_id: UUID, ref: str) -> VersionDTO | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class VersionHeadDTO:
+    """The newest version of one architecture, with the subjects it contains."""
+
+    org_id: UUID
+    project_id: UUID
+    architecture_id: UUID
+    version_id: UUID
+    seq: int
+    label: str
+    created_at: datetime
+    component_ids: frozenset[UUID] = field(default_factory=frozenset)
+    connection_ids: frozenset[UUID] = field(default_factory=frozenset)
+
+
+class VersionHeads(Protocol):
+    """Cross-tenant read for background jobs only (evidence auto-scan), never for a request.
+
+    Returns each architecture's newest version when it was created inside the window
+    ``(created_after, created_before]`` (a "quiet" head: nothing newer arrived since).
+    """
+
+    async def quiet_heads(
+        self, *, created_after: datetime, created_before: datetime, limit: int
+    ) -> list[VersionHeadDTO]: ...

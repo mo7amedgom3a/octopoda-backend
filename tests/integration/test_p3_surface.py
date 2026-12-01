@@ -102,6 +102,9 @@ def _purge_test_data() -> Iterator[None]:
             f"DELETE FROM versions.versions WHERE org_id IN ({orgs})",
             f"DELETE FROM layout.layouts WHERE org_id IN ({orgs})",
             f"DELETE FROM core.outbox_events WHERE org_id IN ({orgs})",
+            f"DELETE FROM audit.events WHERE org_id IN ({orgs})",
+            f"DELETE FROM sync.sync_attempts WHERE org_id IN ({orgs})",
+            f"DELETE FROM sync.adapter_states WHERE org_id IN ({orgs})",
             f"DELETE FROM projects.architectures WHERE org_id IN ({orgs})",
             f"DELETE FROM projects.projects WHERE org_id IN ({orgs})",
             f"DELETE FROM identity.api_tokens WHERE org_id IN ({orgs})",
@@ -353,7 +356,11 @@ def test_view_is_a_tree_with_layout_fallbacks_and_absolute_icons(client: TestCli
     client.put(
         f"/v1/architectures/{tenant['arc']}/layout",
         headers=tenant["headers"],
-        json={"nodes": {vpc: {"position": {"x": 40, "y": 60}, "size": {"width": 400, "height": 300}}}},
+        json={
+            "nodes": {
+                vpc: {"position": {"x": 40, "y": 60}, "size": {"width": 400, "height": 300}, "pinned": True}
+            }
+        },
     )
 
     res = client.get(f"/v1/architectures/{tenant['arc']}/view", headers=tenant["headers"])
@@ -367,7 +374,9 @@ def test_view_is_a_tree_with_layout_fallbacks_and_absolute_icons(client: TestCli
     assert by_handle["private-a"]["parent"] == {"parentId": vpc}
     assert by_handle["orders-vpc"]["ui"]["size"] == {"width": 400, "height": 300}
     assert by_handle["invoices"]["ui"]["size"] == {"width": 200.0, "height": 72.0}
-    assert by_handle["invoices"]["ui"]["position"] == {"x": 0.0, "y": 0.0}
+    # The pinned VPC keeps its box; the unplaced bucket is packed beside it, not at (0, 0).
+    assert by_handle["invoices"]["ui"]["position"]["x"] > by_handle["orders-vpc"]["ui"]["position"]["x"]
+    assert by_handle["invoices"]["ui"]["absolutePosition"] != {"x": 0.0, "y": 0.0}
     assert by_handle["orders-vpc"]["resource"]["cidr_block"] == "10.0.0.0/16"
     assert by_handle["invoices"]["iconUrl"].startswith("http")
     assert body["connections"][0]["label"] == "writes_to"
@@ -431,3 +440,62 @@ def test_a_ticket_only_covers_its_architecture(client: TestClient) -> None:
         reply = socket.receive_json()
         assert reply["type"] == "error"
         assert "does not cover" in reply["message"]
+
+
+def test_view_geometry_is_backend_packed_and_never_overlaps_siblings(client: TestClient) -> None:
+    tenant = _tenant(client)
+    _apply(client, tenant, FIVE_OPS)
+
+    res = client.get(f"/v1/architectures/{tenant['arc']}/view", headers=tenant["headers"])
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["layoutMode"] == "auto"
+    assert body["layoutRevision"] == 0
+    assert body["layoutHash"].startswith("sha256:")
+    assert res.headers["etag"] == f'"{body["layoutHash"]}"'
+    assert body["bounds"]["width"] > 0 and body["bounds"]["height"] > 0
+
+    by_parent: dict[str | None, list[dict[str, Any]]] = {}
+    for component in body["components"]:
+        assert component["ui"]["layout"]["margin"] >= 0
+        assert component["ui"]["layout"]["padding"]["top"] >= 0
+        parent = component["parent"]["parentId"] if component["parent"] else None
+        by_parent.setdefault(parent, []).append(component)
+
+    def box(component: dict[str, Any]) -> tuple[float, float, float, float]:
+        position = component["ui"]["absolutePosition"]
+        size = component["ui"]["size"]
+        return (
+            position["x"],
+            position["y"],
+            position["x"] + size["width"],
+            position["y"] + size["height"],
+        )
+
+    for siblings in by_parent.values():
+        for index, first in enumerate(siblings):
+            for second in siblings[index + 1 :]:
+                one, two = box(first), box(second)
+                assert one[2] <= two[0] or two[2] <= one[0] or one[3] <= two[1] or two[3] <= one[1], (
+                    first["handle"],
+                    second["handle"],
+                )
+
+    # A child sits inside the parent's outer box, with the backend padding applied.
+    parent = next(item for item in body["components"] if item["handle"] == "orders-vpc")
+    child_id = parent["children"]["childIds"][0]
+    child = next(item for item in body["components"] if item["id"] == child_id)
+    parent_box, child_box = box(parent), box(child)
+    assert parent_box[0] <= child_box[0] and parent_box[1] <= child_box[1]
+    assert child_box[2] <= parent_box[2] and child_box[3] <= parent_box[3]
+    assert child["ui"]["absolutePosition"]["x"] >= parent["ui"]["absolutePosition"]["x"] + 24
+    assert child["ui"]["absolutePosition"]["y"] >= parent["ui"]["absolutePosition"]["y"] + 48
+
+    stored = client.get(
+        f"/v1/architectures/{tenant['arc']}/view?layout=stored", headers=tenant["headers"]
+    ).json()
+    assert stored["layoutMode"] == "stored"
+    assert stored["layoutHash"] is None
+    invoices = next(item for item in stored["components"] if item["handle"] == "invoices")
+    assert invoices["ui"]["position"] == {"x": 0.0, "y": 0.0}

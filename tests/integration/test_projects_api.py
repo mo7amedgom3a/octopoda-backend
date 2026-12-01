@@ -63,6 +63,7 @@ def _purge_test_data() -> Iterator[None]:
         statements: tuple[str, ...] = (
             f"DELETE FROM projects.architectures WHERE org_id IN ({test_orgs})",  # noqa: S608
             f"DELETE FROM projects.projects WHERE org_id IN ({test_orgs})",  # noqa: S608
+            f"DELETE FROM audit.events WHERE org_id IN ({test_orgs})",  # noqa: S608
             f"DELETE FROM identity.api_tokens WHERE org_id IN ({test_orgs})",  # noqa: S608
             f"DELETE FROM identity.api_tokens WHERE created_by IN ({test_users})",  # noqa: S608
             f"DELETE FROM identity.memberships WHERE org_id IN ({test_orgs})",  # noqa: S608

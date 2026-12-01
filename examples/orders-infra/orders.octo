@@ -1,0 +1,31 @@
+architecture orders-infra
+
+log-group aws-lambda-orders name=/aws/lambda/orders retention_in_days=14
+generic lambda-permission-orders action=lambda:InvokeFunction function_name=orders principal=elasticloadbalancing.amazonaws.com statement_id=AllowALB
+s3 orders-invoices-demo bucket=orders-invoices-demo force_destroy
+iam-role orders-lambda-role of orders assume_role_policy="{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}" name=orders-lambda-role
+generic orders-ops dashboard_body="{\"widgets\":[{\"height\":6,\"properties\":{\"metrics\":[[\"AWS/SQS\",\"ApproximateNumberOfMessagesVisible\",\"QueueName\",\"orders-queue\"]],\"region\":\"me-central-1\",\"title\":\"Orders queue depth\"},\"type\":\"metric\",\"width\":12}]}" dashboard_name=orders-ops
+db-parameter-group orders-postgres16 of orders-db family=postgres16 name=orders-postgres16 parameter=[{"name":"log_statement","value":"all"}]
+sqs orders-queue message_retention_seconds=345600 name=orders-queue visibility_timeout_seconds=60
+sqs orders-queue-dlq message_retention_seconds=1209600 name=orders-queue-dlq
+target-group orders-tg name=orders-tg target_type=lambda
+vpc orders-vpc cidr_block=10.0.0.0/16 enable_dns_hostnames
+  sg orders-alb of orders-api description="Public entry point for the orders API" name=orders-alb
+    sg-rule alb-https cidr_blocks=["0.0.0.0/0"] description="Public HTTPS" from_port=443 protocol=tcp to_port=443 type=ingress
+  sg orders-app of orders-db description="Application tier: lambda and database" name=orders-app
+    sg-rule app-from-alb description="Application traffic from the load balancer" from_port=8080 protocol=tcp to_port=8080 type=ingress
+  igw orders-igw of orders-vpc
+  subnet orders-private-a availability_zone=me-central-1a cidr_block=10.0.10.0/24
+    lambda orders description="Orders service: consumes the orders queue and writes invoices" function_name=orders handler=app.handler memory_size=1024 runtime=python3.13 s3_key=orders/function.zip timeout=30
+    db-subnet-group orders-db-subnets of orders-db name=orders-db-subnets
+      rds orders-db allocated_storage=20 backup_retention_period=7 db_subnet_group_name=orders-db-subnets deletion_protection=false engine=postgres engine_version="16.4" identifier=orders-db instance_class=db.t3.medium multi_az parameter_group_name=orders-postgres16 skip_final_snapshot storage_encrypted username=orders
+  subnet orders-private-b availability_zone=me-central-1b cidr_block=10.0.11.0/24
+  route-table orders-public of orders-vpc
+  subnet orders-public-a availability_zone=me-central-1a cidr_block=10.0.1.0/24 map_public_ip_on_launch
+    lb orders-api internal=false load_balancer_type=application name=orders-api
+      listener https of orders-api certificate_arn=arn:aws:acm:me-central-1:000000000000:certificate/11111111-2222-3333-4444-555555555555 default_action=[{"type":"forward"}] port=443 protocol=HTTPS ssl_policy=ELBSecurityPolicy-TLS13-1-2-2021-06
+  subnet orders-public-b availability_zone=me-central-1b cidr_block=10.0.2.0/24 map_public_ip_on_launch
+
+orders -> orders-app : secured_by
+orders -> orders-invoices-demo : reads_writes [s3:GetObject, s3:PutObject]
+orders -> orders-queue : publishes_to [sqs:SendMessage]

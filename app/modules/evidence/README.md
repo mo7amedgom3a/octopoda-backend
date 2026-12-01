@@ -1,16 +1,24 @@
 # `evidence` module
 
-> **Status: scaffold.** Registered as the `evidence` context. Run/evidence domain and services
-> are stubs; the five normalizer files are empty; workflows are stubs. This README is the
-> design contract.
-
-> **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
-> documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,
-> services and routes are still stubs.
+> **Status (30 Nov 2026): M1/M2 and P5.1 delivered; node e2e green.** Checkov, Trivy, TFLint and
+> OPA normalizers, in-house cost snapshots, findings/estimate APIs, waivers, fix→proposal,
+> proposal cost-delta impact, sanitized raw artifacts and the `EvidencePort` are live. A real
+> `orders-infra` scan on the execution node produced 51 findings (100% mapped), a $209.02 estimate,
+> no `AWS_*` in the sandbox env, and destroyed the workspace. See [PLAN.md](PLAN.md).
+> **1 Dec 2026:** findings delta between versions: `GET /v1/architectures/{a}/findings/delta?from=&to=`
+> (`ver_…`, `3` or `v3`) and `FindingsDeltaPort`. Pure `domain/delta.py` compares open/waived
+> findings by fingerprint: new, fixed, unchanged, waived; `complete=false` when a version has no
+> finished scan. git_integration's version-range PR comment consumes it.
+> [Evidence page screenshot](../../../../docs/screenshots/evidence-page.png).
+>
+> Data layer: domain entities, value objects (enums + JSONB documents), ORM rows and mappers exist.
+> Repositories, services, routes and workflows are implemented; no new tables were needed
+> (migration `0007` adds one unique index).
 
 Owns **append-only evidence** about an architecture version: findings from security/policy
 tools, cost estimates, run status and artifacts. Evidence is pinned to components/edges where
-possible and never mutates the graph.
+possible and never mutates the graph, never receives cloud credentials, and never applies.
+
 
 ## Why it exists
 
@@ -103,35 +111,38 @@ A run is metadata; evidence rows are immutable. “Superseded” affects display
 
 | Path | Purpose | Status |
 | --- | --- | --- |
-| `module.py` | `ModuleSpec` (workflows not registered yet) | wired |
-| `api/router.py` | Empty router | empty |
-| `api/schemas.py` | Run/evidence/finding/cost schemas | stub |
-| `application/services.py` | Start run, list evidence, fix/waive | stub |
-| `application/normalizers/` | Per-tool normalizers | empty; see [README](application/normalizers/README.md) |
-| `application/commands.py`, `queries.py`, `dto.py` | Intents/reads/outputs | stub |
+| `module.py` | `ModuleSpec` (router, `ScanWorkflow`, activities) | wired |
+| `api/router.py` | Run/findings/estimate routes | implemented |
+| `api/schemas.py` | Run/step/finding/estimate schemas (camelCase) | implemented |
+| `application/services.py` | `RunService` (idempotent start/enqueue) + `ReadService`/`EvidencePort` | implemented |
+| `application/scan.py`, `runner.py` | Prepare → sandbox → ingest; in-process runner + Temporal activities | implemented |
+| `application/normalizers/` | Checkov normalizer + shared contract | Checkov implemented; Trivy/TFLint/OPA deferred |
+| `application/cost_snapshot.py` | In-house `cost` engine → immutable estimate/lines | implemented |
+| `application/targets.py` | Rendered address / source ref → component | implemented |
+| `application/dto.py`, `policy.py` | Views + auth/error codes | implemented |
 | `domain/entities.py` | Evidence, finding, run, estimate | implemented |
-| `domain/value_objects.py` | Severity, rule ID, money, target | implemented |
-| `domain/repositories.py` | Evidence/run repository ports | stub |
-| `ports/inbound.py` | Evidence facade | stub |
-| `ports/outbound.py` | Warehouse/versions/terraform/storage/sync | stub |
-| `infrastructure/` | Persistence, artifact store | stub |
-| `workflows/` | Model-run workflow + activities | stub |
+| `domain/value_objects.py` | Severity, rule ID, money, target, cost assumptions | implemented |
+| `domain/repositories.py` | Evidence/run repository ports | implemented |
+| `ports/inbound.py` | `EvidencePort` + DTOs | implemented |
+| `ports/outbound.py` | Renderer, version graph, pricer, sandbox, architecture reader | implemented |
+| `adapters/` | Terraform / versions / cost / projects inbound-port adapters | implemented |
+| `infrastructure/` | SQL repositories + local sandbox | implemented (artifacts deferred) |
+| `workflows/` | `ScanWorkflow` + prepare/run/ingest/fail activities | implemented |
 
-## Public contract (target)
+## Public contract
 
 ```python
-class EvidenceFacade(Protocol):
-    async def start_run(self, cmd: StartRun) -> ModelRunDTO: ...
-    async def get_run(self, run_id: str) -> ModelRunDTO: ...
-    async def list_evidence(self, query: EvidenceQuery) -> Page[EvidenceDTO]: ...
-    async def findings_for_version(self, version_id: str) -> Sequence[FindingDTO]: ...
-    async def estimate_for_version(self, version_id: str) -> CostEstimateDTO | None: ...
-    async def propose_fix(self, finding_id: str, actor: ActorRef) -> ProposalRef: ...
-    async def waive(self, finding_id: str, waiver: WaiverInput, actor: ActorRef) -> FindingDTO: ...
+class EvidencePort(Protocol):
+    async def get_findings(
+        self, org_id, architecture_id, *, version_id=None, severity=None
+    ) -> list[FindingDTO]: ...
+    async def get_estimate(self, org_id, architecture_id, *, version_id=None) -> EstimateDTO | None: ...
 ```
 
-Outbound ports: `VersionsPort`, `WarehousePort` (targets + proposal), `TerraformPort` (render
-HCL), `ArtifactStorePort`, `SyncPort`, `AuditPort`.
+Outbound ports: `HclRenderer`, `VersionGraphSource`, `Pricer`, `ArchitectureReader`,
+`SandboxRunner`. Adapters translate `TerraformPort`, `VersionSnapshots`, `CostPort` and
+`ProjectsFacade`; the application never imports another module.
+
 
 ## Use cases and business rules
 
@@ -179,38 +190,43 @@ HCL), `ArtifactStorePort`, `SyncPort`, `AuditPort`.
 
 The mapping table lives with the normalizers and must be versioned/tested.
 
-## Planned API
+## API (implemented)
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `POST` | `/v1/orgs/{orgId}/architectures/{a}/versions/{v}/runs` | Start a model/emulated run |
-| `GET` | `/v1/runs/{runId}` | Status/steps/results |
-| `GET` | `/v1/runs/{runId}/logs?cursor=` | Log lines |
-| `GET` | `/v1/orgs/{orgId}/architectures/{a}/versions/{v}/findings` | Findings by severity/target |
-| `POST` | `/v1/findings/{findingId}/fix` | Create a proposal from a fix |
-| `POST` | `/v1/findings/{findingId}/waive` | Waive with reason/expiry |
-| `GET` | `/v1/orgs/{orgId}/architectures/{a}/versions/{v}/estimate` | Cost estimate |
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/v1/architectures/{a}/versions/{v}/runs` | engineer / `runs:write` | `202` baseline scan; `Idempotency-Key` required |
+| `GET` | `/v1/runs/{run}` | viewer / `evidence:read` | status, steps, finding/cost summary |
+| `GET` | `/v1/architectures/{a}/findings?version=&severity=&cursor=&limit=` | viewer / `evidence:read` | findings page + severity summary; latest completed run when `version` is omitted |
+| `GET` | `/v1/architectures/{a}/estimate?version=` | viewer / `evidence:read` | latest estimate + lines + assumptions (`404` when none) |
+| `GET` | `/v1/findings/{f}` | viewer / `evidence:read` | one finding + its active waiver |
+| `POST` | `/v1/findings/{f}/waive` | engineer / `arch:write` | waive with reason + optional expiry |
+| `DELETE` | `/v1/findings/{f}/waiver` | engineer / `arch:write` | revoke the active waiver |
+| `POST` | `/v1/findings/{f}/fix` | engineer / `arch:propose` | fix → warehouse proposal (`Idempotency-Key`) |
+| `GET` | `/v1/proposals/{p}/impact` | viewer / `evidence:read` | current vs planned cost delta; findings delta marked `requires_scan` |
+| `GET` | `/v1/runs/{r}/artifacts/{name}` | viewer / `evidence:read` | sanitized raw tool JSON (stream or presigned redirect) |
 
-Contract: [API/data structures](../../../../docs/product_context/api-data-structure.md).
+Errors: `OCTO_EV_403_FORBIDDEN`, `OCTO_EV_404_NOT_FOUND`, `OCTO_EV_404_ESTIMATE`,
+`OCTO_EV_409_IDEMPOTENCY_MISMATCH`, `OCTO_EV_409_RUN_STATE`, `OCTO_EV_422_TOOL_OUTPUT`,
+`OCTO_EV_503_SANDBOX_UNAVAILABLE`. Cross-tenant and project-pinned-token reads are `404`.
 
 ## Events and workflows
 
 | Event | When | Consumers |
 | --- | --- | --- |
-| `job.progress` | Run step changes | UI, `git_integration` |
-| `evidence.attached` | Evidence appended | UI, versions/read models, `sync` |
+| `job.progress` | Prepare/ingest milestones | UI |
+| `evidence.attached` | Evidence + findings appended | UI, versions/read models, `sync` |
 | `run.finished` | Run terminal state | UI, `sync`, PR comment |
-| `finding.fixed` / `finding.waived` | Status change | UI, audit |
 
-Temporal workflow: **`ModelRunWorkflow`**
+Temporal workflow **`ScanWorkflow`** (in-process when `EVIDENCE_TEMPORAL_ENABLED=false`):
 
 ```
-resolve snapshot → render HCL → [plan, checkov, trivy, tflint, opa] + cost estimate (cost port) → normalize
-→ map targets → append evidence → summarize → store artifacts
+prepare (render HCL → plan files/commands → step rows → job.progress)
+  → execution child SandboxRunWorkflow  |  local sandbox activity
+  → ingest (normalize → map → upsert evidence/findings → cost snapshot → statuses → events)
 ```
 
-Steps run as activities with explicit timeouts/retries; the workflow is deterministic; partial
-failure records which steps succeeded and preserves their evidence. Workflow ID = run ID.
+Failures call a `fail_run` activity; successfully completed steps keep their evidence. Workflow id
+= `evidence-{run_id}`; the execution child is `sandbox-scan-{run_id}`.
 
 ## Data ownership
 
@@ -261,27 +277,38 @@ enforce every rule. Design: [data model](../../../docs/data-model.md); columns:
 - Idempotency: rerunning the same run/tool payload appends no duplicate; a new run creates new
   evidence and supersedes display.
 - Append-only enforcement (no updates/deletes).
-- Cost: per-node + unallocated = total; currency/cents; assumptions persisted.
-- Orphan retention on component deletion.
+- Cost: per-line cents sum exactly to the total; unallocated separate; currency/cents; assumptions persisted.
+- Orphan retention on component deletion (rows are never cascade-deleted).
 - Waiver expiry and audit; fix creates a proposal, not a graph write.
 - Workflow: step failure status, partial artifacts, cancellation.
 - Tenant isolation and signed URL expiry.
 - Performance: run ≤60 s for the golden set (where feasible).
 
-## Open questions / next steps
+## Resolved questions and what remains
 
-1. **Sandbox ownership:** is it a separate module/service or a worker activity? Keep the
-   `evidence` domain free of runtime details.
-2. **Tool versions/licensing:** pin Checkov/Trivy/TFLint/OPA/Infracost versions; confirm SaaS
-   licences (product risk).
-3. **Cost basis:** `cost` module estimates vs measured proofs later; keep `basis` and assumptions.
-4. **Findings as first-class vs evidence rows:** current model uses a mutable display/status
-   layer over immutable evidence. Confirm the split.
-5. **Fix templates:** where do they live (catalog/policy rules) and how are they validated?
-6. **Policy packs:** org-specific OPA bundles are post-MVP; design the port so they can be
-   added without reshaping evidence.
-7. **`verified` flag:** defined by the proof lab (post-MVP); keep it nullable in MVP.
-8. **Log retention:** cap run logs and store large logs in S3 with cursors.
+1. **Sandbox ownership — resolved.** The execution engine owns the runtime; evidence selects
+   `local` (dev/test) or `execution` (Go engine child workflow). The domain stays runtime-free.
+   The execution backend is M2 in [PLAN.md](PLAN.md).
+2. **Cost basis — resolved.** The in-house `cost` module is the pricing source; Infracost is not
+   used. Evidence stores `basis=estimate`, `price_date`, the price-book fingerprint and
+   assumptions. Measured proofs remain a Phase 3 idea.
+3. **Findings vs evidence — confirmed.** Evidence rows are immutable and content-addressed;
+   `findings` is the mutable display/status layer, upserted per `(org, version, fingerprint)`.
+4. **Source map — resolved.** `TerraformPort.render` returns rendered addresses; version
+   `sourceRefs` is the fallback. No live-graph read, no fuzzy matching.
+5. **P5.1 delivered (30 Nov 2026):** finding waivers/fixes, proposal **cost** delta, sanitized raw
+   artifacts (local/R2/S3), Trivy/TFLint/OPA, the evidence page, and the node e2e. **Still open:**
+   a findings delta for proposal impact and the regular deployment of this revision.
+6. **1 Dec 2026:** version findings delta (`GET …/findings/delta`), `sync`/`audit` integration,
+   **auto-scan** and **orphans** (`application/auto_scan.py`): projects opt in with
+   `PUT /v1/projects/{p}/scan-policy {autoScan: true}` (admin). An API-lifespan sweeper
+   (`EVIDENCE_AUTO_SCAN_ENABLED`, off by default, on in `.env.example`) reads each architecture's
+   newest version once it has been quiet for `EVIDENCE_AUTO_SCAN_QUIET_SECONDS` (60), marks
+   findings whose component/connection is gone (`orphaned_at`, cleared if the same id returns), and
+   starts a `version.created` scan as the system actor when the project opted in, the version has
+   no run and no scan of that architecture is queued/running (max 3 starts per tick; busy heads
+   stay `scan_pending`). Intermediate versions of a burst are never scanned. One sweeper per tick
+   across replicas (advisory lock). Tables: `scan_policies`, `version_watch` (migration `0009`).
 
 ## Related
 

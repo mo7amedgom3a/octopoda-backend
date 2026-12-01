@@ -1,1 +1,118 @@
-"""Repository implementations of the domain ports."""
+"""SQL implementations of the agents repository ports."""
+
+from collections.abc import Sequence
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db.mapping import to_entity, to_row, to_values
+from app.modules.agents.domain.entities import AgentMessage, AgentRun, AgentSession, ToolCall
+from app.modules.agents.domain.value_objects import AgentRunStatus
+from app.modules.agents.infrastructure.models import (
+    AgentMessageRow,
+    AgentRunRow,
+    AgentSessionRow,
+    ToolCallRow,
+)
+
+
+class SqlAgentSessionRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get(self, session_id: UUID) -> AgentSession | None:
+        row = await self._session.get(AgentSessionRow, session_id)
+        return to_entity(AgentSession, row) if row is not None else None
+
+    async def insert(self, session: AgentSession) -> None:
+        self._session.add(to_row(session, AgentSessionRow))
+        await self._session.flush()
+
+    async def update(self, session: AgentSession) -> None:
+        values = to_values(session, AgentSessionRow)
+        values.pop("id", None)
+        await self._session.execute(
+            sa.update(AgentSessionRow).where(AgentSessionRow.id == session.id).values(**values)
+        )
+
+
+class SqlAgentMessageRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def append(self, message: AgentMessage) -> AgentMessage:
+        latest = await self._session.scalar(
+            sa.select(sa.func.max(AgentMessageRow.seq)).where(
+                AgentMessageRow.session_id == message.session_id
+            )
+        )
+        stored = message.model_copy(update={"seq": int(latest or 0) + 1})
+        self._session.add(to_row(stored, AgentMessageRow))
+        await self._session.flush()
+        return stored
+
+    async def list_for_session(self, session_id: UUID, *, limit: int) -> list[AgentMessage]:
+        rows = (
+            await self._session.scalars(
+                sa.select(AgentMessageRow)
+                .where(AgentMessageRow.session_id == session_id)
+                .order_by(AgentMessageRow.seq.desc())
+                .limit(limit)
+            )
+        ).all()
+        return [to_entity(AgentMessage, row) for row in reversed(rows)]
+
+
+class SqlAgentRunRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get(self, run_id: UUID) -> AgentRun | None:
+        row = await self._session.scalar(sa.select(AgentRunRow).where(AgentRunRow.id == run_id).limit(1))
+        return to_entity(AgentRun, row) if row is not None else None
+
+    async def insert(self, run: AgentRun) -> None:
+        self._session.add(to_row(run, AgentRunRow))
+        await self._session.flush()
+
+    async def update(self, run: AgentRun) -> None:
+        values = to_values(run, AgentRunRow)
+        values.pop("id", None)
+        await self._session.execute(sa.update(AgentRunRow).where(AgentRunRow.id == run.id).values(**values))
+
+    async def active_for_session(self, session_id: UUID) -> AgentRun | None:
+        row = await self._session.scalar(
+            sa.select(AgentRunRow)
+            .where(AgentRunRow.session_id == session_id, AgentRunRow.status == AgentRunStatus.RUNNING)
+            .limit(1)
+        )
+        return to_entity(AgentRun, row) if row is not None else None
+
+    async def list_for_session(self, session_id: UUID, *, limit: int) -> list[AgentRun]:
+        rows = await self._session.scalars(
+            sa.select(AgentRunRow)
+            .where(AgentRunRow.session_id == session_id)
+            .order_by(AgentRunRow.started_at.desc(), AgentRunRow.id.desc())
+            .limit(limit)
+        )
+        return [to_entity(AgentRun, row) for row in rows.all()]
+
+
+class SqlToolCallRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def insert(self, call: ToolCall) -> None:
+        self._session.add(to_row(call, ToolCallRow))
+        await self._session.flush()
+
+    async def list_for_runs(self, run_ids: Sequence[UUID]) -> list[ToolCall]:
+        if not run_ids:
+            return []
+        rows = await self._session.scalars(
+            sa.select(ToolCallRow)
+            .where(ToolCallRow.run_id.in_(list(run_ids)))
+            .order_by(ToolCallRow.created_at, ToolCallRow.id)
+        )
+        return [to_entity(ToolCall, row) for row in rows.all()]

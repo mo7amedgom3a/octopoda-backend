@@ -612,7 +612,7 @@ Indexes: index `(org_id, fingerprint)`
 | `last_seen_at` | timestamp with time zone | no |  |
 | `created_at` | timestamp with time zone | no |  |
 
-Indexes: index `(component_id)` · index `(connection_id)` · index `(evidence_id)` · index `(org_id, architecture_id, fingerprint)` · index `(org_id, version_id, severity)` (where status = 'open')
+Indexes: index `(component_id)` · index `(connection_id)` · index `(evidence_id)` · index `(org_id, architecture_id, fingerprint)` · unique index `(org_id, version_id, fingerprint)` · index `(org_id, version_id, severity)` (where status = 'open')
 
 #### `evidence.run_steps`
 

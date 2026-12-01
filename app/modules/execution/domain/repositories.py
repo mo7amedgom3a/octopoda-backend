@@ -1,9 +1,11 @@
 """Repository protocols for the execution module."""
 
+from collections.abc import Collection
 from typing import Protocol
 from uuid import UUID
 
 from app.modules.execution.domain.entities import TerminalTicket, Workspace
+from app.modules.execution.domain.value_objects import ImageKey
 
 
 class WorkspaceRepository(Protocol):
@@ -20,10 +22,22 @@ class WorkspaceRepository(Protocol):
     async def update(self, workspace: Workspace) -> Workspace: ...
 
     async def list_for_project(
-        self, org_id: UUID, project_id: UUID, *, include_deleted: bool, limit: int
+        self,
+        org_id: UUID,
+        project_id: UUID,
+        *,
+        include_deleted: bool,
+        limit: int,
+        exclude_images: Collection[ImageKey] | None = None,
     ) -> list[Workspace]: ...
 
-    async def count_active(self, org_id: UUID) -> int: ...
+    async def count_active(
+        self,
+        org_id: UUID,
+        *,
+        images: Collection[ImageKey] | None = None,
+        exclude_images: Collection[ImageKey] | None = None,
+    ) -> int: ...
 
 
 class TerminalTicketRepository(Protocol):

@@ -18,13 +18,18 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError
 
+from app.core.temporal.contracts import SANDBOX_RUN_INPUT_VERSION
+
 RECORD_STATUS = "execution.record_workspace_status"
+CREATE_SCAN_WORKSPACE = "execution.create_scan_workspace"
 
 # Go activity names (stable contract).
 PROVISION = "ProvisionWorkspace"
 START = "StartWorkspace"
 STOP = "StopWorkspace"
 DESTROY = "DestroyWorkspace"
+WRITE_FILES = "WriteWorkspaceFiles"
+EXECUTE = "ExecuteWorkspaceCommand"
 
 NON_RETRYABLE = [
     "OCTO_EXEC_INVALID_REQUEST",
@@ -224,3 +229,211 @@ class WorkspaceLifecycleWorkflow:
 
 
 __all__ = ["WorkspaceLifecycleWorkflow"]
+
+
+CREATE_SCAN_TIMEOUT = timedelta(minutes=2)
+PROVISION_TIMEOUT = timedelta(minutes=15)
+WRITE_FILES_TIMEOUT = timedelta(minutes=3)
+DESTROY_TIMEOUT = timedelta(minutes=3)
+
+_CREATE_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=1),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(seconds=10),
+    maximum_attempts=3,
+)
+
+
+def _files_payload(files: Any) -> list[dict[str, str]]:
+    if not isinstance(files, dict):
+        raise ApplicationError("files must be an object of path → content", non_retryable=True)
+    return [
+        {"path": str(path), "content": str(content)}
+        for path, content in sorted(files.items(), key=lambda item: str(item[0]))
+    ]
+
+
+def _commands_payload(commands: Any) -> list[dict[str, Any]]:
+    if not isinstance(commands, list):
+        raise ApplicationError("commands must be a list", non_retryable=True)
+    out: list[dict[str, Any]] = []
+    for item in commands:
+        if not isinstance(item, dict) or not isinstance(item.get("argv"), list):
+            raise ApplicationError("each command needs an id and argv", non_retryable=True)
+        out.append(
+            {
+                "id": str(item.get("id") or ""),
+                "argv": [str(arg) for arg in item["argv"]],
+                "cwd": str(item.get("cwd") or ""),
+                "env": [str(entry) for entry in item.get("env") or []],
+                "timeout_seconds": int(item.get("timeout_seconds") or 120),
+            }
+        )
+    return out
+
+
+@workflow.defn(name="SandboxRunWorkflow")
+class SandboxRunWorkflow:
+    """Provision a scanner workspace, seed files, run commands, destroy it, return the outputs.
+
+    Called by evidence's ``ScanWorkflow`` as a child workflow. The workspace row is created by a
+    Python activity so the API/DB stay in the loop; sandbox side effects are Go activities on the
+    ``octopoda-execution`` queue. Every failure path compensates by destroying the sandbox.
+    """
+
+    @workflow.run
+    async def run(self, params: dict[str, Any]) -> dict[str, Any]:
+        if int(params.get("input_version", 0)) != SANDBOX_RUN_INPUT_VERSION:
+            raise ApplicationError("unsupported SandboxRunWorkflow input version", non_retryable=True)
+        queue = str(params.get("execution_task_queue") or "octopoda-execution")
+        commands = _commands_payload(params.get("commands"))
+        files = _files_payload(params.get("files"))
+
+        created: dict[str, Any] = await workflow.execute_activity(
+            CREATE_SCAN_WORKSPACE,
+            {
+                "org_id": params["org_id"],
+                "project_id": params["project_id"],
+                "user": params["user"],
+                "idempotency_key": params["idempotency_key"],
+                "ttl_seconds": int(params["ttl_seconds"]),
+            },
+            start_to_close_timeout=CREATE_SCAN_TIMEOUT,
+            retry_policy=_CREATE_RETRY,
+            result_type=dict,
+        )
+        workspace_uuid = str(created["workspace_uuid"])
+        workspace_id = str(created["workspace_id"])
+        ref = {"workspace_id": workspace_id}
+
+        await self._record(workspace_uuid, "provisioning")
+        try:
+            info = await self._node(
+                PROVISION,
+                {
+                    "workspace_id": workspace_id,
+                    "org_id": params["org_id"],
+                    "project_id": params["project_id"],
+                    "user_id": str(params["user"].get("id") or "system"),
+                    "image_key": "scanner",
+                    "profile": "small",
+                },
+                queue=queue,
+                limit=PROVISION_TIMEOUT,
+            )
+        except ActivityError as exc:
+            await self._cleanup(workspace_uuid, ref, queue, _error_of(exc))
+            raise
+        await self._record(workspace_uuid, "ready", info=info)
+
+        try:
+            await self._node(
+                WRITE_FILES,
+                {"workspace_id": workspace_id, "files": files},
+                queue=queue,
+                limit=WRITE_FILES_TIMEOUT,
+            )
+            results: list[dict[str, Any]] = []
+            for command in commands:
+                result = await self._node(
+                    EXECUTE,
+                    {
+                        "workspace_id": workspace_id,
+                        "command_id": command["id"],
+                        "argv": command["argv"],
+                        "cwd": command["cwd"],
+                        "env": command["env"],
+                        "timeout_seconds": command["timeout_seconds"],
+                    },
+                    queue=queue,
+                    limit=timedelta(seconds=command["timeout_seconds"] + 60),
+                )
+                results.append(
+                    {
+                        "id": command["id"],
+                        "exit_code": int(result.get("exit_code", 0)),
+                        "stdout": str(result.get("stdout") or ""),
+                        "stderr": str(result.get("stderr") or ""),
+                        "timed_out": bool(result.get("timed_out", False)),
+                        "duration_ms": int(result.get("duration_ms", 0)),
+                    }
+                )
+        except ActivityError as exc:
+            await self._cleanup(workspace_uuid, ref, queue, _error_of(exc))
+            raise
+
+        await self._record(workspace_uuid, "deleting")
+        try:
+            await self._node(DESTROY, ref, queue=queue, limit=DESTROY_TIMEOUT)
+        except ActivityError as exc:
+            error = _error_of(exc)
+            await self._record(workspace_uuid, "failed", error=error)
+            raise
+        await self._record(workspace_uuid, "deleted")
+        return {
+            "workspace_id": workspace_id,
+            "node_id": info.get("node_id"),
+            "runtime": info.get("runtime"),
+            "commands": results,
+            "destroyed": True,
+        }
+
+    async def _cleanup(
+        self,
+        workspace_uuid: str,
+        ref: dict[str, str],
+        queue: str,
+        error: dict[str, str],
+    ) -> None:
+        await self._record(workspace_uuid, "failed", error=error)
+        try:
+            await self._record(workspace_uuid, "deleting")
+            await self._node(DESTROY, ref, queue=queue, limit=DESTROY_TIMEOUT)
+        except ActivityError:
+            workflow.logger.error("scan sandbox cleanup failed", extra={"workspace": workspace_uuid})
+            return
+        await self._record(workspace_uuid, "deleted")
+
+    async def _node(
+        self, activity: str, payload: dict[str, Any], *, queue: str, limit: timedelta
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await workflow.execute_activity(
+            activity,
+            payload,
+            task_queue=queue,
+            start_to_close_timeout=limit,
+            schedule_to_start_timeout=timedelta(minutes=2),
+            heartbeat_timeout=timedelta(seconds=45),
+            retry_policy=_NODE_RETRY,
+            result_type=dict,
+        )
+        return result
+
+    async def _record(
+        self,
+        workspace_uuid: str,
+        status: str,
+        *,
+        info: dict[str, Any] | None = None,
+        error: dict[str, str] | None = None,
+    ) -> None:
+        update: dict[str, Any] = {"workspace_id": workspace_uuid, "status": status, "error": error}
+        if info:
+            update.update(
+                node_id=info.get("node_id"),
+                container_id=info.get("container_id"),
+                runtime=info.get("runtime"),
+            )
+        try:
+            await workflow.execute_activity(
+                RECORD_STATUS,
+                update,
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=_DB_RETRY,
+            )
+        except ActivityError:
+            # A status write must never mask the real sandbox error.
+            workflow.logger.warning("scan status write failed", extra={"status": status})
+
+
+__all__ = ["SandboxRunWorkflow", "WorkspaceLifecycleWorkflow"]

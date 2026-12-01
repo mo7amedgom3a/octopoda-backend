@@ -27,6 +27,7 @@ from app.modules.terraform.domain.value_objects import JobStatus
 from app.modules.terraform.ports.inbound import HclDiagnosticDTO
 from app.modules.terraform.ports.outbound import ArtifactStore, CatalogKinds, VersionSnapshots
 from app.shared.clock import utcnow
+from app.shared.sync import NullSyncReporter, SyncComponent, SyncFinish, SyncOutcome, SyncReporter
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 SnapshotsFactory = Callable[[AsyncSession], VersionSnapshots]
@@ -47,7 +48,9 @@ class ExportRunner:
         artifacts: ArtifactStore,
         settings: Settings,
         sessions: SessionFactory = session_scope,
+        sync: Callable[[AsyncSession], SyncReporter] | None = None,
     ) -> None:
+        self._sync = sync or (lambda _session: NullSyncReporter())
         self._snapshots = snapshots
         self._kinds = kinds
         self._jobs = jobs
@@ -124,6 +127,13 @@ class ExportRunner:
                 "validated": validation.validated,
             },
         )
+        warnings = tuple(item.message for item in diagnostics if item.level == "warning")[:20]
+        await self._sync(session).finish_by_key(
+            job.org_id,
+            SyncComponent.TERRAFORM_EXPORT,
+            f"export-{job.id}",
+            SyncFinish(outcome=SyncOutcome.SUCCEEDED, warnings=warnings),
+        )
         await session.commit()
 
     async def _fail(self, job_id: UUID, message: str) -> None:
@@ -152,6 +162,12 @@ class ExportRunner:
         await jobs.update(job)
         await jobs.write_event(
             job, "export.failed", {"exportId": encode(IdPrefix.EXPORT, job.id), "code": code}
+        )
+        await self._sync(session).finish_by_key(
+            job.org_id,
+            SyncComponent.TERRAFORM_EXPORT,
+            f"export-{job.id}",
+            SyncFinish(outcome=SyncOutcome.FAILED, error={"code": code, "message": message[:500]}),
         )
         await session.commit()
 

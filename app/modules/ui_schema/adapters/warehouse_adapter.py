@@ -27,6 +27,7 @@ class WarehouseGraphReader:
                     overrides=component.overrides,
                     injected=component.injected,
                     lifecycle=component.lifecycle,
+                    owned_by_id=component.owned_by_id,
                 )
                 for subject_id, component in graph.components.items()
             },
@@ -36,6 +37,9 @@ class WarehouseGraphReader:
                     from_id=edge.from_id,
                     to_id=edge.to_id,
                     intent=edge.intent,
+                    actions=tuple(edge.actions),
+                    protocol=edge.protocol,
+                    port=edge.port,
                 )
                 for subject_id, edge in graph.connections.items()
             },

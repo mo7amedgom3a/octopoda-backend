@@ -1,11 +1,12 @@
 """Pydantic request/response schemas for sandbox workspaces (camelCase at the edge)."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-from app.modules.execution.domain.value_objects import ImageKey, Profile
+from app.modules.execution.domain.value_objects import Profile
 
 
 class ApiModel(BaseModel):
@@ -14,7 +15,10 @@ class ApiModel(BaseModel):
 
 class CreateWorkspaceIn(ApiModel):
     profile: Profile = Profile.SMALL
-    image: ImageKey = Field(default=ImageKey.TERRAFORM, description="Allowlisted sandbox image key")
+    # The scanner image is internal to evidence; users choose only the interactive images.
+    image: Literal["base", "terraform"] = Field(
+        default="terraform", description="Allowlisted sandbox image key"
+    )
     ttl_minutes: int | None = Field(default=None, ge=5, le=480, description="Auto-delete after (default 60)")
 
 

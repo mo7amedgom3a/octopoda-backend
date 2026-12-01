@@ -1,0 +1,13 @@
+component: terraform-export
+displayName: Terraform export
+description: Render a version to deterministic HCL and package it as a downloadable bundle.
+direction: outbound
+contractVersion: 1.0.0
+schemaVersion: 1.0.0
+triggers: [manual.export]
+capabilities: [render.hcl, package.zip]
+writeMode: render
+idempotency: header:Idempotency-Key
+healthCheck: sync.attempts
+expectedIntervalSeconds: null
+failureBehavior: reject

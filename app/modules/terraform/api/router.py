@@ -163,6 +163,7 @@ async def start_export(  # noqa: PLR0917 - one parameter per HTTP input
         version_id=version_id,
         target=body.target,
         idempotency_key=idempotency_key,
+        project_id=resolved.project.id,
     )
     await session.commit()
     await service.enqueue(created)

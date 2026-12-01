@@ -1,0 +1,313 @@
+"""A3 IaC generation agent (mock): request → ``.octo`` patch → compile → repair (≤3) → ops.
+
+The "thinking" is a keyword recipe book; everything after it is real: the patch is compiled by the
+DSL port against the head graph (catalog + warehouse validation included), errors come back as
+diagnostics with line numbers and are repaired by dropping/renaming the offending added lines.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.modules.agents.mock.base import Draft, MockContext
+from app.modules.agents.mock.intent import Intent
+
+AGENT = "iac"
+MAX_REPAIRS = 3
+DLQ_RETENTION = 1_209_600  # 14 days
+_BARE = re.compile(r"[A-Za-z0-9_./:@*-]+")
+_NUMERIC = re.compile(r"-?\d+(\.\d+)?")
+_TOP_EDGE = re.compile(r"^\S+\s+->\s")
+
+
+@dataclass(slots=True)
+class Decl:
+    alias: str
+    handle: str
+    attrs: dict[str, Any] = field(default_factory=dict)
+    parent: str | None = None
+
+    def line(self) -> str:
+        parts = [
+            self.alias,
+            self.handle,
+            *(fmt_attr(key, value) for key, value in sorted(self.attrs.items())),
+        ]
+        return " ".join(parts)
+
+
+@dataclass(frozen=True, slots=True)
+class Edge:
+    source: str
+    target: str
+    intent: str
+
+    def line(self) -> str:
+        return f"{self.source} -> {self.target} : {self.intent}"
+
+
+def fmt_attr(key: str, value: Any) -> str:
+    if value is True:
+        return key
+    if value is False:
+        return f"{key}=false"
+    if isinstance(value, (int, float)):
+        return f"{key}={value}"
+    if isinstance(value, str):
+        if _BARE.fullmatch(value) and not _NUMERIC.fullmatch(value) and value not in {"true", "false"}:
+            return f"{key}={value}"
+        return f"{key}={json.dumps(value)}"
+    return f"{key}={json.dumps(value, separators=(',', ':'))}"
+
+
+async def generate(ctx: MockContext, intent: Intent) -> Draft:
+    graph = await ctx.graph()
+    revision = int(graph.get("revision", 0))
+    if not intent.builds:
+        return Draft(AGENT, base_revision=revision)
+    components = graph.get("components", [])
+    decls, edges = plan(intent, components)
+    await ctx.step(
+        "plan",
+        AGENT,
+        wants=sorted(intent.wants),
+        production=intent.production,
+        declarations=[decl.line().split(" ")[0] + " " + decl.handle for decl in decls],
+    )
+    if not decls:
+        return Draft(AGENT, base_revision=revision, advice=["Everything requested already exists."])
+
+    text = str(graph.get("octo") or f"architecture {ctx.request.architecture}\n")
+    outline = await ctx.call("parse_dsl", text=text)
+    lines_of = {item["handle"]: int(item["line"]) for item in outline.get("components", [])}
+    patched, added = patch(text, decls, edges, lines_of)
+    await ctx.step("propose", AGENT, octo="\n".join(sorted(added)))
+
+    result: dict[str, Any] = {}
+    for attempt in range(1, MAX_REPAIRS + 2):
+        result = await ctx.call("compile_dsl", text=patched)
+        if result.get("ok"):
+            break
+        errors = [item for item in result.get("diagnostics", []) if item.get("severity") == "error"]
+        if attempt > MAX_REPAIRS or not errors:
+            break
+        await ctx.step(
+            "repair", AGENT, attempt=attempt, diagnostics=[item.get("code") for item in errors][:10]
+        )
+        patched, removed = repair(patched, errors, added)
+        added -= removed
+        if not removed:
+            break
+    if not result.get("ok"):
+        messages = [f"{item.get('code')}: {item.get('message')}" for item in result.get("diagnostics", [])][
+            :5
+        ]
+        return Draft(
+            AGENT,
+            base_revision=revision,
+            advice=["I could not produce a valid .octo patch: " + "; ".join(messages)],
+            data={"diagnostics": result.get("diagnostics", [])},
+        )
+    kept = [decl for decl in decls if decl.line().strip() in {line.strip() for line in added}]
+    notes = [
+        f"Add `{decl.alias} {decl.handle}`" + (f" in `{decl.parent}`" if decl.parent else "") for decl in kept
+    ]
+    notes += [
+        f"Connect `{edge.source}` → `{edge.target}` ({edge.intent})" for edge in edges if edge.line() in added
+    ]
+    return Draft(
+        AGENT,
+        ops=list(result.get("ops", [])),
+        notes=notes,
+        base_revision=int(result.get("baseRevision", revision)),
+        data={"octoPatch": [decl.line() for decl in kept] + [e.line() for e in edges if e.line() in added]},
+    )
+
+
+class _Handles:
+    def __init__(self, components: list[dict[str, Any]]) -> None:
+        self.taken = {component["handle"] for component in components}
+
+    def unique(self, stem: str) -> str:
+        candidate, number = stem, 2
+        while candidate in self.taken:
+            candidate, number = f"{stem}-{number}", number + 1
+        self.taken.add(candidate)
+        return candidate
+
+
+def plan(intent: Intent, components: list[dict[str, Any]]) -> tuple[list[Decl], list[Edge]]:
+    """The recipe book: which declarations a request needs, placed under valid parents."""
+    names = _Handles(components)
+    wants = intent.wants
+    decls: list[Decl] = []
+    subnet = _pick_subnet(components)
+    if ("function" in wants or "database" in wants) and subnet is None:
+        network = _network(intent, names)
+        decls += network
+        subnet = network[1].handle
+    function = _function(intent, names, subnet) if "function" in wants else None
+    queues = _queues(intent, names) if "queue" in wants else []
+    bucket = (
+        Decl(
+            "s3",
+            names.unique(f"{intent.base}-bucket"),
+            {"bucket": f"{intent.base}-bucket", "force_destroy": False},
+        )
+        if "bucket" in wants
+        else None
+    )
+    database = _database(intent, names, subnet) if "database" in wants and subnet is not None else []
+    decls += [item for item in (function, *queues, bucket, *database) if item is not None]
+    edges: list[Edge] = []
+    if function is not None:
+        if queues:
+            edges.append(Edge(queues[0].handle, function.handle, "triggers"))
+        if bucket is not None:
+            edges.append(Edge(function.handle, bucket.handle, "reads_writes"))
+        if database:
+            edges.append(Edge(function.handle, database[-1].handle, "reads_writes"))
+    return decls, edges
+
+
+def _network(intent: Intent, names: _Handles) -> list[Decl]:
+    vpc = Decl(
+        "vpc",
+        names.unique(f"{intent.base}-vpc"),
+        {"cidr_block": "10.20.0.0/16", "enable_dns_hostnames": True},
+    )
+    subnets = [
+        Decl("subnet", names.unique(f"{intent.base}-private-a"), {"cidr_block": "10.20.1.0/24"}, vpc.handle)
+    ]
+    if intent.production:
+        subnets.append(
+            Decl(
+                "subnet", names.unique(f"{intent.base}-private-b"), {"cidr_block": "10.20.2.0/24"}, vpc.handle
+            )
+        )
+    return [vpc, *subnets]
+
+
+def _function(intent: Intent, names: _Handles, subnet: str | None) -> Decl:
+    attrs: dict[str, Any] = {
+        "runtime": "python3.13",
+        "handler": "app.handler",
+        "memory_size": 1024 if intent.production else 512,
+        "timeout": 30,
+    }
+    if intent.production or intent.cost:
+        attrs["architectures"] = ["arm64"]
+    return Decl("lambda", names.unique(f"{intent.base}-fn"), attrs, parent=subnet)
+
+
+def _queues(intent: Intent, names: _Handles) -> list[Decl]:
+    attrs: dict[str, Any] = {"visibility_timeout_seconds": 180}
+    if intent.production or intent.security:
+        attrs["sqs_managed_sse_enabled"] = True
+    queue = Decl("sqs", names.unique(f"{intent.base}-queue"), attrs)
+    if "dlq" not in intent.wants and not intent.production:
+        return [queue]
+    return [
+        queue,
+        Decl("sqs", names.unique(f"{queue.handle}-dlq"), {"message_retention_seconds": DLQ_RETENTION}),
+    ]
+
+
+def _database(intent: Intent, names: _Handles, subnet: str) -> list[Decl]:
+    group = Decl("db-subnet-group", names.unique(f"{intent.base}-db-subnets"), {}, parent=subnet)
+    attrs: dict[str, Any] = {
+        "engine": "postgres",
+        "engine_version": "16.4",
+        "instance_class": "db.t4g.medium",
+        "allocated_storage": 20,
+        "storage_encrypted": True,
+    }
+    if intent.production:
+        attrs.update({"multi_az": True, "backup_retention_period": 7, "deletion_protection": True})
+    return [group, Decl("rds", names.unique(f"{intent.base}-db"), attrs, parent=group.handle)]
+
+
+def patch(text: str, decls: list[Decl], edges: list[Edge], lines_of: dict[str, int]) -> tuple[str, set[str]]:
+    """Insert the declarations into the indentation tree; returns the text and the added lines."""
+    lines = text.rstrip("\n").split("\n")
+    step = _indent_step(lines)
+    new = {decl.handle for decl in decls}
+    children: dict[str, list[Decl]] = {}
+    for decl in decls:
+        if decl.parent in new:
+            children.setdefault(str(decl.parent), []).append(decl)
+
+    def render(decl: Decl, indent: int) -> list[str]:
+        block = [" " * indent + decl.line()]
+        for child in children.get(decl.handle, []):
+            block += render(child, indent + step)
+        return block
+
+    inserts: list[tuple[int, list[str]]] = []
+    top: list[str] = []
+    for decl in decls:
+        if decl.parent in new:
+            continue
+        if decl.parent is None or decl.parent not in lines_of:
+            top += render(decl, 0)
+        else:
+            at = lines_of[decl.parent]
+            indent = len(lines[at - 1]) - len(lines[at - 1].lstrip(" "))
+            inserts.append((at, render(decl, indent + step)))
+    for at, block in sorted(inserts, key=lambda item: -item[0]):
+        lines[at:at] = block
+    first_edge = next((index for index, line in enumerate(lines) if _TOP_EDGE.match(line)), len(lines))
+    if top:
+        lines[first_edge:first_edge] = [*top, ""] if first_edge < len(lines) else ["", *top]
+    edge_lines = [edge.line() for edge in edges]
+    if edge_lines:
+        lines += ["", *edge_lines]
+    added = {line.strip() for block in [b for _, b in inserts] for line in block} | {
+        line.strip() for line in top if line
+    }
+    added |= set(edge_lines)
+    return "\n".join(lines) + "\n", added
+
+
+def repair(text: str, errors: list[dict[str, Any]], added: set[str]) -> tuple[str, set[str]]:
+    """Drop the added lines the compiler rejected (never a line the person wrote)."""
+    lines = text.split("\n")
+    bad = {int(item.get("line", 0)) for item in errors}
+    removed: set[str] = set()
+    kept: list[str] = []
+    for number, line in enumerate(lines, start=1):
+        if number in bad and line.strip() in added:
+            removed.add(line.strip())
+            continue
+        kept.append(line)
+    if removed:  # edges that point at a dropped declaration go too
+        dropped = {line.split(" ")[1] for line in removed if " -> " not in line and len(line.split(" ")) > 1}
+        kept = [
+            line
+            for line in kept
+            if not (
+                line.strip() in added and " -> " in line and any(f" {h} " in f" {line} " for h in dropped)
+            )
+        ]
+        removed |= {line.strip() for line in lines if line.strip() in added} - {line.strip() for line in kept}
+    return "\n".join(kept), removed
+
+
+def _pick_subnet(components: list[dict[str, Any]]) -> str | None:
+    subnets: list[str] = sorted(str(item["handle"]) for item in components if item["kind"] == "aws_subnet")
+    private = [handle for handle in subnets if "private" in handle]
+    found = private or subnets
+    return found[0] if found else None
+
+
+def _indent_step(lines: list[str]) -> int:
+    indents = sorted(
+        {len(line) - len(line.lstrip(" ")) for line in lines if line.strip() and line.startswith(" ")}
+    )
+    return indents[0] if indents else 2
+
+
+__all__ = ["AGENT", "Decl", "Edge", "fmt_attr", "generate", "patch", "plan", "repair"]

@@ -1,0 +1,17 @@
+component: terraform-import
+displayName: Terraform import
+description: Import a plan.json into a change-set proposal; unknown types become generic.
+direction: inbound
+contractVersion: 1.0.0
+schemaVersion: 1.0.0
+triggers: [manual.upload, ci.plan.upload]
+capabilities: [import.plan_json, propose.components, propose.edges]
+writeMode: propose
+authority: terraform
+writableFields: [/overrides/**, /sourceRefs/**]
+conflictPolicy: propose_only
+idempotency: header:Idempotency-Key
+healthCheck: sync.attempts
+expectedIntervalSeconds: null
+evidenceTypes: [plan_summary]
+failureBehavior: retry_then_quarantine

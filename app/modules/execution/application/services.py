@@ -49,6 +49,11 @@ class UnavailableError(OctopodaError):
     code = ERROR_UNAVAILABLE
 
 
+class ImageRejectedError(OctopodaError):
+    status_code = 422
+    code = "OCTO_EXEC_IMAGE_REJECTED"
+
+
 class LimitError(OctopodaError):
     status_code = 429
     code = ERROR_LIMIT
@@ -93,6 +98,8 @@ class WorkspaceService:
         """Insert a PENDING workspace. Returns ``(workspace, replayed)``; commit before :meth:`launch`."""
         require_run(actor)
         ensure_project_visible(actor, project_id)
+        if image_key == ImageKey.SCANNER:
+            raise ImageRejectedError("The scanner image is reserved for internal scans")
         if not self._settings.execution_enabled:
             raise UnavailableError("Sandboxes are disabled on this deployment")
 
@@ -101,7 +108,7 @@ class WorkspaceService:
             return self._replay(existing, project_id, profile, image_key), True
 
         limit = self._settings.execution_max_active_per_org
-        if await self._workspaces.count_active(actor.org_id) >= limit:
+        if await self._workspaces.count_active(actor.org_id, exclude_images=[ImageKey.SCANNER]) >= limit:
             raise LimitError(
                 f"Your organization already has {limit} active sandbox(es); delete one first",
                 details={"limit": limit},
@@ -155,7 +162,8 @@ class WorkspaceService:
     async def load(self, actor: ActorContext, workspace_id: UUID) -> Workspace:
         require_read(actor)
         workspace = await self._workspaces.get(workspace_id)
-        if workspace is None or workspace.org_id != actor.org_id:
+        if workspace is None or workspace.org_id != actor.org_id or workspace.image_key == ImageKey.SCANNER:
+            # Scan sandboxes are internal: they never appear as a user workspace.
             raise NotFoundError("Workspace not found", code=ERROR_NOT_FOUND)
         ensure_project_visible(actor, workspace.project_id)
         return workspace
@@ -166,7 +174,11 @@ class WorkspaceService:
         require_read(actor)
         ensure_project_visible(actor, project_id)
         return await self._workspaces.list_for_project(
-            actor.org_id, project_id, include_deleted=include_deleted, limit=50
+            actor.org_id,
+            project_id,
+            include_deleted=include_deleted,
+            limit=50,
+            exclude_images=[ImageKey.SCANNER],
         )
 
     # --- lifecycle actions (signals) --------------------------------------------------------

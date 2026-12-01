@@ -67,6 +67,8 @@ class ImageKey(StrEnum):
 
     BASE = "base"
     TERRAFORM = "terraform"
+    #: Ephemeral scan image (OpenTofu + Checkov); used by ``SandboxRunWorkflow`` only.
+    SCANNER = "scanner"
 
 
 class WorkspaceSignal(StrEnum):

@@ -1,0 +1,17 @@
+component: github
+displayName: Git repository
+description: Repository sync — pull, plan and scan in the sandbox, import as a proposal (mock source now; GitHub App webhooks in phase 2).
+direction: bidirectional
+contractVersion: 1.0.0
+schemaVersion: 1.0.0
+triggers: [mock.pull, github.pull, webhook.workflow_run]
+capabilities: [import.plan_json, comment.pull_request]
+writeMode: propose
+authority: terraform
+writableFields: [/overrides/**, /sourceRefs/**]
+conflictPolicy: propose_only
+idempotency: header:X-GitHub-Delivery
+healthCheck: sync.attempts
+expectedIntervalSeconds: null
+evidenceTypes: [plan_summary, finding]
+failureBehavior: retry_then_quarantine

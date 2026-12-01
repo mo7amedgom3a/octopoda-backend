@@ -47,8 +47,11 @@ class AgentMessage(Entity):
 class AgentRun(Entity):
     org_id: UUID
     session_id: UUID
+    agent: str = "chat"  # AgentKind value the run started with
     workflow_id: str | None = None
-    model: str
+    model: str  # runtime/model id, e.g. 'mock/v1' or 'openai/gpt-…'
+    #: Final structured output: reply, plan steps, review verdict, cost delta, notes.
+    report: dict[str, Any] | None = None
     status: AgentRunStatus = AgentRunStatus.RUNNING
     input_tokens: int = 0
     output_tokens: int = 0

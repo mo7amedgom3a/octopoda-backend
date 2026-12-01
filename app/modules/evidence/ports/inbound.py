@@ -1,1 +1,178 @@
-"""Public contract of this module: facade Protocol + DTOs other modules may import."""
+"""Public contract of this module: findings, estimates and the ``EvidencePort`` for agents.
+
+Other modules (agents, mcp, git_integration) depend on this file only — never on the evidence
+domain, application or infrastructure. Callers pass ids they already resolved; tenancy is checked
+by the API or the consuming module.
+"""
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any, Protocol
+from uuid import UUID
+
+from app.shared.vocabulary import ActorRef, Severity
+
+
+@dataclass(frozen=True, slots=True)
+class FindingDTO:
+    id: UUID
+    architecture_id: UUID
+    version_id: UUID | None
+    run_id: UUID | None
+    rule_id: str
+    tool: str
+    severity: Severity
+    title: str
+    message: str
+    component_id: UUID | None
+    connection_id: UUID | None
+    file: str | None
+    line: int | None
+    frameworks: tuple[str, ...]
+    status: str
+    first_seen_at: datetime
+    last_seen_at: datetime
+    #: The component/connection is gone from the architecture's newest version.
+    orphaned_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EstimateLineDTO:
+    component_id: UUID | None
+    label: str
+    monthly_cents: int
+    category: str
+    is_hidden: bool
+    formula: str | None = None
+    hint: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UnpricedDTO:
+    component_id: str | None
+    type_key: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class EstimateDTO:
+    evidence_id: UUID | None
+    version_id: UUID | None
+    total_cents: int
+    currency: str
+    basis: str
+    price_date: date
+    unallocated_cents: int
+    hidden_cents: int
+    assumptions: dict[str, Any] = field(default_factory=dict)
+    lines: tuple[EstimateLineDTO, ...] = ()
+
+
+class EvidencePort(Protocol):
+    """Read-only facade for agents/MCP: findings and the cost estimate of a version."""
+
+    async def get_findings(
+        self,
+        org_id: UUID,
+        architecture_id: UUID,
+        *,
+        version_id: UUID | None = None,
+        severity: Severity | None = None,
+    ) -> list[FindingDTO]: ...
+
+    async def get_estimate(
+        self, org_id: UUID, architecture_id: UUID, *, version_id: UUID | None = None
+    ) -> EstimateDTO | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class VersionScanDTO:
+    """Whether a version has evidence to compare (``scanned``: a scan finished passed/failed)."""
+
+    version_id: UUID
+    scanned: bool
+    run_id: UUID | None = None
+    run_status: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FindingsDeltaDTO:
+    """New / fixed findings between two versions of one architecture, by stable fingerprint.
+
+    ``complete`` is false when either side has no finished scan; the counts then compare against
+    an empty set and must not be read as "nothing changed". ``truncated`` is true when a side had
+    more live findings than the delta reads.
+    """
+
+    architecture_id: UUID
+    base: VersionScanDTO
+    head: VersionScanDTO
+    new: tuple[FindingDTO, ...]
+    fixed: tuple[FindingDTO, ...]
+    new_by_severity: dict[str, int]
+    fixed_by_severity: dict[str, int]
+    unchanged: int
+    waived: int
+    truncated: bool = False
+
+    @property
+    def complete(self) -> bool:
+        return self.base.scanned and self.head.scanned
+
+
+class FindingsDeltaPort(Protocol):
+    """For callers that already resolved tenancy and both versions (git_integration)."""
+
+    async def findings_delta(
+        self, org_id: UUID, architecture_id: UUID, base_version_id: UUID, head_version_id: UUID
+    ) -> FindingsDeltaDTO: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CostDeltaDTO:
+    """Monthly cost of the live graph vs the graph a proposal would produce (in-house engine)."""
+
+    current_cents: int
+    proposed_cents: int
+    delta_cents: int
+    currency: str = "USD"
+
+
+class CostDeltaPort(Protocol):
+    """For callers that already resolved tenancy (a Git sync job): no actor, org-scoped."""
+
+    async def cost_delta(self, org_id: UUID, proposal_id: UUID) -> CostDeltaDTO | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SourceScanRequest:
+    """Scan repository files (a Git sync) and optionally produce a credential-free plan."""
+
+    org_id: UUID
+    project_id: UUID
+    architecture_id: UUID
+    requested_by: ActorRef
+    files: dict[str, str]
+    include_plan: bool = True
+    #: Terraform address → component id (from the head graph's import ``sourceRefs``).
+    source_addresses: dict[str, str] = field(default_factory=dict)
+    trigger: str = "repo-sync"
+
+
+@dataclass(frozen=True, slots=True)
+class SourceScanOutcome:
+    run_id: UUID
+    status: str  # passed | failed | error
+    summary: dict[str, int]
+    plan: dict[str, Any] | None = None
+    plan_error: dict[str, Any] | None = None
+    plan_summary: dict[str, int] | None = None
+    top_findings: tuple[dict[str, Any], ...] = ()
+    error: dict[str, Any] | None = None
+
+
+class SourceScanPort(Protocol):
+    """One sandbox pass over repository files: scanners (stored as evidence, no version) and,
+    when asked, ``terraform plan`` with mock provider credentials. Returns the plan JSON."""
+
+    async def scan(self, request: SourceScanRequest) -> SourceScanOutcome: ...

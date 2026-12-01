@@ -36,7 +36,9 @@ class ComponentUpdate(Document):
 class ComponentReparent(Document):
     op: Literal["component.reparent"] = "component.reparent"
     target_id: UUID
-    parent_id: UUID | None
+    # A real id or the ``tempId`` of a component added in the same change set (reparents apply
+    # after adds), e.g. moving a function into a subnet declared in the same `.octo` edit.
+    parent_id: UUID | str | None
 
 
 class ComponentRemove(Document):

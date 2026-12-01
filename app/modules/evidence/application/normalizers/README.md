@@ -1,8 +1,9 @@
 # Evidence normalizers
 
-> **Status: scaffold.** `checkov.py`, `trivy.py`, `tflint.py`, `opa.py` and `infracost.py` are
-> empty files. `__init__.py` is a one-line docstring. This README defines the normalization
-> contract.
+> **Status (30 Nov 2026):** `checkov.py` and `base.py` are implemented and tested; `trivy.py`,
+> `tflint.py` and `opa.py` remain deferred stubs under the same contract. There is no Infracost
+> normalizer: cost snapshots come from the in-house `cost` module (`application/cost_snapshot.py`),
+> so `infracost.py` was removed.
 
 Normalizers convert raw scanner/cost output into the **stable evidence schema** owned by the
 `evidence` module. They are deterministic, versioned, and tested against golden outputs.
@@ -111,16 +112,16 @@ Rules:
 - Target: the resource/address in the message or the input path; fall back to architecture.
 - Keep the policy code/version; no policy source secrets.
 
-### Infracost
+### Cost (in-house `cost` module)
 
-- Input: JSON (`infracost breakdown --format json`).
-- Not a finding; produce a `CostEstimateDraft`:
-  - total + currency,
-  - per-resource line (`name`, `resourceType`, `monthlyCost`),
-  - assumptions (usage inputs, region),
-  - unallocated cost if a line cannot map to a component.
-- Map resource addresses via the source map; unmatched lines stay unallocated but visible.
-- Never present an estimate as a bill; mark `basis: estimate`.
+- Cost is **not** a normalizer: `application/cost_snapshot.py` takes the `cost` engine's
+  `PricedEstimate` and writes `evidence.cost_estimates` / `cost_lines`.
+- Input: a version snapshot → `CostInput` (services, connections, overrides, region, `growth`
+  profile); the engine reads prices already in Postgres (no network).
+- Each line is floored to cents and the residual is added to the largest line so
+  `sum(lines) == total`; a line that cannot map to a component lands in `unallocated_cents`.
+- Assumptions keep the region, profile, price-book fingerprint, `priceDate`, hidden total,
+  unpriced services and hints. Never present an estimate as a bill; `basis: estimate`.
 
 ## Severity mapping (single table)
 
@@ -171,19 +172,17 @@ No normalizer may raise on a single bad record; collect and report.
 - Deterministic ordering and stable IDs.
 - Schema validation: every output matches the evidence DTO.
 
-## Open questions / next steps
+## Resolved questions / next steps
 
-1. **Source map ownership:** import-time table vs version snapshot mapping; normalizers need a
-   stable map.
-2. **SARIF as the primary input** for Checkov/Trivy vs native JSON; SARIF may simplify but loses
-   some fields.
-3. **Tool version pinning:** which versions are supported; store in run metadata.
-4. **Framework mapping:** CIS/SOC2/SAMA/NCA tags may require a rule metadata table.
-5. **Fix templates:** normalizers may pass a structured fix reference; validation/apply belongs
-   to warehouse.
-6. **Cost units:** some providers report hourly/monthly; normalize to monthly cents with
-   explicit assumptions.
-7. **Large output:** artifact storage vs truncated payload; decide thresholds.
+1. **Source map — resolved.** `TerraformPort.render` returns rendered address → component id;
+   the version snapshot's `sourceRefs` is the fallback. The map is built per run and never stored.
+2. **Checkov input — native JSON.** Only an allowlist of fields reaches evidence; `code_block`
+   and `evaluations` are deliberately dropped. SARIF remains a possible later input.
+3. **Tool version — in `runs.tool_versions` and every evidence payload** (`sourceVersion` +
+   `normalizerVersion`). Bump `NORMALIZER_VERSION` when output changes.
+4. **Framework mapping** stays empty until a rule-metadata source exists.
+5. **Cost units — resolved** by the in-house engine (micro-dollars → cents in the snapshot).
+6. **Large output — deferred.** Raw tool output is not persisted in M1; normalized payloads are.
 
 ## Related
 

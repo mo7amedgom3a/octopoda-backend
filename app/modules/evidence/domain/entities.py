@@ -110,6 +110,9 @@ class Finding(Entity):
     status: FindingStatus = FindingStatus.OPEN
     first_seen_at: datetime
     last_seen_at: datetime
+    #: Set while the component/connection it points at is gone from the architecture's newest
+    #: version; cleared if the subject comes back (a restore). Evidence is never deleted.
+    orphaned_at: datetime | None = None
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -146,3 +149,27 @@ class CostLine(Entity):
     monthly_cents: int
     usage: dict[str, Any] = {}
     price_refs: list[dict[str, Any]] = []
+
+
+class ScanPolicy(Entity):
+    """Per-project evidence automation (opt-in): scan each new version once edits go quiet."""
+
+    org_id: UUID
+    project_id: UUID
+    auto_scan: bool = False
+    updated_by: ActorRef | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class VersionWatch(Record):
+    """Sweeper bookkeeping, one row per architecture: the newest version already processed
+    (orphans marked) and whether its auto-scan is still waiting for a free slot."""
+
+    architecture_id: UUID
+    org_id: UUID
+    project_id: UUID
+    last_version_id: UUID
+    scan_pending: bool = False
+    run_id: UUID | None = None
+    processed_at: datetime = Field(default_factory=utcnow)

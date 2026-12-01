@@ -70,6 +70,31 @@ class Settings(BaseSettings):
     execution_max_active_per_org: int = 2
     execution_default_ttl_minutes: int = 60
     execution_max_ttl_minutes: int = 480
+    #: Ephemeral scan sandboxes share the node with user workspaces but have their own cap.
+    execution_max_active_scans_per_org: int = 1
+
+    # Evidence scans (P5). `local` runs the toolchain as a subprocess on the worker for
+    # development and tests; `execution` runs it in an execution-engine sandbox. The run service
+    # refuses `local` in staging/production (a scan is the only place that would use it).
+    evidence_temporal_enabled: bool = False
+    evidence_sandbox_backend: Literal["local", "execution"] = "local"
+    evidence_scan_timeout_seconds: int = 300
+    evidence_scan_ttl_seconds: int = 900
+    evidence_max_tool_output_bytes: int = 1_000_000
+    #: OPA policy directory (conftest). Unset = the OPA step is skipped.
+    evidence_opa_policy_dir: str | None = None
+    #: Auto-scan sweeper (opt-in per project via PUT /v1/projects/{p}/scan-policy). Off by default
+    #: so tests and one-off processes never start background scans; `.env.example` turns it on.
+    evidence_auto_scan_enabled: bool = False
+    evidence_auto_scan_interval_seconds: float = 15.0
+    #: A version is scanned once nothing newer arrived for this long (debounces canvas sessions).
+    evidence_auto_scan_quiet_seconds: int = 60
+    evidence_auto_scan_lookback_hours: int = 24
+    evidence_auto_scan_max_starts: int = 3
+    # Backend-owned SDUI geometry. `stored` remains available on `/view?layout=stored` for one release.
+    ui_auto_layout_enabled: bool = True
+    ui_layout_max_nodes: int = 1000
+    ui_layout_max_depth: int = 32
 
     # Cost pricing ingestion (AWS Price List bulk CSV → cost.skus). The worker registers a weekly
     # Temporal Schedule only when enabled; `make ingest-aws-prices` runs the same job by hand.
@@ -110,6 +135,15 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     # Gateway model: "{provider}/{model}" or "dynamic/{route}" (see agents/infrastructure/llm.py).
     llm_model: str = "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    #: Who thinks for the agents: `mock` (deterministic rules over the real tools) until the
+    #: LangGraph runtime is registered in `app/api/deps.py:build_agent_runtime`.
+    agents_runtime: Literal["mock"] = "mock"
+    #: Pause between streamed steps of a mock run (makes the studio stream watchable in demos).
+    agents_step_delay_ms: int = 0
+    agents_run_timeout_seconds: float = 120.0
+    #: MCP server (POST /v1/mcp): tools switched off for every client, and a per-caller limit.
+    mcp_disabled_tools: list[str] = []
+    mcp_calls_per_minute: int = 120
     llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 120
 

@@ -17,10 +17,14 @@ from app.modules.layout.application import policy
 from app.modules.layout.application.dto import LayoutScope, LayoutView
 from app.modules.layout.domain.entities import LayoutDocument
 from app.modules.layout.domain.repositories import LayoutRepository
-from app.modules.layout.domain.value_objects import EdgeLayout, Lens, NodeLayout, Viewport
-from app.modules.layout.ports.inbound import LayoutDTO
+from app.modules.layout.domain.value_objects import EdgeLayout, Lens, NodeLayout, Point, Size, Viewport
+from app.modules.layout.ports.inbound import LayoutDTO, NodePlacement
 from app.shared.authz import ActorContext
 from app.shared.clock import utcnow
+
+#: Size of a node placed on the canvas before the client reports one (the catalog default view).
+DEFAULT_NODE_WIDTH = 220.0
+DEFAULT_NODE_HEIGHT = 76.0
 
 LAYOUT_CHANGED = "layout.changed"
 AGGREGATE_ARCHITECTURE = "architecture"
@@ -105,6 +109,32 @@ class LayoutService:
         return LayoutView(document=document, shared=user_id is None)
 
     # --- the inbound port (ui_schema) -------------------------------------------------------
+
+    async def merge_nodes(
+        self,
+        actor: ActorContext,
+        *,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        view_id: str,
+        placements: dict[str, NodePlacement],
+    ) -> int:
+        scope = LayoutScope(org_id=org_id, project_id=project_id, architecture_id=architecture_id)
+        existing = await self._layouts.get(org_id, architecture_id, view_id, None)
+        nodes: dict[str, NodeLayout] = dict(existing.nodes) if existing is not None else {}
+        for node_id, placement in placements.items():
+            current = nodes.get(node_id)
+            width = placement.width or (current.size.width if current else DEFAULT_NODE_WIDTH)
+            height = placement.height or (current.size.height if current else DEFAULT_NODE_HEIGHT)
+            updated = {
+                "position": Point(x=placement.x, y=placement.y),
+                "size": Size(width=width, height=height),
+                "pinned": placement.pinned,
+            }
+            nodes[node_id] = current.model_copy(update=updated) if current else NodeLayout(**updated)
+        view = await self.save_layout(actor, scope, view_id=view_id, mine=False, nodes=nodes)
+        return view.document.revision
 
     async def get_layout(
         self, org_id: UUID, architecture_id: UUID, view_id: str = "default"

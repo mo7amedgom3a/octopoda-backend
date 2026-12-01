@@ -125,7 +125,9 @@ The fixture is regenerated offline with `terraform init -plugin-dir ~/.terraform
 
 ## Hand-off
 
-- **Evidence (P5):** call `TerraformPort.render(org, arch, version)`; the module writes no artifact.
+- **Evidence (P5):** call `TerraformPort.render(org, arch, version)`; the module writes no
+  artifact. `HclModuleDTO.addresses` (rendered address → component id) was added for finding
+  mapping; generic/unrenderable kinds are absent and stay architecture-level.
 - **Git (P6):** `file_ownership` and `ImportSource.CI` are modelled and deferred; the execution path
   is the same runner with a commit sha.
 - **Catalog:** fill `connection_implementations.injects` to move edge compilation from code to data;

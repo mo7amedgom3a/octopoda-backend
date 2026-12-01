@@ -125,6 +125,17 @@ async def test_render_emits_one_file_per_kind(catalog_rules: dict[str, KindRule]
     assert module.components == 23
 
 
+async def test_resources_are_real_terraform_resource_blocks(
+    catalog_rules: dict[str, KindRule],
+) -> None:
+    module = await _render(catalog_rules)
+
+    # A bare `aws_s3_bucket "x" {}` is valid HCL syntax but not a Terraform resource; scanners
+    # and `terraform validate` then see nothing.
+    assert 'resource "aws_s3_bucket" "orders-invoices-demo"' in module.files["s3_bucket.tf"]
+    assert 'resource "aws_vpc" "orders-vpc"' in module.files["vpc.tf"]
+
+
 async def test_parents_become_references(catalog_rules: dict[str, KindRule]) -> None:
     module = await _render(catalog_rules)
 

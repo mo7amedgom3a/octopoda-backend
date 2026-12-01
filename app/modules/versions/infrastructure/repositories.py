@@ -1,6 +1,7 @@
 """SQL implementations of the versions repository ports. Append-only: nothing is ever updated."""
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -42,6 +43,26 @@ class SqlVersionRepository:
             .limit(1)
         )
         return to_entity(Version, row) if row is not None else None
+
+    async def latest_per_architecture(self, *, created_after: datetime, limit: int) -> list[Version]:
+        ranked = (
+            sa.select(
+                VersionRow.id,
+                sa.func.row_number()
+                .over(partition_by=VersionRow.architecture_id, order_by=VersionRow.seq.desc())
+                .label("rank"),
+            )
+            .where(VersionRow.created_at > created_after)
+            .subquery()
+        )
+        rows = await self._session.scalars(
+            sa.select(VersionRow)
+            .join(ranked, ranked.c.id == VersionRow.id)
+            .where(ranked.c.rank == 1)
+            .order_by(VersionRow.created_at, VersionRow.id)
+            .limit(limit)
+        )
+        return [to_entity(Version, row) for row in rows.all()]
 
     async def find(
         self, org_id: UUID, architecture_id: UUID, *, after: CursorKey | None, limit: int

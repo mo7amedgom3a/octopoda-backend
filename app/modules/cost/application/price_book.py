@@ -2,6 +2,7 @@
 
 import hashlib
 from collections.abc import Iterable
+from datetime import date
 
 from app.modules.cost.domain.entities import Sku
 
@@ -10,9 +11,13 @@ GLOBAL_REGION = "global"
 
 class MemoryPriceBook:
     def __init__(self, skus: Iterable[Sku], version: str | None = None) -> None:
+        loaded = list(skus)
         self._skus: dict[tuple[str, str, str], Sku] = {
-            (s.service_code, s.region, s.sku_code): s for s in skus
+            (s.service_code, s.region, s.sku_code): s for s in loaded
         }
+        #: The date the loaded prices were published for. Evidence snapshots freeze it so a
+        #: historical estimate can say which price list it used.
+        self.price_date = max((s.effective_date for s in loaded), default=date.today())
         self.version = version or self._fingerprint()
 
     def get(self, service_code: str, region: str, sku_code: str) -> Sku | None:

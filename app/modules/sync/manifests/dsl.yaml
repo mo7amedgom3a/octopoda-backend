@@ -1,0 +1,16 @@
+component: dsl
+displayName: .octo editor
+description: Text edits compiled to change sets (origin dsl) and applied by the warehouse.
+direction: bidirectional
+contractVersion: 1.0.0
+schemaVersion: 0.1.0
+triggers: [dsl.save]
+capabilities: [dsl.parse, dsl.compile, apply.change_set]
+writeMode: direct
+authority: user
+writableFields: [/handle, /parentId, /overrides/**, /edges/**]
+conflictPolicy: propose_only
+idempotency: header:Idempotency-Key
+healthCheck: sync.attempts
+expectedIntervalSeconds: null
+failureBehavior: reject

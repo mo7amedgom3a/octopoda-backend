@@ -1,0 +1,30 @@
+{
+  "input_version": 1,
+  "run_id": "3f1d1b2c-0000-4000-8000-000000000001",
+  "org_id": "org_01JF3K9ZQ8XW2ABCDEFGHJKMNP",
+  "project_id": "prj_01JF3K9ZQ8XW2ABCDEFGHJKMNP",
+  "user": {
+    "type": "user",
+    "id": "usr_01JF3K9ZQ8XW2ABCDEFGHJKMNP",
+    "name": "Mohamed",
+    "client": null,
+    "token_id": null
+  },
+  "idempotency_key": "scan-3f1d1b2c-0000-4000-8000-000000000001",
+  "ttl_seconds": 900,
+  "image_key": "scanner",
+  "profile": "small",
+  "files": {
+    "main.tf": "resource \"null_resource\" \"scan\" {}\n"
+  },
+  "commands": [
+    {
+      "id": "fmt",
+      "argv": ["tofu", "fmt", "-check", "-recursive"],
+      "cwd": "",
+      "env": [],
+      "timeout_seconds": 120
+    }
+  ],
+  "execution_task_queue": "octopoda-execution"
+}

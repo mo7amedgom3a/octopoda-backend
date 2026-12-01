@@ -1,8 +1,8 @@
 """Pydantic schemas for the canvas document and the inspector form."""
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 
@@ -33,14 +33,25 @@ class ColorOut(ApiModel):
     text: str | None = None
 
 
+class PaddingOut(ApiModel):
+    top: float = 48
+    right: float = 24
+    bottom: float = 24
+    left: float = 24
+
+
 class UiLayoutOut(ApiModel):
     auto_margin: bool = True
     auto_padding: bool = True
+    margin: float = 24
+    padding: PaddingOut = Field(default_factory=PaddingOut)
+    source: Literal["auto", "stored", "catalog"] = "stored"
 
 
 class UiOut(ApiModel):
     edges: EdgesOut
     position: PointOut
+    absolute_position: PointOut | None = None
     size: SizeOut
     color: ColorOut | None = None
     layout: UiLayoutOut
@@ -80,13 +91,26 @@ class ConnectionOut(ApiModel):
     label: str
 
 
+class ViewDiagnosticOut(ApiModel):
+    code: str
+    level: str
+    message: str
+    component_id: str | None = None
+
+
 class ViewOut(ApiModel):
+    schema_version: str = "2026-11-30"
     architecture_id: str
     view_id: str
     revision: int
+    layout_mode: Literal["auto", "stored"] = "auto"
+    layout_revision: int = 0
+    layout_hash: str | None = None
+    bounds: dict[str, float] = Field(default_factory=dict)
     components: list[DynamicComponentOut]
     connections: list[ConnectionOut]
     viewport: dict[str, Any]
+    diagnostics: list[ViewDiagnosticOut] = Field(default_factory=list)
 
 
 class FormSchemaOut(ApiModel):

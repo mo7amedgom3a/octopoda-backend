@@ -1,0 +1,317 @@
+"""Agent sessions: start, send a message (starts a run), transcript, cancel, agent catalog.
+
+The API commits; these methods only flush. ``send_message`` returns a ``RunTicket`` the route
+hands to the runner after commit, so the background run always sees its own rows.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db import idempotency as keys
+from app.core.errors import ConflictError, ForbiddenError, NotFoundError, OctopodaError
+from app.core.ids import IdPrefix, decode, encode
+from app.modules.agents.application.runner import RunTicket, request_cancel
+from app.modules.agents.application.tools import TOOL_SPECS
+from app.modules.agents.domain.entities import AgentMessage, AgentRun, AgentSession, ToolCall
+from app.modules.agents.domain.redaction import redact
+from app.modules.agents.domain.repositories import (
+    AgentMessageRepository,
+    AgentRunRepository,
+    AgentSessionRepository,
+    ToolCallRepository,
+)
+from app.modules.agents.domain.value_objects import AgentKind, AgentRunStatus, MessageRole, SessionStatus
+from app.modules.agents.ports.outbound import AgentRequest, AgentRuntime, AgentSpec, ToolSpec
+from app.shared.authz import ActorContext, Role, Scope, role_at_least
+from app.shared.clock import utcnow
+
+ERROR_FORBIDDEN = "OCTO_AGENT_403_FORBIDDEN"
+ERROR_NOT_FOUND = "OCTO_AGENT_404_NOT_FOUND"
+ERROR_BUSY = "OCTO_AGENT_409_RUN_ACTIVE"
+ERROR_IDEMPOTENCY = "OCTO_AGENT_409_IDEMPOTENCY_MISMATCH"
+ERROR_INPUT = "OCTO_AGENT_422_INPUT"
+MAX_TEXT = 8_000
+HISTORY_TURNS = 12
+TRANSCRIPT_LIMIT = 200
+RUNS_LIMIT = 20
+
+
+class AgentInputError(OctopodaError):
+    status_code = 422
+    code = ERROR_INPUT
+
+
+@dataclass(frozen=True, slots=True)
+class ArchitectureScope:
+    org_id: UUID
+    project_id: UUID
+    architecture_id: UUID
+    slug: str
+
+
+@dataclass(frozen=True, slots=True)
+class SessionView:
+    session: AgentSession
+    messages: tuple[AgentMessage, ...]
+    runs: tuple[AgentRun, ...]
+    tool_calls: tuple[ToolCall, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RunView:
+    run: AgentRun
+    tool_calls: tuple[ToolCall, ...]
+
+
+def require_use(actor: ActorContext) -> None:
+    """Talking to an agent can end in a proposal, so it needs what proposing needs."""
+    _require(actor, Role.ENGINEER, Scope.ARCH_PROPOSE, "use the agents")
+
+
+def require_read(actor: ActorContext) -> None:
+    _require(actor, Role.VIEWER, Scope.ARCH_READ, "read agent sessions")
+
+
+def _require(actor: ActorContext, minimum: Role, scope: Scope, action: str) -> None:
+    if actor.role is not None:
+        if not role_at_least(actor.role, minimum):
+            raise ForbiddenError(f"You need the {minimum.value} role to {action}", code=ERROR_FORBIDDEN)
+        return
+    if not actor.has_scope(scope):
+        raise ForbiddenError(f"This token needs the {scope.value} scope to {action}", code=ERROR_FORBIDDEN)
+
+
+def _visible(actor: ActorContext, project_id: UUID, what: str) -> None:
+    if actor.project_ids is not None and project_id not in actor.project_ids:
+        raise NotFoundError(f"{what} not found", code=ERROR_NOT_FOUND)
+
+
+class AgentService:
+    def __init__(
+        self,
+        db: AsyncSession,
+        *,
+        sessions: AgentSessionRepository,
+        messages: AgentMessageRepository,
+        runs: AgentRunRepository,
+        tool_calls: ToolCallRepository,
+        runtime: AgentRuntime,
+        stale_after_seconds: float = 180.0,
+    ) -> None:
+        self._stale_after = timedelta(seconds=stale_after_seconds)
+        self._db = db
+        self._sessions = sessions
+        self._messages = messages
+        self._runs = runs
+        self._tool_calls = tool_calls
+        self._runtime = runtime
+
+    # -- catalog ----------------------------------------------------------------------------------
+
+    def catalog(self) -> tuple[str, str, tuple[AgentSpec, ...], tuple[ToolSpec, ...]]:
+        return self._runtime.name, self._runtime.model, self._runtime.agents(), TOOL_SPECS
+
+    # -- sessions ---------------------------------------------------------------------------------
+
+    async def start_session(
+        self,
+        actor: ActorContext,
+        scope: ArchitectureScope,
+        *,
+        client: str = "studio",
+        title: str | None = None,
+    ) -> AgentSession:
+        require_use(actor)
+        _visible(actor, scope.project_id, "Project")
+        agent_session = AgentSession(
+            org_id=scope.org_id,
+            project_id=scope.project_id,
+            architecture_id=scope.architecture_id,
+            user_id=_user_id(actor),
+            client=client[:64],
+            state={"title": (title or "").strip()[:200] or None, "architecture": scope.slug},
+        )
+        await self._sessions.insert(agent_session)
+        return agent_session
+
+    async def load_session(self, session_id: UUID) -> AgentSession | None:
+        """Tenancy-free lookup for the composition root."""
+        return await self._sessions.get(session_id)
+
+    async def load_run(self, run_id: UUID) -> AgentRun | None:
+        return await self._runs.get(run_id)
+
+    async def view(self, actor: ActorContext, agent_session: AgentSession) -> SessionView:
+        require_read(actor)
+        _visible(actor, agent_session.project_id, "Session")
+        runs = await self._runs.list_for_session(agent_session.id, limit=RUNS_LIMIT)
+        return SessionView(
+            session=agent_session,
+            messages=tuple(await self._messages.list_for_session(agent_session.id, limit=TRANSCRIPT_LIMIT)),
+            runs=tuple(runs),
+            tool_calls=tuple(await self._tool_calls.list_for_runs([run.id for run in runs])),
+        )
+
+    async def run_view(self, actor: ActorContext, agent_session: AgentSession, run: AgentRun) -> RunView:
+        require_read(actor)
+        _visible(actor, agent_session.project_id, "Run")
+        return RunView(run=run, tool_calls=tuple(await self._tool_calls.list_for_runs([run.id])))
+
+    # -- messages / runs ----------------------------------------------------------------------------
+
+    async def send_message(
+        self,
+        actor: ActorContext,
+        agent_session: AgentSession,
+        *,
+        text: str,
+        agent: str | None,
+        context: dict[str, Any] | None,
+        idempotency_key: str,
+    ) -> tuple[AgentRun, RunTicket | None]:
+        """Append the user turn and open a run. ``ticket`` is ``None`` on an idempotent replay."""
+        require_use(actor)
+        _visible(actor, agent_session.project_id, "Session")
+        text = text.strip()
+        if not text or len(text) > MAX_TEXT:
+            raise AgentInputError(f"text must be 1..{MAX_TEXT} characters")
+        kind = _agent(agent)
+        if agent_session.status == SessionStatus.CLOSED:
+            raise ConflictError("This session is closed", code=ERROR_BUSY)
+        clean_context = _context(context)
+        scope = f"POST /v1/agent/sessions/{agent_session.id}/messages"
+        request_hash = hashlib.sha256(
+            json.dumps([text, kind, clean_context], sort_keys=True, default=str).encode()
+        ).hexdigest()
+        stored = await keys.get_response(
+            self._db, org_id=agent_session.org_id, scope=scope, key=idempotency_key
+        )
+        if stored is not None:
+            if stored.request_hash != request_hash:
+                raise ConflictError(
+                    "This Idempotency-Key was used for a different message", code=ERROR_IDEMPOTENCY
+                )
+            replayed = await self._runs.get(
+                decode(str((stored.response or {}).get("runId")), IdPrefix.AGENT_RUN)
+            )
+            if replayed is not None:
+                return replayed, None
+        active = await self._runs.active_for_session(agent_session.id)
+        if active is not None and utcnow() - active.started_at > self._stale_after:
+            # The process that ran it is gone (restart/crash): close it visibly and move on.
+            active.status = AgentRunStatus.FAILED
+            active.error = {"code": "OCTO_AGENT_504_STALE", "message": "The run stopped without finishing"}
+            active.finished_at = utcnow()
+            await self._runs.update(active)
+        elif active is not None:
+            raise ConflictError("A run is already in progress in this session", code=ERROR_BUSY)
+
+        history = await self._messages.list_for_session(agent_session.id, limit=HISTORY_TURNS)
+        await self._messages.append(
+            AgentMessage(
+                org_id=agent_session.org_id,
+                session_id=agent_session.id,
+                seq=0,
+                role=MessageRole.USER,
+                content=redact({"text": text, "agent": kind, "context": clean_context}),
+            )
+        )
+        run = AgentRun(
+            org_id=agent_session.org_id,
+            session_id=agent_session.id,
+            agent=kind,
+            model=self._runtime.model,
+            status=AgentRunStatus.RUNNING,
+        )
+        await self._runs.insert(run)
+        await keys.store_response(
+            self._db,
+            org_id=agent_session.org_id,
+            scope=scope,
+            key=idempotency_key,
+            request_hash=request_hash,
+            response={"runId": encode(IdPrefix.AGENT_RUN, run.id)},
+        )
+        agent_session.updated_at = utcnow()
+        await self._sessions.update(agent_session)
+        ticket = RunTicket(
+            run_id=run.id,
+            requested_by=actor,
+            request=AgentRequest(
+                agent=kind,
+                text=text,
+                architecture=str(agent_session.state.get("architecture") or "architecture"),
+                history=tuple(
+                    {
+                        "role": message.role.value,
+                        "text": str(message.content.get("text", "")),
+                        "agent": message.content.get("agent"),
+                    }
+                    for message in history
+                ),
+                context=clean_context,
+            ),
+        )
+        return run, ticket
+
+    async def cancel(self, actor: ActorContext, agent_session: AgentSession, run: AgentRun) -> AgentRun:
+        require_use(actor)
+        _visible(actor, agent_session.project_id, "Run")
+        if run.status != AgentRunStatus.RUNNING:
+            return run
+        run.status = AgentRunStatus.CANCELLED
+        run.finished_at = utcnow()
+        await self._runs.update(run)
+        request_cancel(run.id)
+        return run
+
+
+def _agent(value: str | None) -> str:
+    if value is None:
+        return AgentKind.CHAT.value
+    try:
+        return AgentKind(value).value
+    except ValueError as exc:
+        raise AgentInputError(
+            f"Unknown agent {value!r}", details={"agents": [kind.value for kind in AgentKind]}
+        ) from exc
+
+
+def _context(context: dict[str, Any] | None) -> dict[str, Any]:
+    """Only known keys survive: ``proposalId`` (public ``prp_…``) for the reviewer."""
+    if not context:
+        return {}
+    clean: dict[str, Any] = {}
+    proposal = context.get("proposalId")
+    if isinstance(proposal, str):
+        try:
+            clean["proposalId"] = str(decode(proposal, IdPrefix.PROPOSAL))
+        except ValueError as exc:
+            raise AgentInputError("context.proposalId must be a proposal id (prp_…)") from exc
+    return clean
+
+
+def _user_id(actor: ActorContext) -> UUID | None:
+    try:
+        return decode(actor.actor.id, IdPrefix.USER)
+    except ValueError:
+        return None
+
+
+__all__ = [
+    "AgentInputError",
+    "AgentService",
+    "ArchitectureScope",
+    "RunView",
+    "SessionView",
+    "require_read",
+    "require_use",
+]

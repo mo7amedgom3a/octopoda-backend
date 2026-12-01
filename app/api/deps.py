@@ -29,6 +29,28 @@ from app.core.db.unit_of_work import get_write_session
 from app.core.errors import NotFoundError, UnauthorizedError
 from app.core.ids import IdPrefix, decode, encode
 from app.core.temporal.client import get_temporal_client
+from app.modules.agents.adapters.catalog_adapter import CatalogKindsBackend
+from app.modules.agents.adapters.dsl_adapter import DslToolBackend
+from app.modules.agents.adapters.evidence_adapter import EvidenceToolBackend
+from app.modules.agents.adapters.sync_adapter import SyncHealthBackend
+from app.modules.agents.adapters.warehouse_adapter import WarehouseGraphBackend
+from app.modules.agents.application.runner import AgentRunner, RunStores
+from app.modules.agents.application.sessions import ERROR_NOT_FOUND as AGENT_NOT_FOUND
+from app.modules.agents.application.sessions import AgentService
+from app.modules.agents.application.tool_gateway import ToolGateway
+from app.modules.agents.domain.entities import AgentRun, AgentSession
+from app.modules.agents.infrastructure.repositories import (
+    SqlAgentMessageRepository,
+    SqlAgentRunRepository,
+    SqlAgentSessionRepository,
+    SqlToolCallRepository,
+)
+from app.modules.agents.mock.knowledge import StaticKnowledge
+from app.modules.agents.mock.runtime import MockRuntime
+from app.modules.agents.ports.inbound import AgentToolsPort
+from app.modules.agents.ports.outbound import AgentRuntime, ToolBackends
+from app.modules.audit.application.services import AuditService
+from app.modules.audit.infrastructure.repositories import SqlAuditRepository
 from app.modules.catalog.application.queries import KindQueries
 from app.modules.catalog.infrastructure.repositories import SqlKindRepository
 from app.modules.catalog.ports.inbound import CatalogPort
@@ -37,8 +59,50 @@ from app.modules.cost.application.ingest.service import PricingIngestService
 from app.modules.cost.application.services import CostService
 from app.modules.cost.infrastructure.repositories import SqlSkuRepository
 from app.modules.cost.ports.outbound import PriceListSource
+from app.modules.dsl.adapters.catalog_adapter import CatalogKindsAdapter
+from app.modules.dsl.adapters.versions_adapter import DslGraphs, VersionsDslAdapter
+from app.modules.dsl.adapters.warehouse_adapter import WarehouseDslAdapter
+from app.modules.dsl.application.services import DslService
+from app.modules.dsl.ports.inbound import DslPort
+from app.modules.evidence.adapters.cost_adapter import CostPricer
+from app.modules.evidence.adapters.projects_adapter import ProjectsArchitectureReader
+from app.modules.evidence.adapters.terraform_adapter import TerraformRenderer
+from app.modules.evidence.adapters.versions_adapter import (
+    VersionsGraphAdapter,
+    VersionsHeadAdapter,
+    VersionsRefAdapter,
+)
+from app.modules.evidence.adapters.warehouse_adapter import WarehouseFixProposer
+from app.modules.evidence.adapters.warehouse_graph_adapter import WarehouseProposalGraphSource
+from app.modules.evidence.application.auto_scan import AutoScanSettings, AutoScanSweeper
+from app.modules.evidence.application.auto_scan import run_loop as auto_scan_loop
+from app.modules.evidence.application.findings import FindingService
+from app.modules.evidence.application.impact import ProposalImpactService
+from app.modules.evidence.application.policy import ERROR_NOT_FOUND as EVIDENCE_NOT_FOUND
+from app.modules.evidence.application.runner import RunRunner
+from app.modules.evidence.application.scan import ScanPipeline
+from app.modules.evidence.application.scan_policy import ScanPolicyService
+from app.modules.evidence.application.services import ReadService, RunService, enqueue_run
+from app.modules.evidence.application.source_scan import SourceScanner
+from app.modules.evidence.domain.entities import Finding, FindingWaiver, Run
+from app.modules.evidence.infrastructure.artifacts import EvidenceArtifactStore
+from app.modules.evidence.infrastructure.repositories import (
+    SqlCostEstimateRepository,
+    SqlEvidenceRepository,
+    SqlEvidenceTargetRepository,
+    SqlFindingRepository,
+    SqlFindingWaiverRepository,
+    SqlRunRepository,
+    SqlRunStepRepository,
+    SqlScanPolicyRepository,
+    SqlVersionWatchRepository,
+)
+from app.modules.evidence.infrastructure.sandbox.local import LocalSandbox
+from app.modules.evidence.ports.inbound import EvidencePort, SourceScanPort
+from app.modules.evidence.ports.outbound import VersionGraphSource
 from app.modules.execution.application.dto import StatusUpdate
 from app.modules.execution.application.policy import ERROR_NOT_FOUND as EXECUTION_NOT_FOUND
+from app.modules.execution.application.sandbox import ScanWorkspaceService
 from app.modules.execution.application.services import StatusRecorder, WorkspaceService
 from app.modules.execution.domain.entities import Workspace
 from app.modules.execution.infrastructure.orchestrator import (
@@ -49,6 +113,20 @@ from app.modules.execution.infrastructure.repositories import (
     SqlTerminalTicketRepository,
     SqlWorkspaceRepository,
 )
+from app.modules.git_integration.adapters.evidence_adapter import (
+    EvidenceCostReader,
+    EvidenceEstimateReader,
+    EvidenceFindingsDeltaReader,
+    EvidenceRepoScanner,
+)
+from app.modules.git_integration.adapters.terraform_adapter import TerraformPlanImporter
+from app.modules.git_integration.adapters.versions_adapter import VersionsRangeReader
+from app.modules.git_integration.adapters.warehouse_adapter import WarehouseRepoGraphReader
+from app.modules.git_integration.application.range_comment import RangeCommentService
+from app.modules.git_integration.application.runner import RepoSyncRunner
+from app.modules.git_integration.application.services import GitService
+from app.modules.git_integration.infrastructure.mock_source import MockRepoSource
+from app.modules.git_integration.infrastructure.repositories import SqlGitStore
 from app.modules.identity.application import policy
 from app.modules.identity.application.services import IdentityService
 from app.modules.identity.infrastructure.repositories import (
@@ -60,6 +138,9 @@ from app.modules.identity.infrastructure.repositories import (
 from app.modules.layout.application.services import LayoutService
 from app.modules.layout.infrastructure.repositories import SqlLayoutRepository
 from app.modules.layout.ports.inbound import LayoutPort
+from app.modules.mcp.adapters.agents_adapter import AgentToolsProvider
+from app.modules.mcp.application.services import McpService, McpSettings
+from app.modules.mcp.ports.outbound import ArchitectureTarget as McpArchitectureTarget
 from app.modules.projects.application.policy import (
     ERROR_ARCHITECTURE_NOT_FOUND,
     ERROR_PROJECT_NOT_FOUND,
@@ -71,9 +152,13 @@ from app.modules.projects.infrastructure.repositories import (
     SqlProjectRepository,
 )
 from app.modules.projects.ports.inbound import ProjectsFacade
+from app.modules.sync.application.services import SyncService
+from app.modules.sync.infrastructure.repositories import SqlSyncRepository
+from app.modules.sync.ports.inbound import SyncPort
 from app.modules.terraform.adapters.catalog_adapter import CatalogKindAdapter
 from app.modules.terraform.adapters.versions_adapter import VersionsSnapshotAdapter
 from app.modules.terraform.adapters.warehouse_adapter import WarehouseAdapter
+from app.modules.terraform.application.ci_import import CiPlanImporter
 from app.modules.terraform.application.export_runner import ExportRunner
 from app.modules.terraform.application.exporter import TerraformExporter
 from app.modules.terraform.application.policy import ERROR_NOT_FOUND as TERRAFORM_NOT_FOUND
@@ -85,19 +170,28 @@ from app.modules.terraform.infrastructure.repositories import (
     SqlExportJobRepository,
     SqlImportJobRepository,
 )
-from app.modules.terraform.ports.inbound import TerraformPort
+from app.modules.terraform.ports.inbound import PlanImportPort, TerraformPort
 from app.modules.terraform.ports.outbound import VersionSnapshots
 from app.modules.ui_schema.adapters.catalog_adapter import CatalogKindReader
-from app.modules.ui_schema.adapters.layout_adapter import LayoutReaderAdapter
+from app.modules.ui_schema.adapters.changeset_adapter import WarehouseChangeSubmitter
+from app.modules.ui_schema.adapters.evidence_adapter import EvidenceBadgeReader
+from app.modules.ui_schema.adapters.layout_adapter import LayoutReaderAdapter, LayoutWriterAdapter
 from app.modules.ui_schema.adapters.warehouse_adapter import WarehouseGraphReader
+from app.modules.ui_schema.application.actions import ActionService
 from app.modules.ui_schema.application.services import ViewService
 from app.modules.versions.adapters.warehouse_adapter import WarehouseReaderAdapter
 from app.modules.versions.application.services import VersionRecorder, VersionsService
 from app.modules.versions.infrastructure.repositories import SqlVersionRepository
-from app.modules.versions.ports.inbound import VersionsPort as VersionsInbound
+from app.modules.versions.ports.inbound import (
+    VersionSnapshots as VersionsSnapshotPort,
+)
+from app.modules.versions.ports.inbound import (
+    VersionsPort as VersionsInbound,
+)
 from app.modules.warehouse.adapters.catalog_adapter import CatalogKindLookupAdapter
 from app.modules.warehouse.adapters.projects_adapter import ProjectsScopeAdapter
 from app.modules.warehouse.adapters.versions_adapter import VersionsRecorder
+from app.modules.warehouse.application.change_set_facade import ChangeSetFacade
 from app.modules.warehouse.application.queries import WarehouseQueries
 from app.modules.warehouse.application.services import ChangeSetService
 from app.modules.warehouse.application.validation import ChangeSetValidator
@@ -111,7 +205,9 @@ from app.modules.warehouse.infrastructure.repositories import (
     SqlProvenanceRepository,
 )
 from app.modules.warehouse.ports.inbound import WarehousePort
+from app.shared.audit import AuditTrail
 from app.shared.authz import ActorContext, Principal, Role
+from app.shared.clock import utcnow
 
 _bearer = HTTPBearer(
     auto_error=False, description="Development JWT (POST /v1/auth/dev-token) or an API token (oct_…)"
@@ -136,6 +232,56 @@ def get_catalog_port(
     return KindQueries(SqlKindRepository(session), settings.assets_cdn_base_url)
 
 
+# --- audit + sync (cross-cutting sinks) --------------------------------------------------------
+
+
+def build_audit_service(session: AsyncSession) -> AuditService:
+    """Appends share the caller's session: an audit failure fails the action (fail closed)."""
+    return AuditService(SqlAuditRepository(session))
+
+
+def get_audit_service(session: Annotated[AsyncSession, Depends(get_write_session)]) -> AuditService:
+    return build_audit_service(session)
+
+
+AuditServiceDep = Annotated[AuditService, Depends(get_audit_service)]
+
+
+def get_audit_port(service: AuditServiceDep) -> AuditTrail:
+    """``AuditPort`` for agents/mcp (``app.modules.audit.ports.inbound``)."""
+    return service
+
+
+AuditPortDep = Annotated[AuditTrail, Depends(get_audit_port)]
+
+
+def build_audit_port(session: AsyncSession) -> AuditTrail:
+    return build_audit_service(session)
+
+
+def build_sync_service(session: AsyncSession) -> SyncService:
+    return SyncService(SqlSyncRepository(session))
+
+
+def get_sync_service(session: Annotated[AsyncSession, Depends(get_write_session)]) -> SyncService:
+    return build_sync_service(session)
+
+
+SyncServiceDep = Annotated[SyncService, Depends(get_sync_service)]
+
+
+def get_sync_port(service: SyncServiceDep) -> SyncPort:
+    """``SyncPort`` for agents/mcp: report attempts, read project Sync Health."""
+    return service
+
+
+SyncPortDep = Annotated[SyncPort, Depends(get_sync_port)]
+
+
+def build_sync_port(session: AsyncSession) -> SyncPort:
+    return build_sync_service(session)
+
+
 # --- identity --------------------------------------------------------------------------------
 
 
@@ -150,6 +296,7 @@ def get_identity_service(
         users=SqlUserRepository(session),
         memberships=SqlMembershipRepository(session),
         tokens=SqlTokenRepository(session),
+        audit=build_audit_service(session),
     )
 
 
@@ -359,6 +506,8 @@ def get_warehouse_service(
         conflicts=SqlConflictRepository(session),
         validator=validator,
         versions=VersionsRecorder(versions),
+        audit=build_audit_service(session),
+        sync=build_sync_service(session),
     )
 
 
@@ -378,6 +527,7 @@ def get_warehouse_port(
         service,
         ProjectsScopeAdapter(projects),
         SqlProposalRepository(session),
+        SqlChangeSetRepository(session),
     )
 
 
@@ -463,15 +613,58 @@ def get_view_service(
     warehouse: WarehousePortDep,
     catalog: Annotated[CatalogPort, Depends(get_catalog_port)],
     layouts: LayoutPortDep,
+    settings: AppSettings,
 ) -> ViewService:
     return ViewService(
         WarehouseGraphReader(warehouse),
         CatalogKindReader(catalog),
         LayoutReaderAdapter(layouts),
+        auto_layout=settings.ui_auto_layout_enabled,
+        max_nodes=settings.ui_layout_max_nodes,
+        max_depth=settings.ui_layout_max_depth,
     )
 
 
 ViewServiceDep = Annotated[ViewService, Depends(get_view_service)]
+
+
+# --- dsl ---------------------------------------------------------------------------------------
+
+
+def _dsl_service(catalog: CatalogPort, warehouse: WarehousePort, versions: VersionsService) -> DslService:
+    head = WarehouseDslAdapter(warehouse)
+    return DslService(
+        CatalogKindsAdapter(catalog),
+        DslGraphs(head, VersionsDslAdapter(versions)),
+        head,
+    )
+
+
+def get_dsl_service(
+    catalog: Annotated[CatalogPort, Depends(get_catalog_port)],
+    warehouse: WarehousePortDep,
+    versions: VersionsServiceDep,
+) -> DslService:
+    """Stateless ``.octo`` parse/compile/print over catalog, warehouse and versions ports."""
+    return _dsl_service(catalog, warehouse, versions)
+
+
+DslServiceDep = Annotated[DslService, Depends(get_dsl_service)]
+
+
+def get_dsl_port(service: DslServiceDep) -> DslPort:
+    """The DSL's inbound port for agents/mcp (the service implements it structurally)."""
+    return service
+
+
+DslPortDep = Annotated[DslPort, Depends(get_dsl_port)]
+
+
+def build_dsl_port(session: AsyncSession, settings: Settings) -> DslPort:
+    """The DSL port wired without FastAPI, for callers that own a session (agent workers)."""
+    warehouse = build_warehouse_port(session, settings)
+    versions = VersionsService(SqlVersionRepository(session), WarehouseReaderAdapter(warehouse))
+    return _dsl_service(build_catalog_port(session, settings), warehouse, versions)
 
 
 @dataclass(frozen=True, slots=True)
@@ -568,6 +761,8 @@ def build_warehouse_port(session: AsyncSession, settings: Settings) -> Warehouse
         conflicts=SqlConflictRepository(session),
         validator=validator,
         versions=VersionsRecorder(VersionRecorder(SqlVersionRepository(session))),
+        audit=build_audit_service(session),
+        sync=build_sync_service(session),
     )
     return WarehouseQueries(
         SqlGraphRepository(session),
@@ -575,6 +770,7 @@ def build_warehouse_port(session: AsyncSession, settings: Settings) -> Warehouse
         service,
         ProjectsScopeAdapter(projects),
         SqlProposalRepository(session),
+        SqlChangeSetRepository(session),
     )
 
 
@@ -599,6 +795,17 @@ def build_import_runner(settings: Settings) -> ImportRunner:
         warehouse=lambda session: build_warehouse_adapter(session, settings),
         jobs=SqlImportJobRepository,
         artifacts=ArtifactStoreAdapter(settings),
+        sync=build_sync_port,
+        audit=build_audit_port,
+    )
+
+
+def build_plan_importer(settings: Settings) -> PlanImportPort:
+    """Synchronous CI/repository plan import (the git sync job is already in the background)."""
+    return CiPlanImporter(
+        runner=build_import_runner(settings),
+        jobs=SqlImportJobRepository,
+        warehouse=lambda session: build_warehouse_adapter(session, settings),
     )
 
 
@@ -619,6 +826,7 @@ def get_import_service(
         artifacts=ArtifactStoreAdapter(settings),
         settings=settings,
         warehouse=warehouse,
+        audit=build_audit_service(session),
     )
 
 
@@ -688,6 +896,7 @@ def build_export_runner(settings: Settings) -> ExportRunner:
         jobs=SqlExportJobRepository,
         artifacts=ArtifactStoreAdapter(settings),
         settings=settings,
+        sync=build_sync_port,
     )
 
 
@@ -708,6 +917,8 @@ def get_export_service(
         artifacts=ArtifactStoreAdapter(settings),
         settings=settings,
         runner=runner,
+        audit=build_audit_service(session),
+        sync=build_sync_service(session),
     )
 
 
@@ -799,9 +1010,570 @@ async def get_workspace_context(
 WorkspaceContext = Annotated[ResolvedWorkspace, Depends(get_workspace_context)]
 
 
+def build_scan_workspace_service(session: AsyncSession, settings: Settings) -> ScanWorkspaceService:
+    """The workflow activity that creates an ephemeral scan workspace (own session/commit)."""
+    return ScanWorkspaceService(SqlWorkspaceRepository(session), settings=settings)
+
+
 async def record_workspace_status(update: StatusUpdate) -> bool:
     """Lifecycle workflow status write, in its own short transaction (worker activity)."""
     async with session_scope() as session:
         changed = await StatusRecorder(SqlWorkspaceRepository(session)).apply(update)
         await session.commit()
         return changed
+
+
+# --- evidence ----------------------------------------------------------------------------------
+
+
+def build_version_snapshots(session: AsyncSession, settings: Settings) -> VersionsSnapshotPort:
+    """A version snapshot wired without FastAPI, for the scan runner and worker activities."""
+    warehouse = build_warehouse_port(session, settings)
+    return VersionsService(SqlVersionRepository(session), WarehouseReaderAdapter(warehouse))
+
+
+def build_terraform_port(session: AsyncSession, settings: Settings) -> TerraformPort:
+    """The render facade over a caller-owned session (evidence's scan pipeline)."""
+    return TerraformExporter(
+        VersionsSnapshotAdapter(build_version_snapshots(session, settings)),
+        CatalogKindAdapter(build_catalog_port(session, settings)),
+    )
+
+
+def build_projects_facade(session: AsyncSession) -> ProjectsFacade:
+    return ProjectsService(
+        session,
+        projects=SqlProjectRepository(session),
+        architectures=SqlArchitectureRepository(session),
+    )
+
+
+def build_scan_pipeline(session: AsyncSession, settings: Settings) -> ScanPipeline:
+    """One pipeline over a caller-owned session (the in-process runner and Temporal activities)."""
+    return ScanPipeline(
+        session,
+        runs=SqlRunRepository(session),
+        steps=SqlRunStepRepository(session),
+        evidence=SqlEvidenceRepository(session),
+        targets=SqlEvidenceTargetRepository(session),
+        findings=SqlFindingRepository(session),
+        costs=SqlCostEstimateRepository(session),
+        renderer=TerraformRenderer(build_terraform_port(session, settings)),
+        versions=VersionsGraphAdapter(build_version_snapshots(session, settings)),
+        pricer=CostPricer(build_cost_service(session, settings)),
+        architectures=ProjectsArchitectureReader(build_projects_facade(session)),
+        sandbox_backend=settings.evidence_sandbox_backend,
+        sync=build_sync_service(session),
+        checkov_timeout=settings.evidence_scan_timeout_seconds,
+        opa_policy_dir=settings.evidence_opa_policy_dir,
+        artifacts=EvidenceArtifactStore(settings),
+    )
+
+
+def build_run_runner(settings: Settings) -> RunRunner:
+    return RunRunner(
+        pipeline=lambda session: build_scan_pipeline(session, settings),
+        sandbox=LocalSandbox(max_output_bytes=settings.evidence_max_tool_output_bytes),
+    )
+
+
+def build_source_scanner(settings: Settings) -> SourceScanPort:
+    """Repository scans (Git sync): scanners + credential-free plan in one local sandbox pass."""
+    return SourceScanner(
+        pipeline=lambda session: build_scan_pipeline(session, settings),
+        sandbox=LocalSandbox(max_output_bytes=settings.evidence_max_tool_output_bytes),
+        backend="local",
+        plugin_dir=settings.terraform_plugin_dir,
+        checkov_timeout=settings.evidence_scan_timeout_seconds,
+        opa_policy_dir=settings.evidence_opa_policy_dir,
+    )
+
+
+def build_run_service(session: AsyncSession, settings: Settings) -> RunService:
+    """The run service over a caller-owned session (the auto-scan sweeper)."""
+    return RunService(
+        session,
+        runs=SqlRunRepository(session),
+        versions=VersionsGraphAdapter(build_version_snapshots(session, settings)),
+        runner=build_run_runner(settings),
+        settings=settings,
+        audit=build_audit_service(session),
+        sync=build_sync_service(session),
+    )
+
+
+def build_auto_scan_sweeper(session: AsyncSession, settings: Settings) -> AutoScanSweeper:
+    return AutoScanSweeper(
+        heads=VersionsHeadAdapter(
+            VersionsService(
+                SqlVersionRepository(session), WarehouseReaderAdapter(build_warehouse_port(session, settings))
+            )
+        ),
+        policies=SqlScanPolicyRepository(session),
+        watches=SqlVersionWatchRepository(session),
+        runs=SqlRunRepository(session),
+        findings=SqlFindingRepository(session),
+        starter=build_run_service(session, settings),
+        settings=AutoScanSettings(
+            quiet_seconds=settings.evidence_auto_scan_quiet_seconds,
+            lookback_hours=settings.evidence_auto_scan_lookback_hours,
+            max_starts=settings.evidence_auto_scan_max_starts,
+        ),
+    )
+
+
+async def run_auto_scan(settings: Settings) -> None:
+    """Lifespan task: sweep quiet version heads, mark orphans, start opted-in scans."""
+    runner = build_run_runner(settings)
+
+    async def enqueue(run: Run) -> None:
+        await enqueue_run(run, settings=settings, runner=runner)
+
+    await auto_scan_loop(
+        session_scope,
+        lambda session: build_auto_scan_sweeper(session, settings),
+        enqueue,
+        interval=settings.evidence_auto_scan_interval_seconds,
+    )
+
+
+def get_scan_policy_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+) -> ScanPolicyService:
+    return ScanPolicyService(SqlScanPolicyRepository(session), audit=build_audit_service(session))
+
+
+ScanPolicyServiceDep = Annotated[ScanPolicyService, Depends(get_scan_policy_service)]
+
+
+def get_run_runner(settings: AppSettings) -> RunRunner:
+    return build_run_runner(settings)
+
+
+RunRunnerDep = Annotated[RunRunner, Depends(get_run_runner)]
+
+
+def get_evidence_versions(
+    session: Annotated[AsyncSession, Depends(get_write_session)], settings: AppSettings
+) -> VersionGraphSource:
+    """The version graph evidence prices and maps, over the request's session."""
+    return VersionsGraphAdapter(build_version_snapshots(session, settings))
+
+
+EvidenceVersionsDep = Annotated[VersionGraphSource, Depends(get_evidence_versions)]
+
+
+def get_run_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    versions: EvidenceVersionsDep,
+    runner: RunRunnerDep,
+    settings: AppSettings,
+) -> RunService:
+    return RunService(
+        session,
+        runs=SqlRunRepository(session),
+        versions=versions,
+        runner=runner,
+        settings=settings,
+        audit=build_audit_service(session),
+        sync=build_sync_service(session),
+    )
+
+
+RunServiceDep = Annotated[RunService, Depends(get_run_service)]
+
+
+def get_read_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    projects: Annotated[ProjectsFacade, Depends(get_projects_facade)],
+    settings: AppSettings,
+    warehouse: WarehousePortDep,
+) -> ReadService:
+    return ReadService(
+        runs=SqlRunRepository(session),
+        steps=SqlRunStepRepository(session),
+        findings=SqlFindingRepository(session),
+        waivers=SqlFindingWaiverRepository(session),
+        costs=SqlCostEstimateRepository(session),
+        architectures=ProjectsArchitectureReader(projects),
+        artifacts=EvidenceArtifactStore(settings),
+        versions=VersionsRefAdapter(
+            VersionsService(SqlVersionRepository(session), WarehouseReaderAdapter(warehouse))
+        ),
+    )
+
+
+ReadServiceDep = Annotated[ReadService, Depends(get_read_service)]
+
+
+def get_evidence_port(read: ReadServiceDep) -> EvidencePort:
+    """The facade agents/MCP will import; the read service already implements it."""
+    return read
+
+
+EvidencePortDep = Annotated[EvidencePort, Depends(get_evidence_port)]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedRun:
+    """``{run}`` plus the caller, resolved against that run's organization."""
+
+    actor: ActorContext
+    run: Run
+
+
+async def get_run_context(
+    run: Annotated[str, Path(min_length=1, max_length=64, description="Run public id (run_…)")],
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+) -> ResolvedRun:
+    """Load the run unscoped, then prove the caller may see its org (404 either way)."""
+    run_id = _decode_or_404(run, IdPrefix.RUN, EVIDENCE_NOT_FOUND, "Run")
+    found = await SqlRunRepository(session).get(run_id)
+    if found is None:
+        raise NotFoundError("Run not found", code=EVIDENCE_NOT_FOUND)
+    actor = await _resolve_org_actor(
+        identity, principal, found.org_id, error_code=EVIDENCE_NOT_FOUND, what="Run"
+    )
+    return ResolvedRun(actor=actor, run=found)
+
+
+RunContext = Annotated[ResolvedRun, Depends(get_run_context)]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedFinding:
+    """``{finding}`` plus its active waiver, resolved against the finding's organization."""
+
+    actor: ActorContext
+    finding: Finding
+    waiver: FindingWaiver | None
+
+
+async def get_finding_context(
+    finding: Annotated[str, Path(min_length=1, max_length=64, description="Finding public id (fnd_…)")],
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+) -> ResolvedFinding:
+    finding_uuid = _decode_or_404(finding, IdPrefix.FINDING, EVIDENCE_NOT_FOUND, "Finding")
+    found = await SqlFindingRepository(session).get(finding_uuid)
+    if found is None:
+        raise NotFoundError("Finding not found", code=EVIDENCE_NOT_FOUND)
+    actor = await _resolve_org_actor(
+        identity, principal, found.org_id, error_code=EVIDENCE_NOT_FOUND, what="Finding"
+    )
+    waiver = await SqlFindingWaiverRepository(session).active(found.org_id, found.fingerprint, at=utcnow())
+    return ResolvedFinding(actor=actor, finding=found, waiver=waiver)
+
+
+FindingContext = Annotated[ResolvedFinding, Depends(get_finding_context)]
+
+
+def get_finding_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    settings: AppSettings,
+) -> FindingService:
+    return FindingService(
+        session,
+        findings=SqlFindingRepository(session),
+        waivers=SqlFindingWaiverRepository(session),
+        proposer=WarehouseFixProposer(build_warehouse_port(session, settings)),
+        audit=build_audit_service(session),
+    )
+
+
+FindingServiceDep = Annotated[FindingService, Depends(get_finding_service)]
+
+
+def get_proposal_impact_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    settings: AppSettings,
+) -> ProposalImpactService:
+    return ProposalImpactService(
+        graphs=WarehouseProposalGraphSource(build_warehouse_port(session, settings)),
+        pricer=CostPricer(build_cost_service(session, settings)),
+        architectures=ProjectsArchitectureReader(build_projects_facade(session)),
+    )
+
+
+ProposalImpactServiceDep = Annotated[ProposalImpactService, Depends(get_proposal_impact_service)]
+
+
+# --- git integration (phase 1: mocked repository sources) --------------------------------------
+
+
+def build_proposal_impact_service(session: AsyncSession, settings: Settings) -> ProposalImpactService:
+    return ProposalImpactService(
+        graphs=WarehouseProposalGraphSource(build_warehouse_port(session, settings)),
+        pricer=CostPricer(build_cost_service(session, settings)),
+        architectures=ProjectsArchitectureReader(build_projects_facade(session)),
+    )
+
+
+def build_repo_sync_runner(settings: Settings) -> RepoSyncRunner:
+    """The sync job: mock source → evidence source scan (+plan) → terraform import → impact."""
+    return RepoSyncRunner(
+        source=MockRepoSource(),
+        scanner=EvidenceRepoScanner(build_source_scanner(settings)),
+        importer=TerraformPlanImporter(build_plan_importer(settings)),
+        store=SqlGitStore,
+        graphs=lambda session: WarehouseRepoGraphReader(build_warehouse_port(session, settings)),
+        costs=lambda session: EvidenceCostReader(build_proposal_impact_service(session, settings)),
+        sync=build_sync_port,
+        audit=build_audit_port,
+    )
+
+
+def get_repo_sync_runner(settings: AppSettings) -> RepoSyncRunner:
+    return build_repo_sync_runner(settings)
+
+
+def get_git_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    runner: Annotated[RepoSyncRunner, Depends(get_repo_sync_runner)],
+) -> GitService:
+    return GitService(
+        session,
+        SqlGitStore(session),
+        sources={"mock": MockRepoSource()},
+        runner=runner,
+        audit=build_audit_service(session),
+        sync=build_sync_service(session),
+    )
+
+
+GitServiceDep = Annotated[GitService, Depends(get_git_service)]
+
+
+def get_range_comment_service(
+    versions: VersionsServiceDep,
+    read: ReadServiceDep,
+) -> RangeCommentService:
+    """PR comment for a version range: versions (lookup + snapshots) and evidence (delta + cost)."""
+    return RangeCommentService(
+        VersionsRangeReader(versions, versions),
+        EvidenceFindingsDeltaReader(read),
+        EvidenceEstimateReader(read),
+    )
+
+
+RangeCommentServiceDep = Annotated[RangeCommentService, Depends(get_range_comment_service)]
+
+
+# --- ui_schema actions + component record ------------------------------------------------------
+
+
+def get_action_service(
+    warehouse: WarehousePortDep,
+    service: WarehouseServiceDep,
+    catalog: Annotated[CatalogPort, Depends(get_catalog_port)],
+    layouts: LayoutPortDep,
+    evidence: EvidencePortDep,
+) -> ActionService:
+    """Canvas writes go through the warehouse change-set pipeline (``ChangeSetFacade``), never
+    around it; positions go to the layout module."""
+    return ActionService(
+        WarehouseGraphReader(warehouse),
+        CatalogKindReader(catalog),
+        WarehouseChangeSubmitter(ChangeSetFacade(service)),
+        LayoutWriterAdapter(layouts),
+        EvidenceBadgeReader(evidence),
+    )
+
+
+ActionServiceDep = Annotated[ActionService, Depends(get_action_service)]
+
+
+# --- agents (mock runtime until LangGraph lands) -------------------------------------------------
+
+
+def build_agent_runtime(settings: Settings) -> AgentRuntime:
+    """The one place a runtime is chosen. Register the LangGraph runtime here when it exists."""
+    if settings.agents_runtime == "mock":
+        return MockRuntime()
+    raise ValueError(f"Unknown agents runtime {settings.agents_runtime!r}")  # pragma: no cover
+
+
+def build_evidence_port(session: AsyncSession, settings: Settings) -> ReadService:
+    """Evidence reads over a caller-owned session (the agent runner)."""
+    warehouse = build_warehouse_port(session, settings)
+    return ReadService(
+        runs=SqlRunRepository(session),
+        steps=SqlRunStepRepository(session),
+        findings=SqlFindingRepository(session),
+        waivers=SqlFindingWaiverRepository(session),
+        costs=SqlCostEstimateRepository(session),
+        architectures=ProjectsArchitectureReader(build_projects_facade(session)),
+        artifacts=None,
+        versions=VersionsRefAdapter(
+            VersionsService(SqlVersionRepository(session), WarehouseReaderAdapter(warehouse))
+        ),
+    )
+
+
+def build_agent_tool_backends(session: AsyncSession, settings: Settings) -> ToolBackends:
+    """Every tool backend over one session: shared by agent runs and the MCP server."""
+    return ToolBackends(
+        graph=WarehouseGraphBackend(build_warehouse_port(session, settings)),
+        catalog=CatalogKindsBackend(build_catalog_port(session, settings)),
+        dsl=DslToolBackend(build_dsl_port(session, settings)),
+        evidence=EvidenceToolBackend(
+            build_evidence_port(session, settings), build_proposal_impact_service(session, settings)
+        ),
+        knowledge=StaticKnowledge(),
+        sync=SyncHealthBackend(build_sync_port(session)),
+    )
+
+
+def build_agent_tools_port(session: AsyncSession, settings: Settings) -> AgentToolsPort:
+    """The agents' tool layer as a port (the MCP server's backend)."""
+    return ToolGateway(build_agent_tool_backends(session, settings), SqlToolCallRepository(session))
+
+
+def build_agent_stores(session: AsyncSession, settings: Settings) -> RunStores:
+    return RunStores(
+        sessions=SqlAgentSessionRepository(session),
+        messages=SqlAgentMessageRepository(session),
+        runs=SqlAgentRunRepository(session),
+        tool_calls=SqlToolCallRepository(session),
+        backends=build_agent_tool_backends(session, settings),
+        audit=build_audit_service(session),
+    )
+
+
+def build_agent_runner(settings: Settings) -> AgentRunner:
+    return AgentRunner(
+        runtime=build_agent_runtime(settings),
+        sessions=session_scope,
+        stores=lambda session: build_agent_stores(session, settings),
+        timeout_seconds=settings.agents_run_timeout_seconds,
+        step_delay_ms=settings.agents_step_delay_ms,
+    )
+
+
+def get_agent_runner(settings: AppSettings) -> AgentRunner:
+    return build_agent_runner(settings)
+
+
+AgentRunnerDep = Annotated[AgentRunner, Depends(get_agent_runner)]
+
+
+def get_agent_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)], settings: AppSettings
+) -> AgentService:
+    return AgentService(
+        session,
+        sessions=SqlAgentSessionRepository(session),
+        messages=SqlAgentMessageRepository(session),
+        runs=SqlAgentRunRepository(session),
+        tool_calls=SqlToolCallRepository(session),
+        runtime=build_agent_runtime(settings),
+        stale_after_seconds=settings.agents_run_timeout_seconds + 60,
+    )
+
+
+AgentServiceDep = Annotated[AgentService, Depends(get_agent_service)]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedAgentSession:
+    """``{session}`` plus the caller, resolved against the session's organization."""
+
+    actor: ActorContext
+    session: AgentSession
+
+
+async def get_agent_session_context(
+    session: Annotated[str, Path(min_length=1, max_length=64, description="Agent session id (ses_…)")],
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    service: AgentServiceDep,
+) -> ResolvedAgentSession:
+    session_id = _decode_or_404(session, IdPrefix.SESSION, AGENT_NOT_FOUND, "Session")
+    found = await service.load_session(session_id)
+    if found is None:
+        raise NotFoundError("Session not found", code=AGENT_NOT_FOUND)
+    actor = await _resolve_org_actor(
+        identity, principal, found.org_id, error_code=AGENT_NOT_FOUND, what="Session"
+    )
+    return ResolvedAgentSession(actor=actor, session=found)
+
+
+AgentSessionContext = Annotated[ResolvedAgentSession, Depends(get_agent_session_context)]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedAgentRun:
+    actor: ActorContext
+    session: AgentSession
+    run: AgentRun
+
+
+async def get_agent_run_context(
+    run: Annotated[str, Path(min_length=1, max_length=64, description="Agent run id (agr_…)")],
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    service: AgentServiceDep,
+) -> ResolvedAgentRun:
+    run_id = _decode_or_404(run, IdPrefix.AGENT_RUN, AGENT_NOT_FOUND, "Run")
+    found_run = await service.load_run(run_id)
+    found = await service.load_session(found_run.session_id) if found_run is not None else None
+    if found_run is None or found is None:
+        raise NotFoundError("Run not found", code=AGENT_NOT_FOUND)
+    actor = await _resolve_org_actor(
+        identity, principal, found.org_id, error_code=AGENT_NOT_FOUND, what="Run"
+    )
+    return ResolvedAgentRun(actor=actor, session=found, run=found_run)
+
+
+AgentRunContext = Annotated[ResolvedAgentRun, Depends(get_agent_run_context)]
+
+
+# --- mcp ---------------------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class _ArchitectureResolver:
+    """``arc_…`` → the caller's actor in that architecture's org (``None`` when not visible)."""
+
+    principal: Principal
+    identity: IdentityService
+    projects: ProjectsService
+
+    async def resolve(self, architecture: str) -> McpArchitectureTarget | None:
+        try:
+            resolved = await resolve_architecture_access(
+                self.principal, self.identity, self.projects, architecture
+            )
+        except NotFoundError:
+            return None
+        return McpArchitectureTarget(
+            actor=resolved.actor,
+            org_id=resolved.project.org_id,
+            project_id=resolved.project.id,
+            architecture_id=resolved.architecture.id,
+            slug=resolved.architecture.slug,
+        )
+
+
+def get_mcp_service(
+    session: Annotated[AsyncSession, Depends(get_write_session)],
+    settings: AppSettings,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    projects: ProjectsServiceDep,
+) -> McpService:
+    return McpService(
+        AgentToolsProvider(build_agent_tools_port(session, settings)),
+        _ArchitectureResolver(principal, identity, projects),
+        build_audit_service(session),
+        McpSettings(
+            disabled_tools=frozenset(settings.mcp_disabled_tools),
+            calls_per_minute=settings.mcp_calls_per_minute,
+        ),
+    )
+
+
+McpServiceDep = Annotated[McpService, Depends(get_mcp_service)]

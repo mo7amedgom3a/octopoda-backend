@@ -50,6 +50,7 @@ from app.modules.identity.domain.value_objects import (
     TokenKind,
     ToolPermissions,
 )
+from app.shared.audit import AuditAction, AuditEntry, AuditTrail, NullAuditTrail
 from app.shared.authz import ActorContext, Principal, scopes_for_role
 from app.shared.clock import utcnow
 from app.shared.slug import slugify as _slugify
@@ -94,6 +95,7 @@ class IdentityService:
         users: UserRepository,
         memberships: MembershipRepository,
         tokens: TokenRepository,
+        audit: AuditTrail | None = None,
     ) -> None:
         self._session = session
         self._settings = settings
@@ -101,6 +103,7 @@ class IdentityService:
         self._users = users
         self._memberships = memberships
         self._tokens = tokens
+        self._audit = audit or NullAuditTrail()
 
     # --- development bootstrap ---------------------------------------------------------------
 
@@ -363,6 +366,22 @@ class IdentityService:
             expires_at=expires_at,
         )
         await self._tokens.create(token)
+        await self._audit.record(
+            AuditEntry(
+                org_id=actor.org_id,
+                actor=actor.actor,
+                action=AuditAction.TOKEN_CREATED,
+                subject_type="token",
+                subject_id=encode(IdPrefix.TOKEN, token.id),
+                detail={
+                    "name": token.name,
+                    "kind": token.kind.value,
+                    "scopes": list(token.scopes),
+                    "projectIds": [encode(IdPrefix.PROJECT, pid) for pid in project_ids or []],
+                    "prefix": token.token_prefix,
+                },
+            )
+        )
         return IssuedToken(token=token, secret=parts.token)
 
     async def list_tokens(self, actor: ActorContext) -> list[ApiToken]:
@@ -371,7 +390,17 @@ class IdentityService:
 
     async def revoke_token(self, actor: ActorContext, token_id: UUID) -> None:
         require_role(actor, Role.ADMIN)
-        await self._tokens.revoke(actor.org_id, token_id, utcnow())
+        if not await self._tokens.revoke(actor.org_id, token_id, utcnow()):
+            return  # unknown, cross-tenant or already revoked: nothing happened, nothing to audit
+        await self._audit.record(
+            AuditEntry(
+                org_id=actor.org_id,
+                actor=actor.actor,
+                action=AuditAction.TOKEN_REVOKED,
+                subject_type="token",
+                subject_id=encode(IdPrefix.TOKEN, token_id),
+            )
+        )
 
 
 def _require_dev(settings: Settings) -> None:

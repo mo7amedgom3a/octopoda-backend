@@ -60,6 +60,7 @@ class AdapterManifest(Document):
 
     component: str
     display_name: str
+    description: str | None = None
     direction: Direction
     contract_version: str
     schema_version: str
@@ -73,9 +74,14 @@ class AdapterManifest(Document):
     health_check: str | None = None
     evidence_types: list[str] = []
     failure_behavior: FailureBehavior = FailureBehavior.RETRY_THEN_QUARANTINE
+    #: ``None`` = on demand (manual/event-driven): never ``stale`` by time, only by outcome.
+    expected_interval_seconds: int | None = None
+    #: A disabled adapter rejects attempts and is hidden from Sync Health.
+    enabled: bool = True
 
 
 class SyncCoverage(Document):
     supported: int = 0
     generic: int = 0
+    total: int = 0
     extra: dict[str, Any] = {}

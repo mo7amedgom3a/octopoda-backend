@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.deps import run_auto_scan
 from app.api.health import router as health_router
 from app.api.router import build_api_router
 from app.core.cache.redis import close_redis, get_redis, init_redis
@@ -33,16 +34,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.realtime_enabled
         else None
     )
+    auto_scan = (
+        asyncio.create_task(run_auto_scan(settings), name="evidence-auto-scan")
+        if settings.evidence_auto_scan_enabled
+        else None
+    )
     try:
         await connect_temporal(settings)
     except Exception as exc:  # noqa: BLE001 - API stays up; /ready reports Temporal as down
         log.warning("temporal.connect_failed", error=str(exc))
     log.info("app.started", environment=settings.environment)
     yield
-    if relay is not None:
-        relay.cancel()
-        with suppress(asyncio.CancelledError):
-            await relay
+    for task in (relay, auto_scan):
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
     await app.state.hub.close()
     await close_redis()
     await dispose_engine()

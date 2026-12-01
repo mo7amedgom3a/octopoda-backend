@@ -14,6 +14,7 @@ from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.core.ids import IdPrefix, decode
 from app.modules.execution.application.dto import StatusUpdate
 from app.modules.execution.application.services import (
+    ImageRejectedError,
     LimitError,
     StatusRecorder,
     UnavailableError,
@@ -66,7 +67,13 @@ class MemoryWorkspaces:
         return workspace
 
     async def list_for_project(
-        self, org_id: UUID, project_id: UUID, *, include_deleted: bool, limit: int
+        self,
+        org_id: UUID,
+        project_id: UUID,
+        *,
+        include_deleted: bool,
+        limit: int,
+        exclude_images=None,
     ) -> list[Workspace]:
         return [
             w
@@ -76,8 +83,13 @@ class MemoryWorkspaces:
             and (include_deleted or w.status != WorkspaceStatus.DELETED)
         ][:limit]
 
-    async def count_active(self, org_id: UUID) -> int:
-        return sum(1 for w in self.rows.values() if w.org_id == org_id and w.status in ACTIVE_STATUSES)
+    async def count_active(self, org_id: UUID, *, images=None, exclude_images=None) -> int:
+        active = [w for w in self.rows.values() if w.org_id == org_id and w.status in ACTIVE_STATUSES]
+        if images is not None:
+            active = [w for w in active if w.image_key in images]
+        if exclude_images is not None:
+            active = [w for w in active if w.image_key not in exclude_images]
+        return len(active)
 
 
 class MemoryTickets:
@@ -338,3 +350,9 @@ async def test_status_recorder_is_idempotent_and_ignores_illegal_updates() -> No
     stored = repo.rows[ws.id]
     assert stored.status == WorkspaceStatus.READY and stored.container_id == "octo-x"
     assert not await rec.apply(StatusUpdate(workspace_id=str(uuid4()), status="ready"))
+
+
+async def test_scanner_image_is_internal_to_evidence() -> None:
+    svc, _, _, _ = _service()
+    with pytest.raises(ImageRejectedError):
+        await _create(svc, _actor(), image_key=ImageKey.SCANNER)

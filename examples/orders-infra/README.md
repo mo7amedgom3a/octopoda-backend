@@ -16,3 +16,13 @@ terraform show -json tfplan > plan.json
 
 The state files and the binary plan are gitignored. Regenerate only when the stack changes, then
 re-run `make test` (the import tests read the file directly).
+
+## `orders.octo`
+
+The canonical `.octo` text of this import (what `GET /v1/architectures/{a}/dsl` returns after the
+import proposal is accepted). It is a golden file for the DSL printer: `tests/unit/test_dsl_printer.py`
+fails when it drifts. After an intentional printer, importer or catalog change, regenerate it with:
+
+```bash
+uv run python -m tests.unit.dsl_factories > examples/orders-infra/orders.octo
+```

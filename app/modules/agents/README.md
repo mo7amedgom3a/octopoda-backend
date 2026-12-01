@@ -1,7 +1,12 @@
 # `agents` module
 
-> **Status: scaffold.** Registered as the `agents` context. `graph/`, `tools.py` and
-> `workflows/` are docstring stubs. This README is the design contract.
+> **Status (1 Dec 2026): end-to-end on the mock runtime.** Sessions, messages (202), transcript,
+> runs, cancel, the agent catalog (`GET /v1/agents`), the recorded/streamed **tool layer**
+> (`application/tools.py`: 13 real tools, no apply), the runner (`application/runner.py`: outbox
+> `agent.*` events, audit, budgets/timeout) and a deterministic **`mock/` runtime** for A1–A6 + A8
+> are live. Request → planner → architect → reviewer → proposal → accept → version works today.
+> The LangGraph graphs replace `mock/` behind `ports.outbound.AgentRuntime`; see
+> [mock/README.md](mock/README.md). `graph/`, `tools.py` and `workflows/` remain stubs for them.
 
 > **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
 > documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,

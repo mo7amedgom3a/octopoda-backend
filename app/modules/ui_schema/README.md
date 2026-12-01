@@ -1,10 +1,26 @@
 # `ui_schema` module
 
-> **Status: implemented (29 Nov 2026) — M-UI-01.** `GET /v1/architectures/{a}/view` composes the
-> `DynamicComponent` tree (graph ⊕ catalog kinds ⊕ shared layout) and
-> `GET …/view/kinds/{kind}` merges the kind's JSON Schema with its field hints. Stateless: it
-> stores nothing, and the effective config is `defaults ⊕ overrides ⊕ injected`.
-> `controllers.py` (UI action → change set) stays planned.
+> **Actions + component record implemented (1 Dec 2026).**
+> `POST /v1/architectures/{a}/ui/actions` — `{baseRevision, dryRun, viewId, actions[]}` with
+> `add | update | move | position | connect | disconnect | remove` (client `ref`s link actions in one
+> batch). Semantic actions → one change set through the warehouse `ChangeSetPort` (origin `canvas`,
+> Idempotency-Key, 409 stale, stored rejections; a retried key is answered from the stored change
+> set, a different body is 409). `position` merges into the shared layout (LWW) and never bumps the
+> revision. Warehouse issues come back with `actionIndex`. Response: `applied, revision, idMap
+> (ref → cmp_/edg_), ops, issues, layoutRevision`.
+> `GET /v1/architectures/{a}/components/{c}/ui` — component, parent/owner/children/companions,
+> `config {effective, overrides, defaults, injected}`, form schema, per-path provenance,
+> in/outbound connections, badges (open findings by severity, monthly cost), and
+> `actions {canEdit, removable, allowedChildKinds, connectTargets, companionKinds}`.
+> Translator: `application/controllers.py` (pure); service: `application/actions.py`.
+
+
+> **Status: implemented (29 Nov 2026); backend-owned geometry added 30 Nov 2026.** `GET
+> /v1/architectures/{a}/view` composes the `DynamicComponent` tree (graph ⊕ catalog kinds ⊕ shared
+> layout), resolves non-overlapping boxes and numeric margins/padding, and returns a layout hash.
+> `GET …/view/kinds/{kind}` merges the kind's JSON Schema with its field hints. Stateless: it stores
+> nothing, and the effective config is `defaults ⊕ overrides ⊕ injected`. `controllers.py` (UI
+> action → change set) stays planned.
 
 Owns **backend-driven UI read models**: component view models with `ui / resource / parent /
 children / version` paths, inspector form schemas derived from the catalog, and controllers that
@@ -106,7 +122,9 @@ See [UI contract](../../../../docs/product_context/ui-contract.md) and
 
 Rules:
 
-- `ui` geometry comes from `layout`; never stored in the graph.
+- `ui` geometry is backend-resolved from `layout`; never stored in the graph. Pinned boxes are
+  authoritative; unpinned stored positions are seed hints.
+- `ui.layout.margin`/`padding` are numeric; `autoMargin`/`autoPadding` switch them to zero.
 - `resource.effective` is computed (defaults ⊕ overrides ⊕ injected); `overrides` is editable.
 - Container types (`container`/`hybrid`) include `childIds`; nodes have none.
 - `provenance` is read-only and per changed path.
@@ -118,11 +136,12 @@ Rules:
 | Path | Purpose | Status |
 | --- | --- | --- |
 | `module.py` | `ModuleSpec` | wired |
-| `api/router.py` | Empty router | empty |
-| `api/schemas.py` | View/form/action schemas | stub |
-| `application/services.py` | Build views/forms, dispatch actions | stub |
-| `application/view_models.py` | Component/graph view models | stub |
-| `application/form_schema.py` | Catalog schema → form schema | stub |
+| `api/router.py` | Canvas view + form schema routes | implemented |
+| `api/schemas.py` | View/form/action schemas | implemented |
+| `application/services.py` | Build views/forms, dispatch actions | implemented (actions planned) |
+| `application/view_models.py` | Component/graph view models | implemented |
+| `application/auto_layout.py` | Deterministic packing, margin/padding, diagnostics | implemented |
+| `application/form_schema.py` | Catalog schema → form schema | implemented |
 | `application/controllers.py` | UI action → change-set ops | stub |
 | `application/commands.py`, `queries.py`, `dto.py` | Intents/reads/outputs | stub |
 | `domain/entities.py` | View/value objects | stub |

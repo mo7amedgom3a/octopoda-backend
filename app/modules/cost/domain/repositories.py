@@ -1,6 +1,7 @@
 """Persistence and lookup contracts the application depends on."""
 
 from collections.abc import Iterable, Sequence
+from datetime import date
 from typing import Protocol
 
 from app.modules.cost.domain.entities import PriceSource, Sku
@@ -12,6 +13,8 @@ class PriceBook(Protocol):
     """Synchronous, in-memory price lookup used while the engine runs (no I/O mid-estimate)."""
 
     version: str
+    #: Latest effective date among the loaded SKUs; stamped on the estimate for evidence.
+    price_date: date
 
     def get(self, service_code: str, region: str, sku_code: str) -> Sku | None: ...
 

@@ -6,6 +6,7 @@ from enum import StrEnum
 class GitProvider(StrEnum):
     GITHUB = "github"
     GITLAB = "gitlab"  # P2
+    MOCK = "mock"  # fixture repositories (examples/repos) until the GitHub App lands
 
 
 class DeliveryStatus(StrEnum):

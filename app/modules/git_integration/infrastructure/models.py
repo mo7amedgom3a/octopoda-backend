@@ -25,10 +25,12 @@ class RepositoryRow(IdMixin, TenantMixin, TimestampsMixin, Base):
     __table_args__ = (
         index("repositories", "project_id", "provider", "full_name", "root_path", unique=True),
         index("repositories", "org_id", "project_id"),
+        index("repositories", "org_id", "architecture_id"),
         {"schema": SCHEMA},
     )
 
     project_id: Mapped[UUID] = mapped_column(sa.Uuid())
+    architecture_id: Mapped[UUID | None] = mapped_column(sa.Uuid())
     provider: Mapped[GitProvider] = mapped_column(str_enum(GitProvider))
     full_name: Mapped[str] = mapped_column(sa.Text())
     root_path: Mapped[str] = mapped_column(sa.Text())

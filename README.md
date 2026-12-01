@@ -4,13 +4,16 @@ FastAPI **modular monolith** for the Octopoda warehouse: the canonical architect
 change sets, immutable versions, evidence, Sync Health, Terraform import/export, and read/propose
 access for agents through MCP. Durable workflows run on **Temporal**.
 
-> **Status (28 Nov 2026): architecture scaffold + catalog + dev auth.**
-> The app boots, connects to Postgres/Redis/Temporal, mounts 15 module routers and exposes
-> `/health` + `/ready`. The **data layer is implemented**: 73 tables in 13 module schemas
-> (migration `0002_initial_schema`), with Pydantic entities, ORM rows and mappers per module. See
-> [docs/data-model.md](docs/data-model.md). **Most module business logic, repositories and product
-> routes are still stubs** (the catalog icon read path is implemented). Every module folder has a
-> README that is the design contract for its boundary — read it before assuming behaviour.
+> **Status (30 Nov 2026): warehouse + import/export + cost + evidence M1 are live.**
+> The app boots, connects to Postgres/Redis/Temporal, mounts every module router and exposes
+> `/health` + `/ready`. Identity, catalog, projects, warehouse (change sets, graph, provenance,
+> proposals), versions, layout, `ui_schema`, realtime, Terraform import/export, the in-house cost
+> engine and evidence M1 (scan runs, Checkov findings, cost snapshots, `EvidencePort`) are
+> implemented; migration head is `0007_evidence_findings`. **The remaining modules (dsl, sync,
+> git_integration, agents, mcp, audit) and the execution-engine scan sandbox are still being
+> built.** Every module folder has a README that is the design contract for its boundary — read it
+> before assuming behaviour; [evidence/PLAN.md](app/modules/evidence/PLAN.md) records the evidence
+> decisions and its M2 work.
 
 Octopoda is the **warehouse for solution architecture**. The product thesis, requirements and
 technical contracts are in [`../docs/product_context/`](../docs/product_context/):

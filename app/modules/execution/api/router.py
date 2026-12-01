@@ -16,6 +16,7 @@ from app.core.ids import IdPrefix, encode
 from app.modules.execution.api import schemas
 from app.modules.execution.application.services import public_id
 from app.modules.execution.domain.entities import Workspace
+from app.modules.execution.domain.value_objects import ImageKey
 
 router = APIRouter(tags=["execution"])
 
@@ -68,7 +69,7 @@ async def create_workspace(
         ctx.actor,
         project_id=ctx.project.id,
         profile=payload.profile,
-        image_key=payload.image,
+        image_key=ImageKey(payload.image),
         ttl_minutes=payload.ttl_minutes,
         idempotency_key=idempotency_key,
     )

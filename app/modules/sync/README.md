@@ -1,12 +1,32 @@
 # `sync` module
 
-> **Status: scaffold.** Registered as the `sync` context. The domain, health calculation,
-> services and routes are stubs; `manifests/` contains only `.gitkeep`. This README is the
-> design contract.
+> **Status: MVP implemented (M-SYNC-01, 1 Dec 2026).** Registry, attempts, Sync Health and the
+> `SyncPort` are live; signed adapter-event ingestion, quarantine/replay and conflict summaries are
+> the next slice (they arrive with `git_integration`). Sections below marked *(target)* are still
+> design.
 
-> **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
-> documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,
-> services and routes are still stubs.
+### What is live
+
+| Piece | Where |
+| --- | --- |
+| Manifests (allowlist): `dsl`, `terraform-import`, `terraform-export`, `scanners`, `cost`, `mcp`, `agents`, `github` (**disabled** until git integration) | `manifests/*.yaml`, strict loader `application/manifests.py` |
+| Reporter contract (shared kernel) | `app/shared/sync.py`: `SyncReporter` (`start`, `finish`, `finish_by_key`, `record`), `SyncComponent`, `SyncStart`, `SyncFinish` |
+| Health rules (pure) | `domain/health.py`: `idle / healthy / degraded / stale / error`, computed on read |
+| Service + port | `application/services.py` (`SyncService` implements `SyncReporter` + `SyncPort`), `ports/inbound.py` |
+| API | `GET /v1/projects/{p}/sync-health`, `GET /v1/projects/{p}/sync-attempts?component=`, `GET /v1/adapters` |
+| Event | `sync.status` (outbox) when an adapter's stored status changes or an attempt fails |
+| Wiring | `app/api/deps.py`: `get_sync_port`, `build_sync_port(session)` |
+
+**Who reports:** warehouse (DSL saves → `dsl`; MCP/agent proposals → `mcp`/`agents`),
+terraform import runner (`terraform-import`, coverage + "imported as generic" warnings), export
+service/runner (`terraform-export`), evidence run/scan pipeline (`scanners` with skipped-tool
+warnings, `cost`). Job runners open the attempt where the project is known and close it with
+`finish_by_key` (`import-{job}`, `export-{job}`, `scanners-{run}`, `cost-{run}`).
+
+**Rules as built:** a manifest with `expectedIntervalSeconds: null` is on-demand and never goes
+`stale` by time; `idle` = never succeeded; a success with warnings is `degraded`; the project status
+is the worst non-idle adapter. An unknown or disabled component is rejected
+(`OCTO_SYNC_422_UNKNOWN_ADAPTER`). Reading health is a project read (viewer / `arch:read`).
 
 Owns the **integration control plane**: adapter manifests, registration, Sync Health,
 attempt/lag/coverage tracking, quarantine and conflict visibility. It makes “is this

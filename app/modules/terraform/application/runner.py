@@ -30,8 +30,10 @@ from app.modules.terraform.ports.outbound import (
     ProposalRefDTO,
     WarehouseProposals,
 )
+from app.shared.audit import AuditAction, AuditEntry, AuditOutcome, AuditTrail, NullAuditTrail
 from app.shared.authz import ActorContext, Scope
 from app.shared.clock import utcnow
+from app.shared.sync import NullSyncReporter, SyncComponent, SyncFinish, SyncOutcome, SyncReporter, SyncStart
 
 #: Step → percent, mirrored by the UI and the plan (P4-11).
 PROGRESS = {"sanitize": 20, "map": 60, "propose": 90, "done": 100}
@@ -40,6 +42,8 @@ SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 JobsFactory = Callable[[AsyncSession], ImportJobRepository]
 KindsFactory = Callable[[AsyncSession], CatalogKinds]
 WarehouseFactory = Callable[[AsyncSession], WarehouseProposals]
+SyncFactory = Callable[[AsyncSession], SyncReporter]
+AuditFactory = Callable[[AsyncSession], AuditTrail]
 
 #: Keep strong references so an in-process task is never garbage-collected mid-run.
 _TASKS: set[asyncio.Task[None]] = set()
@@ -63,7 +67,11 @@ class ImportRunner:
         jobs: JobsFactory,
         artifacts: ArtifactStore,
         sessions: SessionFactory = session_scope,
+        sync: SyncFactory | None = None,
+        audit: AuditFactory | None = None,
     ) -> None:
+        self._sync = sync or (lambda _session: NullSyncReporter())
+        self._audit = audit or (lambda _session: NullAuditTrail())
         self._jobs = jobs
         self._kinds = kinds
         self._warehouse = warehouse
@@ -102,6 +110,7 @@ class ImportRunner:
         job.redaction_count = sanitized.count
         await jobs.update(job)
         await jobs.write_progress(job, step="sanitize", percent=PROGRESS["sanitize"])
+        await self._sync(session).start(_sync_start(job))
         await session.commit()
 
         result = await self._map(session, jobs, job, sanitized)
@@ -126,6 +135,17 @@ class ImportRunner:
                 "proposalId": _public_proposal(reference),
                 "coverage": result.coverage.model_dump(),
             },
+        )
+        warnings = tuple(f"{entry.type} imported as generic" for entry in result.unmapped)
+        await self._finish(
+            session,
+            job,
+            SyncFinish(
+                outcome=SyncOutcome.SUCCEEDED,
+                warnings=warnings,
+                coverage=result.coverage.model_dump(),
+                change_set_id=job.change_set_id,
+            ),
         )
         await session.commit()
 
@@ -186,6 +206,7 @@ class ImportRunner:
         await jobs.write_event(
             job, "import.failed", {"jobId": _public(job.id), "code": "OCTO_TF_422_QUARANTINED"}
         )
+        await self._finish(session, job, SyncFinish(outcome=SyncOutcome.FAILED, error=job.error))
         await session.commit()
 
     async def _record_failure(self, job_id: UUID, exc: Exception) -> None:
@@ -201,7 +222,34 @@ class ImportRunner:
             job.finished_at = utcnow()
             await jobs.update(job)
             await jobs.write_event(job, "import.failed", {"jobId": _public(job.id), "code": code})
+            await self._finish(session, job, SyncFinish(outcome=SyncOutcome.FAILED, error=job.error))
             await session.commit()
+
+    async def _finish(self, session: AsyncSession, job: ImportJob, result: SyncFinish) -> None:
+        """Close the job's Sync Health attempt (opened when the job started) and audit the outcome."""
+        sync = self._sync(session)
+        start = _sync_start(job)
+        await sync.start(start)  # idempotent by key: opens the attempt only if the job never ran
+        await sync.finish_by_key(job.org_id, start.component, f"import-{job.id}", result)
+        succeeded = result.outcome is SyncOutcome.SUCCEEDED
+        await self._audit(session).record(
+            AuditEntry(
+                org_id=job.org_id,
+                actor=job.requested_by,
+                action=AuditAction.IMPORT_FINISHED,
+                subject_type="import",
+                subject_id=_public(job.id),
+                outcome=AuditOutcome.SUCCESS if succeeded else AuditOutcome.FAILURE,
+                project_id=job.project_id,
+                architecture_id=job.architecture_id,
+                detail={
+                    "status": job.status.value,
+                    "coverage": job.coverage.model_dump() if succeeded else None,
+                    "changeSetId": _public_change_set(job.change_set_id),
+                    "error": job.error,
+                },
+            )
+        )
 
 
 def start_in_process(runner: ImportRunner, job_id: UUID, *, document: dict[str, Any]) -> None:
@@ -221,6 +269,17 @@ def _actor(job: ImportJob) -> ActorContext:
         scopes=frozenset({Scope.ARCH_PROPOSE.value, Scope.ARCH_READ.value}),
         project_ids=None,
         token_id=None,
+    )
+
+
+def _sync_start(job: ImportJob) -> SyncStart:
+    return SyncStart(
+        org_id=job.org_id,
+        project_id=job.project_id,
+        component=SyncComponent.TERRAFORM_IMPORT,
+        trigger="ci.plan.upload" if job.source.value == "ci" else "manual.upload",
+        architecture_id=job.architecture_id,
+        idempotency_key=f"import-{job.id}",
     )
 
 

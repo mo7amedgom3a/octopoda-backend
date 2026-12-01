@@ -1,11 +1,21 @@
 # `git_integration` module
 
-> **Status: scaffold.** Registered as the `git_integration` context. Domain, services, routes
-> and workflow files are stubs. This README is the design contract.
+> **Status: phase 1 implemented (1 Dec 2026) — mocked repository sync.** Plan and decisions:
+> [PLAN.md](PLAN.md). Phase 2 (GitHub App webhooks, posting the PR comment) is designed, not built.
 
-> **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
-> documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,
-> services and routes are still stubs.
+### What is live (phase 1)
+
+| Piece | Where |
+| --- | --- |
+| Mock repo source: `octopoda-examples/<dir>` → `examples/<dir>` (Terraform files only, content-SHA "commit") | `infrastructure/mock_source.py` (`RepoSource` port — the GitHub App source plugs in here) |
+| Binding (admin): `POST/GET/DELETE /v1/architectures/{a}/git/repository`; `GET /v1/git/sources` | `application/services.py`, migration `0008` (`git.repositories.architecture_id`) |
+| Sync: `POST /v1/architectures/{a}/git/syncs` (Idempotency-Key, 202), `GET …/git/syncs`, `GET /v1/orgs/{org}/git/syncs/{id}` | `application/runner.py` — fetch → **one sandbox pass** (scanners on the repo HCL + credential-free `terraform plan`) → `PlanImportPort.import_plan` (proposal) → diff + cost delta → `ci_syncs.report` |
+| PR comment markdown (what phase 2 posts): `GET /v1/orgs/{org}/git/syncs/{id}/comment` | `domain/report.py` (pure renderer, verdict, component diff) |
+| PR comment for a version range: `GET /v1/architectures/{a}/pr-comment?from=&to=` (`ver_…`, `3` or `v3`) → `{markdown, report}`; no binding needed | `application/range_comment.py`: versions (`VersionLookup` + snapshots) → component/connection diff by handle; evidence `FindingsDeltaPort` → new/fixed; latest estimate per version → cost |
+| Sync Health `github` adapter ("Git repository"), audit `git.repository_connected/disconnected`, `git.sync_started/finished`, events `git.sync.completed/failed` | |
+
+A failed plan still stores the scanner findings; cost/diff failures are report notes, not failures.
+Repo-scan findings are evidence with `version_id = null` (run trigger `repo-sync`).
 
 Owns the **GitHub loop**: connect a repository, receive CI/webhook events, trigger imports,
 comment on pull requests with the architecture impact, and open PRs from accepted proposals.

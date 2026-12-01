@@ -54,4 +54,5 @@ def run_estimate(data: CostInput, book: PriceBook) -> CostEstimate:
         region=data.default_region,
         profile=data.profile.value,
         price_book_version=book.version,
+        price_date=book.price_date,
     )

@@ -68,8 +68,10 @@ class AgentRunRow(IdMixin, TenantMixin, Base):
     )
 
     session_id: Mapped[UUID] = mapped_column(sa.Uuid())
+    agent: Mapped[str] = mapped_column(sa.String(32))
     workflow_id: Mapped[str | None] = mapped_column(sa.String(255))
     model: Mapped[str] = mapped_column(sa.String(128))
+    report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     status: Mapped[AgentRunStatus] = mapped_column(str_enum(AgentRunStatus))
     input_tokens: Mapped[int] = mapped_column(sa.Integer())
     output_tokens: Mapped[int] = mapped_column(sa.Integer())

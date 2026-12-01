@@ -165,7 +165,9 @@ class TerraformPort(Protocol):
     ) -> HclModuleDTO | None: ...
 ```
 
-Other consumers (`evidence`) call `render` to get the HCL bytes for a scan; the export job
+`HclModuleDTO.addresses` maps each rendered Terraform address (`aws_s3_bucket.invoices`) to its
+component id. Other consumers (`evidence`) call `render` to get both the HCL bytes and that map;
+the export job
 adds validation, the zip and the artifact URL on top.
 
 Outbound ports (`ports/outbound.py`):

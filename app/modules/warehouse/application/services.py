@@ -17,6 +17,7 @@ be committed (WH6), and the stored status decides the HTTP code on a later repla
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -85,13 +86,28 @@ from app.modules.warehouse.domain.value_objects import (
     ValidationResult,
 )
 from app.modules.warehouse.ports.outbound import VersionRecord, VersionsPort
+from app.shared.audit import AuditAction, AuditEntry, AuditOutcome, AuditTrail, NullAuditTrail
 from app.shared.authz import ActorContext
 from app.shared.clock import utcnow
 from app.shared.pagination import CursorKey, clamp_limit, decode_cursor, encode_cursor
+from app.shared.sync import NullSyncReporter, SyncComponent, SyncFinish, SyncOutcome, SyncReporter, SyncStart
 from app.shared.vocabulary import Severity
 
 #: Bumped when the stored revision document changes shape; versions read it back.
 SCHEMA_VERSION = "1"
+
+#: Terminal change-set states that are audited (``validated``/``proposed`` are not decisions).
+_STATUS_ACTIONS: dict[ChangeSetStatus, AuditAction] = {
+    ChangeSetStatus.APPLIED: AuditAction.CHANGE_SET_APPLIED,
+    ChangeSetStatus.REJECTED: AuditAction.CHANGE_SET_REJECTED,
+    ChangeSetStatus.CONFLICTED: AuditAction.CHANGE_SET_CONFLICTED,
+}
+
+#: Proposal origins that report to Sync Health (the adapter is the proposer).
+_PROPOSING_ADAPTERS: dict[ChangeOrigin, SyncComponent] = {
+    ChangeOrigin.MCP: SyncComponent.MCP,
+    ChangeOrigin.AGENT: SyncComponent.AGENTS,
+}
 
 
 class ChangeSetService:
@@ -106,9 +122,13 @@ class ChangeSetService:
         conflicts: ConflictRepository,
         validator: ChangeSetValidator,
         versions: VersionsPort | None = None,
+        audit: AuditTrail | None = None,
+        sync: SyncReporter | None = None,
     ) -> None:
         self._session = session
         self._versions = versions
+        self._audit = audit or NullAuditTrail()
+        self._sync = sync or NullSyncReporter()
         self._graph = graph
         self._change_sets = change_sets
         self._provenance = provenance
@@ -193,6 +213,29 @@ class ChangeSetService:
 
         return await self._apply(change_set, plan)
 
+    async def replay_by_key(
+        self, actor: ActorContext, scope: ChangeScope, idempotency_key: str
+    ) -> ApplyResult | None:
+        """The stored outcome for a key, for callers that cannot rebuild the exact ops (the canvas
+        translates against the *current* graph). ``None`` = the key is unused."""
+        policy.require_write(actor)
+        policy.ensure_project_visible(actor, scope.project_id)
+        existing = await self._change_sets.get_by_key(actor.org_id, idempotency_key)
+        if existing is None:
+            return None
+        if existing.architecture_id != scope.architecture_id:
+            raise ConflictError(
+                "This Idempotency-Key was already used for another architecture",
+                code=codes.ERROR_IDEMPOTENCY_MISMATCH,
+            )
+        fingerprint = canonical_hash(
+            base_revision=existing.base_revision,
+            source=existing.source,
+            origin=existing.origin,
+            ops=existing.ops,
+        )
+        return await self._replay(existing, fingerprint)
+
     async def validate(
         self,
         actor: ActorContext,
@@ -262,6 +305,7 @@ class ChangeSetService:
             change_set.rejection_reason = _clean_reason(reason) or "kept the user's value"
             await self._change_sets.update(change_set)
             await self._emit_status(change_set)
+            await self._audit_resolution(actor, change_set, Resolution.MINE, conflicts, None)
             return ResolveResult(resolution=Resolution.MINE, conflicts=tuple(conflicts))
 
         result, fix = await self._reapply_as_fix(actor, change_set)
@@ -275,6 +319,7 @@ class ChangeSetService:
         change_set.status = ChangeSetStatus.SUPERSEDED
         await self._change_sets.update(change_set)
         await self._emit_status(change_set)
+        await self._audit_resolution(actor, change_set, Resolution.THEIRS, conflicts, fix.id)
         return ResolveResult(
             resolution=Resolution.THEIRS,
             conflicts=tuple(conflicts),
@@ -356,6 +401,35 @@ class ChangeSetService:
             )
         )
         await self._emit_status(change_set)
+        await self._audit.record(
+            AuditEntry(
+                org_id=scope.org_id,
+                actor=actor.actor,
+                action=AuditAction.PROPOSAL_CREATED,
+                subject_type="proposal",
+                subject_id=encode(IdPrefix.PROPOSAL, proposal.id),
+                project_id=scope.project_id,
+                architecture_id=scope.architecture_id,
+                detail={
+                    "changeSetId": encode(IdPrefix.CHANGE_SET, change_set.id),
+                    "origin": change_set.origin.value,
+                    "title": proposal.title,
+                    "ops": len(change_set.ops),
+                },
+            )
+        )
+        component = _PROPOSING_ADAPTERS.get(change_set.origin)
+        if component is not None:
+            await self._sync.record(
+                SyncStart(
+                    org_id=scope.org_id,
+                    project_id=scope.project_id,
+                    component=component,
+                    trigger=f"{component.value}.propose",
+                    architecture_id=scope.architecture_id,
+                ),
+                SyncFinish(outcome=SyncOutcome.SUCCEEDED, change_set_id=change_set.id),
+            )
         return ProposalView(proposal=proposal, change_set=change_set, validation=validation)
 
     async def accept(self, actor: ActorContext, proposal: Proposal) -> ApplyResult:
@@ -394,6 +468,9 @@ class ChangeSetService:
         proposal.updated_at = utcnow()
         await self._proposals.update(proposal)
         await self._proposal_event(proposal)
+        await self._audit_proposal(
+            actor, proposal, change_set, AuditAction.PROPOSAL_ACCEPTED, revision=result.revision
+        )
         return result
 
     async def reject(self, actor: ActorContext, proposal: Proposal, *, reason: str) -> Proposal:
@@ -417,6 +494,7 @@ class ChangeSetService:
         await self._change_sets.update(change_set)
         await self._proposal_event(proposal)
         await self._emit_status(change_set)
+        await self._audit_proposal(actor, proposal, change_set, AuditAction.PROPOSAL_REJECTED, reason=cleaned)
         return proposal
 
     async def list_proposals(
@@ -901,6 +979,7 @@ class ChangeSetService:
         return change_set
 
     async def _emit_status(self, change_set: ChangeSet, *, revision: int | None = None) -> None:
+        await self._record_status(change_set, revision)
         await self._graph.write_outbox(
             OutboxMessage(
                 org_id=change_set.org_id,
@@ -915,6 +994,121 @@ class ChangeSetService:
                     "validation": change_set.validation.model_dump(by_alias=True, mode="json")
                     if change_set.validation is not None
                     else None,
+                },
+            )
+        )
+
+    async def _record_status(self, change_set: ChangeSet, revision: int | None) -> None:
+        """Audit + Sync Health for a terminal change-set transition (one hook for every path)."""
+        action = _STATUS_ACTIONS.get(change_set.status)
+        if action is None:
+            return
+        issues = change_set.validation.issues if change_set.validation is not None else []
+        blocking = [issue for issue in issues if issue.blocking]
+        detail: dict[str, Any] = {
+            "origin": change_set.origin.value,
+            "baseRevision": change_set.base_revision,
+            "revision": revision or change_set.applied_revision,
+            "ops": len(change_set.ops),
+            "sourceRef": change_set.source.ref if change_set.source else None,
+        }
+        if blocking:
+            detail["issues"] = [{"code": issue.code, "path": issue.path} for issue in blocking[:20]]
+        if change_set.rejection_reason:
+            detail["reason"] = change_set.rejection_reason
+        await self._audit.record(
+            AuditEntry(
+                org_id=change_set.org_id,
+                actor=change_set.actor,
+                action=action,
+                subject_type="change_set",
+                subject_id=encode(IdPrefix.CHANGE_SET, change_set.id),
+                outcome=AuditOutcome.SUCCESS
+                if action is AuditAction.CHANGE_SET_APPLIED
+                else AuditOutcome.FAILURE,
+                project_id=change_set.project_id,
+                architecture_id=change_set.architecture_id,
+                detail=detail,
+            )
+        )
+        if change_set.origin is ChangeOrigin.DSL and change_set.auto_apply:
+            applied = change_set.status == ChangeSetStatus.APPLIED
+            await self._sync.record(
+                SyncStart(
+                    org_id=change_set.org_id,
+                    project_id=change_set.project_id,
+                    component=SyncComponent.DSL,
+                    trigger="dsl.save",
+                    architecture_id=change_set.architecture_id,
+                    idempotency_key=f"cs-{change_set.id}",
+                ),
+                SyncFinish(
+                    outcome=SyncOutcome.SUCCEEDED if applied else SyncOutcome.FAILED,
+                    change_set_id=change_set.id,
+                    error=None
+                    if applied
+                    else {
+                        "code": blocking[0].code if blocking else change_set.status.value,
+                        "message": blocking[0].message
+                        if blocking
+                        else f"change set {change_set.status.value}",
+                    },
+                ),
+            )
+
+    async def _audit_proposal(
+        self,
+        actor: ActorContext,
+        proposal: Proposal,
+        change_set: ChangeSet,
+        action: AuditAction,
+        *,
+        revision: int | None = None,
+        reason: str | None = None,
+    ) -> None:
+        detail: dict[str, Any] = {
+            "changeSetId": encode(IdPrefix.CHANGE_SET, change_set.id),
+            "origin": change_set.origin.value,
+            "proposedBy": proposal.created_by.id if proposal.created_by else None,
+        }
+        if revision is not None:
+            detail["revision"] = revision
+        if reason:
+            detail["reason"] = reason
+        await self._audit.record(
+            AuditEntry(
+                org_id=change_set.org_id,
+                actor=actor.actor,
+                action=action,
+                subject_type="proposal",
+                subject_id=encode(IdPrefix.PROPOSAL, proposal.id),
+                project_id=change_set.project_id,
+                architecture_id=change_set.architecture_id,
+                detail=detail,
+            )
+        )
+
+    async def _audit_resolution(
+        self,
+        actor: ActorContext,
+        change_set: ChangeSet,
+        resolution: Resolution,
+        conflicts: list[Conflict],
+        fix_id: UUID | None,
+    ) -> None:
+        await self._audit.record(
+            AuditEntry(
+                org_id=change_set.org_id,
+                actor=actor.actor,
+                action=AuditAction.CONFLICT_RESOLVED,
+                subject_type="change_set",
+                subject_id=encode(IdPrefix.CHANGE_SET, change_set.id),
+                project_id=change_set.project_id,
+                architecture_id=change_set.architecture_id,
+                detail={
+                    "resolution": resolution.value,
+                    "conflicts": [encode(IdPrefix.CONFLICT, conflict.id) for conflict in conflicts],
+                    "fixChangeSetId": encode(IdPrefix.CHANGE_SET, fix_id) if fix_id else None,
                 },
             )
         )

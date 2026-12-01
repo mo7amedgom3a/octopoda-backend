@@ -40,6 +40,10 @@ class IdPrefix(StrEnum):
     EVENT = "evt"
     REQUEST = "req"
     WORKSPACE = "ws"
+    AUDIT_EVENT = "aud"
+    SYNC_ATTEMPT = "syn"
+    AGENT_RUN = "agr"
+    TOOL_CALL = "tcl"
 
 
 def encode(prefix: IdPrefix, value: UUID) -> str:

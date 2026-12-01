@@ -1,0 +1,16 @@
+component: mcp
+displayName: MCP / external agents
+description: External agents read, validate and propose over MCP; they never apply.
+direction: inbound
+contractVersion: 1.0.0
+schemaVersion: 1.0.0
+triggers: [mcp.tool_call]
+capabilities: [read.graph, validate.changes, propose.changes]
+writeMode: propose
+authority: user
+writableFields: [/**]
+conflictPolicy: propose_only
+idempotency: proposal
+healthCheck: sync.attempts
+expectedIntervalSeconds: null
+failureBehavior: reject

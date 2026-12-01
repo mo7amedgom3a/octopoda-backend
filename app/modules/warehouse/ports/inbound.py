@@ -9,7 +9,8 @@ and gets ``None`` instead of another tenant's graph.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -75,6 +76,17 @@ class RevisionDocumentDTO:
 
 
 @dataclass(frozen=True, slots=True)
+class ProposalPreviewDTO:
+    """The graph a proposal would produce (dry-run; nothing is written)."""
+
+    proposal_id: UUID
+    architecture_id: UUID
+    base_revision: int
+    revision: int
+    graph: GraphDTO
+
+
+@dataclass(frozen=True, slots=True)
 class ProposalDraft:
     """What an agent or the import produces: a change set it may not apply itself."""
 
@@ -137,3 +149,91 @@ class WarehousePort(Protocol):
 
     async def proposal_for_change_set(self, org_id: UUID, change_set_id: UUID) -> ProposalRef | None:
         """Resolve the proposal an importer created, so a job can report its ``proposalId``."""
+
+    async def proposal_preview(self, org_id: UUID, proposal_id: UUID) -> ProposalPreviewDTO | None:
+        """Plan a proposal against the current head without applying it (impact pricing)."""
+
+
+@dataclass(frozen=True, slots=True)
+class ChangeSetOutcomeDTO:
+    """The result of a canvas submit or dry run. ``http_status`` mirrors the change-set route."""
+
+    applied: bool
+    status: str  # applied | rejected | conflicted | validated (dry run)
+    http_status: int
+    current_revision: int | None
+    revision: int | None = None
+    change_set_id: UUID | None = None
+    component_ids: dict[str, UUID] = field(default_factory=dict)  # tempId → id
+    connection_ids: dict[str, UUID] = field(default_factory=dict)
+    issues: tuple[dict[str, Any], ...] = ()  # camelCase, ``path`` = /ops/{i}/…
+    error_code: str | None = None
+    message: str | None = None
+    details: dict[str, Any] = field(default_factory=dict)
+    source_ref: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProvenanceDTO:
+    path: str
+    authority: str
+    source: str
+    ref: str | None
+    change_set_id: UUID
+    revision: int
+    actor: dict[str, Any]
+    recorded_at: datetime
+
+
+class ChangeSetPort(Protocol):
+    """Submit ops as a change set on behalf of a **person** (the canvas). Not given to agents/MCP:
+    they only have ``WarehousePort`` (read/validate/propose). Every rule of the change-set route
+    applies: role/scope, baseRevision (409 when stale), Idempotency-Key replay, stored rejections."""
+
+    async def submit(
+        self,
+        actor: ActorContext,
+        *,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        archived: bool,
+        base_revision: int,
+        ops: Sequence[dict[str, Any]],
+        source_ref: str | None,
+        idempotency_key: str,
+    ) -> ChangeSetOutcomeDTO: ...
+
+    async def dry_run(
+        self,
+        actor: ActorContext,
+        *,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        archived: bool,
+        base_revision: int,
+        ops: Sequence[dict[str, Any]],
+    ) -> ChangeSetOutcomeDTO: ...
+
+    async def replay(
+        self,
+        actor: ActorContext,
+        *,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        idempotency_key: str,
+    ) -> ChangeSetOutcomeDTO | None:
+        """The stored outcome for an Idempotency-Key (``source_ref`` set), or ``None`` if unused."""
+        ...
+
+    async def provenance(
+        self,
+        actor: ActorContext,
+        *,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        component_id: UUID,
+    ) -> list[ProvenanceDTO]: ...

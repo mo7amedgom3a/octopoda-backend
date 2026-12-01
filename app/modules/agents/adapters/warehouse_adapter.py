@@ -1,0 +1,109 @@
+"""``GraphBackend`` over the warehouse's inbound port (read, dry-run, propose — never apply)."""
+
+from collections.abc import Sequence
+from typing import Any
+from uuid import UUID
+
+from app.core.errors import OctopodaError
+from app.modules.agents.ports.outbound import JsonDict
+from app.modules.warehouse.ports.inbound import GraphDTO, ProposalDraft, WarehousePort
+from app.shared.authz import ActorContext
+
+
+class WarehouseGraphBackend:
+    def __init__(self, warehouse: WarehousePort) -> None:
+        self._warehouse = warehouse
+
+    async def graph(self, org_id: UUID, architecture_id: UUID) -> JsonDict | None:
+        graph = await self._warehouse.get_graph(org_id, architecture_id)
+        return _graph(graph) if graph is not None else None
+
+    async def validate(self, org_id: UUID, architecture_id: UUID, ops: Sequence[JsonDict]) -> JsonDict:
+        try:
+            result = await self._warehouse.validate(org_id, architecture_id, list(ops))
+        except OctopodaError as exc:
+            return _error(exc)
+        return {"ok": result.ok, "currentRevision": result.current_revision, "issues": list(result.issues)}
+
+    async def blast_radius(
+        self, org_id: UUID, architecture_id: UUID, component_ids: Sequence[str]
+    ) -> list[str]:
+        ids = []
+        for value in component_ids:
+            try:
+                ids.append(UUID(value))
+            except ValueError:
+                continue
+        return sorted(str(item) for item in await self._warehouse.blast_radius(org_id, architecture_id, ids))
+
+    async def propose(
+        self,
+        actor: ActorContext,
+        org_id: UUID,
+        architecture_id: UUID,
+        *,
+        base_revision: int,
+        title: str,
+        rationale: str,
+        ops: Sequence[JsonDict],
+        source: str = "agent",
+    ) -> JsonDict:
+        try:
+            reference = await self._warehouse.propose(
+                actor,
+                org_id,
+                architecture_id,
+                ProposalDraft(
+                    base_revision=base_revision,
+                    title=title,
+                    ops=list(ops),
+                    source=source if source in {"agent", "mcp"} else "agent",
+                    rationale=rationale or None,
+                ),
+            )
+        except OctopodaError as exc:
+            return _error(exc)
+        if reference is None:
+            return {"error": {"code": "OCTO_AGENT_404_ARCHITECTURE", "message": "Architecture not found"}}
+        return {
+            "proposalId": str(reference.proposal_id),
+            "changeSetId": str(reference.change_set_id),
+            "status": reference.status,
+        }
+
+
+def _graph(graph: GraphDTO) -> JsonDict:
+    live = [component for component in graph.components.values() if component.lifecycle != "deleted"]
+    return {
+        "revision": graph.revision,
+        "components": [
+            {
+                "id": str(component.id),
+                "handle": component.handle,
+                "name": component.name,
+                "kind": component.kind,
+                "parentId": str(component.parent_id) if component.parent_id else None,
+                "ownedById": str(component.owned_by_id) if component.owned_by_id else None,
+                "overrides": dict(component.overrides or {}),
+            }
+            for component in sorted(live, key=lambda item: item.handle)
+        ],
+        "connections": [
+            {
+                "id": str(edge.id),
+                "fromId": str(edge.from_id),
+                "toId": str(edge.to_id),
+                "intent": edge.intent,
+                "actions": list(edge.actions),
+            }
+            for edge in graph.connections.values()
+        ],
+    }
+
+
+def _error(exc: OctopodaError) -> JsonDict:
+    details: Any = getattr(exc, "details", None)
+    return {"error": {"code": exc.code, "message": str(exc), "details": details}}
+
+
+__all__ = ["WarehouseGraphBackend"]

@@ -36,3 +36,16 @@ class ToolCallStatus(StrEnum):
 class PolicyDecision(StrEnum):
     ALLOW = "allow"
     DENY = "deny"
+
+
+class AgentKind(StrEnum):
+    """The specialist agents of the MVP (backlog A1-A8). The runtime decides how each one thinks:
+    the mock layer today, the LangGraph graphs later; the API and the tools stay the same."""
+
+    PLANNER = "planner"  # A1 supervisor: routes and merges into one proposal
+    CHAT = "chat"  # A2 co-pilot: answers, hands change requests to the planner
+    IAC = "iac"  # A3 architect: .octo patch -> compile -> validate -> repair -> propose
+    SECURITY = "security"  # A4: explains findings, proposes fixes
+    COST = "cost"  # A5: cost drivers, saving proposals with a delta
+    REVIEWER = "reviewer"  # A6 gate: validation, blast radius, destructive ops
+    ADVISOR = "advisor"  # A8 reliability: DLQ, multi-AZ, backups

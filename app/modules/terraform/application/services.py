@@ -56,8 +56,10 @@ from app.modules.terraform.ports.outbound import (
     VersionSnapshots,
     WarehouseProposals,
 )
+from app.shared.audit import AuditAction, AuditEntry, AuditTrail, NullAuditTrail
 from app.shared.authz import ActorContext
 from app.shared.pagination import CursorKey, clamp_limit, decode_cursor, encode_cursor
+from app.shared.sync import NullSyncReporter, SyncComponent, SyncReporter, SyncStart
 
 if TYPE_CHECKING:  # pragma: no cover - import only for typing
     from temporalio.client import Client
@@ -65,6 +67,11 @@ if TYPE_CHECKING:  # pragma: no cover - import only for typing
 log = logging.getLogger(__name__)
 
 MAX_IDEMPOTENCY_KEY = 255
+
+
+def export_attempt_key(job_id: UUID) -> str:
+    """The Sync Health attempt key of an export job (opened here, closed by the runner)."""
+    return f"export-{job_id}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +91,7 @@ class ImportService:
         artifacts: ArtifactStore,
         settings: Settings,
         warehouse: WarehouseProposals,
+        audit: AuditTrail | None = None,
     ) -> None:
         self._session = session
         self._jobs = jobs
@@ -91,6 +99,7 @@ class ImportService:
         self._artifacts = artifacts
         self._settings = settings
         self._warehouse = warehouse
+        self._audit = audit or NullAuditTrail()
 
     # --- create --------------------------------------------------------------------------------
 
@@ -154,6 +163,24 @@ class ImportService:
             if replay is None:  # pragma: no cover - the row disappeared in between
                 raise ConflictError("The same request is already in progress", code=ERROR_IDEMPOTENCY)
             return replay
+        await self._audit.record(
+            AuditEntry(
+                org_id=actor.org_id,
+                actor=actor.actor,
+                action=AuditAction.IMPORT_STARTED,
+                subject_type="import",
+                subject_id=encode(IdPrefix.IMPORT, job.id),
+                project_id=project_id,
+                architecture_id=architecture_id,
+                detail={
+                    "file": filename or "plan.json",
+                    "sha256": request_hash,
+                    "sizeBytes": len(payload),
+                    "redactions": sanitized.count,
+                    "status": job.status.value,
+                },
+            )
+        )
         return CreatedImport(job=job, document=sanitized.document, replayed=False)
 
     async def _replay(
@@ -283,7 +310,11 @@ class ExportService:
         settings: Settings,
         runner: ExportRunner,
         download_ttl_seconds: int = 600,
+        audit: AuditTrail | None = None,
+        sync: SyncReporter | None = None,
     ) -> None:
+        self._audit = audit or NullAuditTrail()
+        self._sync = sync or NullSyncReporter()
         self._session = session
         self._jobs = jobs
         self._snapshots = snapshots
@@ -300,6 +331,7 @@ class ExportService:
         version_id: UUID,
         target: str,
         idempotency_key: str,
+        project_id: UUID | None = None,
     ) -> CreatedExport:
         require_read(actor)
         if not idempotency_key or len(idempotency_key) > MAX_IDEMPOTENCY_KEY:
@@ -336,6 +368,29 @@ class ExportService:
             request_hash=request_hash,
             response={"exportId": encode(IdPrefix.EXPORT, job.id)},
         )
+        await self._audit.record(
+            AuditEntry(
+                org_id=actor.org_id,
+                actor=actor.actor,
+                action=AuditAction.EXPORT_STARTED,
+                subject_type="export",
+                subject_id=encode(IdPrefix.EXPORT, job.id),
+                project_id=project_id,
+                architecture_id=architecture_id,
+                detail={"versionId": encode(IdPrefix.VERSION, version_id), "target": export_target.value},
+            )
+        )
+        if project_id is not None:
+            await self._sync.start(
+                SyncStart(
+                    org_id=actor.org_id,
+                    project_id=project_id,
+                    component=SyncComponent.TERRAFORM_EXPORT,
+                    trigger="manual.export",
+                    architecture_id=architecture_id,
+                    idempotency_key=export_attempt_key(job.id),
+                )
+            )
         return CreatedExport(job=job, replayed=False)
 
     async def _replay(

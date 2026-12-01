@@ -2,11 +2,17 @@
 
 from app.core.module_registry import ModuleSpec
 from app.modules.evidence.api.router import router
+from app.modules.evidence.workflows.activities import (
+    fail_run,
+    ingest_run,
+    prepare_run,
+    run_local_commands,
+)
+from app.modules.evidence.workflows.workflows import ScanWorkflow
 
 MODULE = ModuleSpec(
     name="evidence",
     router=router,
-    # Register Temporal workflows/activities from .workflows here.
-    workflows=(),
-    activities=(),
+    workflows=(ScanWorkflow,),
+    activities=(prepare_run, run_local_commands, ingest_run, fail_run),
 )

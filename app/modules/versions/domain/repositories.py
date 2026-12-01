@@ -1,6 +1,7 @@
 """Repository ports for versions and their frozen evidence links."""
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -20,6 +21,11 @@ class VersionRepository(Protocol):
     ) -> list[Version]: ...
 
     async def insert(self, version: Version) -> Version: ...
+
+    async def latest_per_architecture(self, *, created_after: datetime, limit: int) -> list[Version]:
+        """Cross-tenant, for background jobs: the newest version of every architecture that got a
+        version after ``created_after``."""
+        ...
 
 
 class VersionEvidenceRepository(Protocol):

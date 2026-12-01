@@ -55,7 +55,8 @@ SKUs once into a `MemoryPriceBook` and then runs it.
 
 **Money:** unit rates are exact `Decimal` USD values, because Lambda requests cost $0.0000002
 each, which is below one micro-dollar. Each line is rounded to integer micros, and the API
-returns `monthlyCents` plus `monthlyMicros`.
+returns `monthlyCents` plus `monthlyMicros`. Every estimate also carries `priceDate` (the newest
+SKU effective date that was loaded); evidence freezes it with the snapshot.
 
 ### Handlers (phase 1)
 
@@ -230,9 +231,13 @@ Migration `0005_cost_pricing` created these tables and dropped the unused `catal
 2. **Done:** AWS Price List ingestion, with a weekly Temporal Schedule, a CLI, pruning and coverage
    checks.
 3. **Integrations:**
-   - Version snapshots through evidence.
-   - `ProposalImpact.cost_delta_cents` (estimate before and after a proposal).
-   - An `estimate_cost` agent/MCP tool.
+   - **Done (30 Nov 2026):** version snapshots through evidence — `evidence` calls
+     `CostPort.estimate` with a version's components/connections and stores an immutable estimate
+     plus per-component lines (`EVIDENCE` owns the rows, `cost` owns the prices).
+   - Proposal cost delta: **read endpoint delivered** (`GET /v1/proposals/{p}/impact` prices the
+     live and planned graphs); persisting `ProposalImpact.cost_delta_cents` on the proposal is
+     still open.
+   - An `estimate_cost` agent/MCP tool (needed by Adel; evidence currently exposes the estimate).
    - Reserved and Savings Plan comparisons.
    - DynamoDB, ElastiCache, CloudFront, EKS/ECS, Aurora.
    - GCP, Azure and PaaS rate cards.

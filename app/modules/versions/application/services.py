@@ -10,6 +10,7 @@ Two entry points:
 A version is never updated: the repository has ``insert`` and nothing else.
 """
 
+from datetime import datetime
 from uuid import UUID
 
 from app.core.errors import NotFoundError, OctopodaError
@@ -30,6 +31,7 @@ from app.modules.versions.domain.value_objects import VersionManifest, VersionSt
 from app.modules.versions.ports.inbound import (
     RevisionSlice,
     VersionDTO,
+    VersionHeadDTO,
     VersionRecord,
     VersionSnapshotDTO,
 )
@@ -39,6 +41,7 @@ from app.shared.pagination import CursorKey, clamp_limit, decode_cursor, encode_
 
 #: Bumped when the stored revision document changes shape; mirrored from the warehouse.
 SCHEMA_VERSION = "1"
+MAX_SEQ_DIGITS = 9
 
 
 class VersionRecorder:
@@ -113,6 +116,43 @@ class VersionsService:
         policy.ensure_project_visible(actor, scope.project_id)
         return await self._view(scope, version)
 
+    async def resolve(self, org_id: UUID, architecture_id: UUID, ref: str) -> VersionDTO | None:
+        """``VersionLookup``: ``ver_…``, ``3`` or ``v3`` → the version, tenancy-checked."""
+        version = await self._lookup(org_id, architecture_id, ref.strip())
+        if version is None or version.org_id != org_id or version.architecture_id != architecture_id:
+            return None
+        return _dto(version)
+
+    async def _lookup(self, org_id: UUID, architecture_id: UUID, ref: str) -> Version | None:
+        number = ref.removeprefix("v")
+        if number.isdigit() and len(number) <= MAX_SEQ_DIGITS:
+            return await self._versions.get_by_seq(org_id, architecture_id, int(number))
+        try:
+            return await self._versions.get(decode(ref, IdPrefix.VERSION))
+        except ValueError:
+            return None
+
+    async def quiet_heads(
+        self, *, created_after: datetime, created_before: datetime, limit: int
+    ) -> list[VersionHeadDTO]:
+        """``VersionHeads``: latest version per architecture, only once it has gone quiet."""
+        latest = await self._versions.latest_per_architecture(created_after=created_after, limit=limit)
+        return [
+            VersionHeadDTO(
+                org_id=version.org_id,
+                project_id=version.project_id,
+                architecture_id=version.architecture_id,
+                version_id=version.id,
+                seq=version.seq,
+                label=version.label,
+                created_at=version.created_at,
+                component_ids=frozenset(version.manifest.components),
+                connection_ids=frozenset(version.manifest.connections),
+            )
+            for version in latest
+            if version.created_at <= created_before
+        ]
+
     async def snapshot(
         self, org_id: UUID, architecture_id: UUID, version_id: UUID
     ) -> VersionSnapshotDTO | None:
@@ -124,15 +164,7 @@ class VersionsService:
         revision_ids = [*manifest.components.values(), *manifest.connections.values()]
         documents = await self._warehouse.revisions(org_id, architecture_id, revision_ids)
         return VersionSnapshotDTO(
-            version=VersionDTO(
-                id=version.id,
-                architecture_id=version.architecture_id,
-                seq=version.seq,
-                label=version.label,
-                graph_revision=version.graph_revision,
-                status=version.status.value,
-                created_at=version.created_at,
-            ),
+            version=_dto(version),
             parent_version_id=version.parent_version_id,
             graph_revision=version.graph_revision,
             graph_hash=version.graph_hash,
@@ -231,6 +263,18 @@ class VersionsService:
 
 
 # --- helpers ----------------------------------------------------------------------------------
+
+
+def _dto(version: Version) -> VersionDTO:
+    return VersionDTO(
+        id=version.id,
+        architecture_id=version.architecture_id,
+        seq=version.seq,
+        label=version.label,
+        graph_revision=version.graph_revision,
+        status=version.status.value,
+        created_at=version.created_at,
+    )
 
 
 def _compare(before: dict[UUID, UUID], after: dict[UUID, UUID]) -> ManifestDiff:

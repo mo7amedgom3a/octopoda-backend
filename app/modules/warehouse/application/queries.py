@@ -26,13 +26,18 @@ from app.modules.warehouse.domain.entities import (
     Connection,
 )
 from app.modules.warehouse.domain.graph import blast_radius
-from app.modules.warehouse.domain.repositories import GraphRepository, ProposalRepository
+from app.modules.warehouse.domain.repositories import (
+    ChangeSetRepository,
+    GraphRepository,
+    ProposalRepository,
+)
 from app.modules.warehouse.domain.value_objects import ChangeOrigin, ChangeSource, Lifecycle
 from app.modules.warehouse.ports.inbound import (
     ComponentDTO,
     EdgeDTO,
     GraphDTO,
     ProposalDraft,
+    ProposalPreviewDTO,
     ProposalRef,
     RevisionDocumentDTO,
     ValidationResultDTO,
@@ -56,19 +61,21 @@ _ORIGIN_BY_SOURCE: dict[str, ChangeOrigin] = {
 
 
 class WarehouseQueries:
-    def __init__(
+    def __init__(  # noqa: PLR0917 - one repository per port
         self,
         graph: GraphRepository,
         validator: ChangeSetValidator,
         service: ChangeSetService,
         projects: ProjectsScope,
         proposals: ProposalRepository,
+        change_sets: ChangeSetRepository,
     ) -> None:
         self._graph = graph
         self._validator = validator
         self._service = service
         self._projects = projects
         self._proposals = proposals
+        self._change_sets = change_sets
 
     async def get_graph(self, org_id: UUID, architecture_id: UUID) -> GraphDTO | None:
         live = await self._graph.load_live_graph(org_id, architecture_id)
@@ -163,6 +170,56 @@ class WarehouseQueries:
             proposal_id=proposal.id,
             change_set_id=proposal.change_set_id,
             status=proposal.status.value,
+        )
+
+    async def proposal_preview(self, org_id: UUID, proposal_id: UUID) -> ProposalPreviewDTO | None:
+        proposal = await self._proposals.get(proposal_id)
+        if proposal is None or proposal.org_id != org_id:
+            return None
+        change_set = await self._change_sets.get(proposal.change_set_id)
+        if change_set is None or change_set.org_id != org_id:
+            return None
+        head = await self._graph.head(org_id, change_set.architecture_id)
+        current = head.revision if head is not None else 0
+        plan, _validation = await self._validator.run(
+            org_id=org_id,
+            architecture_id=change_set.architecture_id,
+            ops=list(change_set.ops),
+            revision=current + 1,
+        )
+        if plan is None:
+            return None
+        # `Plan` carries only the components/connections touched by the ops; merge the live graph
+        # so the preview is the complete graph the proposal would produce.
+        live = await self._graph.load_live_graph(org_id, change_set.architecture_id)
+        components = dict(live.components)
+        components.update(plan.components)
+        for removed in plan.removed_component_ids:
+            components.pop(removed, None)
+        connections = dict(live.connections)
+        connections.update(plan.connections)
+        for removed in plan.removed_connection_ids:
+            connections.pop(removed, None)
+        graph = GraphDTO(
+            architecture_id=change_set.architecture_id,
+            revision=plan.revision,
+            components={
+                subject_id: _component(component)
+                for subject_id, component in components.items()
+                if component.lifecycle != Lifecycle.DELETED
+            },
+            connections={
+                subject_id: _edge(connection)
+                for subject_id, connection in connections.items()
+                if connection.lifecycle != Lifecycle.DELETED
+            },
+        )
+        return ProposalPreviewDTO(
+            proposal_id=proposal.id,
+            architecture_id=change_set.architecture_id,
+            base_revision=change_set.base_revision,
+            revision=plan.revision,
+            graph=graph,
         )
 
     async def propose(

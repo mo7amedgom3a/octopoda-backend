@@ -467,7 +467,7 @@ The full target contract is in
 | versions | `version.created` | `change_set.applied` (or coordinated directly) |
 | dsl | — | — |
 | terraform | `import.completed`, `export.completed`, `job.progress` | — |
-| evidence | `evidence.attached`, `run.finished` | `version.created` (optional) |
+| evidence | `job.progress`, `evidence.attached`, `run.finished` | `version.created` (optional) |
 | sync | `sync.status` | adapter health reports |
 | git_integration | `pull_request.opened`, `git.sync.completed` | GitHub webhook |
 | agents | `agent.stream`, `agent.done` | — |
@@ -499,14 +499,16 @@ Module-specific test focus is in each README. Cross-cutting strategy is in
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | identity | yes | entities | stub | yes | stub | empty | no auth yet |
 | projects | yes | entities | stub | yes | stub | empty | |
-| catalog | yes | entities | **kinds live** | yes | **icons + kinds** | **kinds API** | 18 AWS kinds seeded from provider schema |
-| warehouse | yes | entities + change-set ops | stub | yes | stub | empty | catalog adapter stub |
+| catalog | yes | entities | **kinds live** | yes | **icons + kinds** | **kinds API** | 19 AWS kinds seeded from the provider schema |
+| warehouse | yes | entities + change-set ops | **live** | yes | **live** | **live** | pipeline, provenance, proposals, graph/port |
 | layout | yes | entities | stub | yes | stub | empty | |
-| versions | yes | entities | stub | yes | stub | empty | workflow stubs |
+| versions | yes | entities | **live** | yes | **live** | **live** | immutable versions; evidence refs deferred |
 | dsl | yes | AST/parser stubs | stub | stateless | — | empty | no tables |
-| terraform | yes | entities | stub | yes | stub | empty | importer/exporter stubs |
-| evidence | yes | entities | stub | yes | stub | empty | normalizers empty |
+| terraform | yes | entities | **live** | yes | **live** | **live** | import, render, export; `render` serves evidence |
+| evidence | yes | entities | **live (M1)** | yes | **live** | **live** | Checkov + in-house cost; local sandbox; execution backend next |
 | sync | yes | entities | stub | yes | stub | empty | manifests `.gitkeep` only |
+| cost | yes | SKUs + estimates | **live** | yes | **live** | **live** | engine, rate cards, AWS ingestion; evidence snapshots |
+| execution | yes | workspaces | **live** | yes | **live** | **live** | Go engine workspaces + terminal; scan workflow is M2 |
 | git_integration | yes | entities | stub | yes | stub | empty | workflow stubs |
 | agents | yes | entities | stub | yes | stub | empty | graph/tools stubs; pgvector |
 | mcp | yes | tool stubs | stub | stateless | — | empty | no tables |

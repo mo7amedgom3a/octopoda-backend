@@ -1,0 +1,16 @@
+component: scanners
+displayName: Security scanners
+description: Checkov, Trivy, TFLint and OPA over the rendered module; findings pinned to components.
+direction: inbound
+contractVersion: 1.0.0
+schemaVersion: 1.0.0
+triggers: [scan.run]
+capabilities: [scan.checkov, scan.trivy, scan.tflint, scan.opa]
+writeMode: append
+authority: evidence
+conflictPolicy: append_only
+idempotency: header:Idempotency-Key
+healthCheck: sync.attempts
+expectedIntervalSeconds: null
+evidenceTypes: [scan_summary, finding]
+failureBehavior: retry_then_skip

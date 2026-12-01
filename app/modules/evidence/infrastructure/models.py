@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db.base import Base
-from app.core.db.mixins import CreatedAtMixin, IdMixin, TenantMixin
+from app.core.db.mixins import CreatedAtMixin, IdMixin, TenantMixin, TimestampsMixin
 from app.core.db.types import JSONB, TEXT_ARRAY, index, str_enum
 from app.modules.evidence.domain.value_objects import (
     CostBasis,
@@ -115,9 +115,11 @@ class FindingRow(IdMixin, TenantMixin, CreatedAtMixin, Base):
             postgresql_where=sa.text("status = 'open'"),
         ),
         index("findings", "org_id", "architecture_id", "fingerprint"),
+        index("findings", "org_id", "version_id", "fingerprint", unique=True),
         index("findings", "component_id"),
         index("findings", "connection_id"),
         index("findings", "evidence_id"),
+        index("findings", "org_id", "architecture_id", "orphaned_at"),
         {"schema": SCHEMA},
     )
 
@@ -140,6 +142,7 @@ class FindingRow(IdMixin, TenantMixin, CreatedAtMixin, Base):
     status: Mapped[FindingStatus] = mapped_column(str_enum(FindingStatus))
     first_seen_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     last_seen_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    orphaned_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
 
 class FindingWaiverRow(IdMixin, TenantMixin, CreatedAtMixin, Base):
@@ -187,3 +190,28 @@ class CostLineRow(IdMixin, TenantMixin, Base):
     monthly_cents: Mapped[int] = mapped_column(sa.BigInteger())
     usage: Mapped[dict[str, Any]] = mapped_column(JSONB)
     price_refs: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+
+
+class ScanPolicyRow(IdMixin, TenantMixin, TimestampsMixin, Base):
+    __tablename__ = "scan_policies"
+    __table_args__ = (index("scan_policies", "org_id", "project_id", unique=True), {"schema": SCHEMA})
+
+    project_id: Mapped[UUID] = mapped_column(sa.Uuid())
+    auto_scan: Mapped[bool] = mapped_column(sa.Boolean(), default=False)
+    updated_by: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class VersionWatchRow(TenantMixin, Base):
+    __tablename__ = "version_watch"
+    __table_args__ = (
+        index("version_watch", "org_id", "architecture_id"),
+        index("version_watch", "scan_pending", postgresql_where=sa.text("scan_pending")),
+        {"schema": SCHEMA},
+    )
+
+    architecture_id: Mapped[UUID] = mapped_column(sa.Uuid(), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(sa.Uuid())
+    last_version_id: Mapped[UUID] = mapped_column(sa.Uuid())
+    scan_pending: Mapped[bool] = mapped_column(sa.Boolean(), default=False)
+    run_id: Mapped[UUID | None] = mapped_column(sa.Uuid())
+    processed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

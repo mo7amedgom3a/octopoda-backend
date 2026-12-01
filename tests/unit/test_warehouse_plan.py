@@ -287,6 +287,23 @@ def test_reparent_moves_the_component() -> None:
     assert plan.touched_paths[0].path == "/parentId"
 
 
+def test_reparent_into_a_component_added_in_the_same_change_set() -> None:
+    """A `.octo` edit can move a component into a container declared in the same edit."""
+    vpc = component("orders-vpc", type_key=VPC)
+    subnet = component("private-a", type_key=SUBNET, parent=vpc)
+
+    plan = _plan(
+        ops(
+            {"op": "component.reparent", "targetId": str(subnet.id), "parentId": "new-vpc"},
+            {"op": "component.add", "component": {"tempId": "new-vpc", "handle": "next-vpc", "kind": VPC}},
+        ),
+        live([vpc, subnet]),
+    )
+
+    added = next(item for item in plan.components.values() if item.handle == "next-vpc")
+    assert plan.components[subnet.id].parent_id == added.id
+
+
 # --- content addressing ------------------------------------------------------------------------
 
 

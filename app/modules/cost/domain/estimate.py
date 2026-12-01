@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 
 from app.modules.cost.domain.value_objects import CostCategory
@@ -39,6 +40,7 @@ class CostEstimate:
     region: str
     profile: str
     price_book_version: str
+    price_date: date
     totals_by_category: dict[str, int] = field(default_factory=dict)
     totals_by_service: dict[str, int] = field(default_factory=dict)
 
@@ -68,6 +70,7 @@ def build_estimate(
     region: str,
     profile: str,
     price_book_version: str,
+    price_date: date,
 ) -> CostEstimate:
     by_category: dict[str, int] = defaultdict(int)
     by_service: dict[str, int] = defaultdict(int)
@@ -82,6 +85,7 @@ def build_estimate(
         region=region,
         profile=profile,
         price_book_version=price_book_version,
+        price_date=price_date,
         totals_by_category=dict(by_category),
         totals_by_service=dict(by_service),
     )

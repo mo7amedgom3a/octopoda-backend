@@ -1,7 +1,13 @@
 # `mcp` module
 
-> **Status: scaffold.** Registered as the `mcp` context. `server.py` and `tools.py` are
-> docstring stubs; no transport is mounted. This README is the design contract.
+> **Status (1 Dec 2026): live.** `POST /v1/mcp` serves MCP over Streamable HTTP (JSON-RPC 2.0,
+> stateless): `initialize`, `ping`, `tools/list` filtered by token scopes, `tools/call`. Tools come
+> from the agents tool layer through `agents.ports.inbound.AgentToolsPort`, so there is one
+> allowlist and no apply tool. Each tool needs one scope (`domain/value_objects.TOOL_SCOPES`) and
+> an `architectureId`. Calls are audited (`mcp.tool_call`), recorded in `agents.tool_calls`,
+> rate-limited per caller and can be switched off (`MCP_DISABLED_TOOLS`). `GET /v1/mcp/tools` is
+> the manifest. `server.py` / `tools.py` are unused stubs. Handoff:
+> [adel-agents-handoff.md](../../../../docs/backlog/adel-agents-handoff.md).
 
 Owns the **MCP server** that exposes the warehouse to external agents (Claude Code, Cursor,
 CLI/IDE agents). Tools are read/query/propose/validate only. **There is no apply tool and no
