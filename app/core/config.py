@@ -133,11 +133,22 @@ class Settings(BaseSettings):
 
     # LLM
     openai_api_key: str | None = None
+    openai_api_base: str | None = None
+    openai_model: str | None = None
+    anthropic_api_key: str | None = None
+    aws_region: str | None = None
+    bedrock_agent_id: str | None = None
+    bedrock_agent_alias_id: str | None = None
+    bedrock_agent_role_arn: str | None = None
+    action_group_lambda_arn: str | None = None
+    tool_gateway_url: str | None = None
+    tool_gateway_token: SecretStr | None = None
+    planner_model_id: str | None = None
     # Gateway model: "{provider}/{model}" or "dynamic/{route}" (see agents/infrastructure/llm.py).
     llm_model: str = "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast"
-    #: Who thinks for the agents: `mock` (deterministic rules over the real tools) until the
-    #: LangGraph runtime is registered in `app/api/deps.py:build_agent_runtime`.
-    agents_runtime: Literal["mock"] = "mock"
+    #: Who thinks for the agents: `mock` is fully local; `langgraph` requires an OpenAI-compatible
+    #: provider or AWS Bedrock configuration.
+    agents_runtime: Literal["mock", "langgraph"] = "mock"
     #: Pause between streamed steps of a mock run (makes the studio stream watchable in demos).
     agents_step_delay_ms: int = 0
     agents_run_timeout_seconds: float = 120.0

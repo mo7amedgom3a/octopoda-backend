@@ -7,6 +7,8 @@ from collections.abc import Callable
 
 import pytest
 
+from app.core.config import Settings
+from app.modules.agents.graph.graph import LangGraphRuntime
 from app.modules.agents.mock.runtime import MockRuntime
 from app.modules.agents.ports.outbound import AgentRuntime
 from app.modules.agents.testing import check_runtime, harness
@@ -40,3 +42,16 @@ async def test_harness_tools_run_without_a_database() -> None:
     assert proof["error"]["code"] == "OCTO_AGENT_501_NOT_AVAILABLE"
     denied = await rig.tools.call("terraform_apply")
     assert "error" in denied and rig.emit.tool_calls[-1]["denied"] is True
+
+
+def test_langgraph_runtime_is_unconfigured_without_a_provider() -> None:
+    settings = Settings(
+        openai_api_key=None,
+        openai_api_base=None,
+        cloudflare_account_id=None,
+        cloudflare_gateway_id=None,
+        planner_model_id=None,
+        bedrock_agent_id=None,
+    )
+    runtime = LangGraphRuntime(settings)
+    assert runtime.configured is False

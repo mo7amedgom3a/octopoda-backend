@@ -5,9 +5,9 @@ written against the code in this repository and the product contract in
 [`../../docs/product_context/`](../../docs/product_context/). When they disagree, the product
 contract and the code win; fix the document in the same PR.
 
-> **Status (27 Nov 2026):** the infrastructure boots, modules are wired and the **data layer is
-> implemented** (73 tables / 13 schemas, migration `0002`). Repositories, application services and
-> product routes are still stubs. Read every module README's status box before assuming behaviour.
+> **Status (1 Dec 2026):** implementation status varies by module; consult each module's status
+> section and the code before assuming behaviour. The internal agent API and deterministic mock
+> runtime are available; see the [agent API and frontend guide](agent-api.md).
 
 | Document | Read it when you need to… |
 | --- | --- |
@@ -16,6 +16,7 @@ contract and the code win; fix the document in the same PR.
 | [`../../docs/backend-architecture-design.md`](../../docs/backend-architecture-design.md) | Visual design guide: 13 pages covering runtime, modules, workflows, database, Redis/S3, Temporal and Docker |
 | [`../../docs/octopoda-backend-architecture.drawio`](../../docs/octopoda-backend-architecture.drawio) | Editable draw.io architecture/workflow/infrastructure diagram |
 | [`running.md`](running.md) | Run the stack with Docker Compose, work on the host, reset data, migrate, troubleshoot |
+| [`agent-api.md`](agent-api.md) | Call the internal agent API, inspect inputs/outputs, stream events, and integrate the frontend |
 | [`contributing.md`](contributing.md) | Add a module, use case, route, workflow or migration; follow layer rules; test and review |
 | [`../README.md`](../README.md) | Get the backend overview, stack, module map and quick start |
 | [`../app/modules/README.md`](../app/modules/README.md) | Understand the module template and how modules collaborate |

@@ -1,1 +1,11 @@
-"""Amazon Bedrock client factory."""
+"""Amazon Bedrock client factory.
+
+Credentials are resolved exclusively by boto3's standard provider chain. This module never
+accepts, stores or logs customer credentials.
+"""
+
+from boto3 import client
+
+
+def build_bedrock_runtime(region_name: str | None = None):
+    return client("bedrock-runtime", region_name=region_name)

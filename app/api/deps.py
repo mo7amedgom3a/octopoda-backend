@@ -39,6 +39,7 @@ from app.modules.agents.application.sessions import ERROR_NOT_FOUND as AGENT_NOT
 from app.modules.agents.application.sessions import AgentService
 from app.modules.agents.application.tool_gateway import ToolGateway
 from app.modules.agents.domain.entities import AgentRun, AgentSession
+from app.modules.agents.graph.graph import LangGraphRuntime
 from app.modules.agents.infrastructure.repositories import (
     SqlAgentMessageRepository,
     SqlAgentRunRepository,
@@ -1390,9 +1391,12 @@ ActionServiceDep = Annotated[ActionService, Depends(get_action_service)]
 
 
 def build_agent_runtime(settings: Settings) -> AgentRuntime:
-    """The one place a runtime is chosen. Register the LangGraph runtime here when it exists."""
+    """The one place a runtime is chosen. Provider-backed mode safely falls back to mock locally."""
     if settings.agents_runtime == "mock":
         return MockRuntime()
+    if settings.agents_runtime == "langgraph":
+        runtime = LangGraphRuntime(settings)
+        return runtime if runtime.configured else MockRuntime()
     raise ValueError(f"Unknown agents runtime {settings.agents_runtime!r}")  # pragma: no cover
 
 

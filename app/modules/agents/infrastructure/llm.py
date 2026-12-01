@@ -23,6 +23,16 @@ def gateway_base_url(settings: Settings) -> str:
 
 
 def build_chat_model(settings: Settings, *, model: str | None = None) -> ChatOpenAI:
+    if settings.openai_api_key or settings.openai_api_base:
+        return ChatOpenAI(
+            model=model or settings.openai_model or "gpt-4.1-mini",
+            base_url=settings.openai_api_base,
+            api_key=settings.openai_api_key or "not-required",
+            temperature=0,
+            max_completion_tokens=settings.llm_max_tokens,
+            timeout=settings.llm_timeout_seconds,
+            max_retries=2,
+        )
     if settings.cloudflare_api_token is None:
         raise LlmNotConfiguredError("CLOUDFLARE_API_TOKEN must be set")
     return ChatOpenAI(
