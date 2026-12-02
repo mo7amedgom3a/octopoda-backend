@@ -4,7 +4,7 @@
 Every field is required and has no default so the schema works with strict JSON-schema mode.
 """
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class TerraformFile(BaseModel):
@@ -26,3 +26,9 @@ class TerraformDraft(BaseModel):
     assumptions: list[str] = Field(
         description="Assumptions made where the request was ambiguous (empty list if none)."
     )
+
+    @model_validator(mode="after")
+    def _drop_empty_files(self) -> "TerraformDraft":
+        """A model may return empty optional files; an empty ``.tf`` is noise, not a draft."""
+        self.files = [item for item in self.files if item.content.strip()]
+        return self

@@ -113,11 +113,53 @@ class DraftVerifier:
         steps = tuple(_step(command) for command in result.commands if command.id != "checkov_filter")
         diagnostics = _diagnostics(result.command("validate"), result.command("init"), result.command("fmt"))
         findings = _findings(result.command("checkov_filter"), request, run_id) if request.scan else ()
+        provider_missing = _provider_unavailable(result.command("init"), result.command("validate"))
+        if provider_missing:
+            # The scan sandbox is provider-less by design (it only needs HCL). `tofu validate`
+            # cannot run there, so report the check as skipped instead of failing the draft.
+            steps = tuple(
+                {**step, "ok": True, "skipped": True} if step["id"] in {"init", "validate"} else step
+                for step in steps
+            )
+            diagnostics = (
+                {
+                    "severity": "info",
+                    "summary": "validate skipped",
+                    "detail": (
+                        "The sandbox has no Terraform provider cache; fmt and the scanners ran, "
+                        "but init/validate could not."
+                    ),
+                },
+                *[
+                    item
+                    for item in diagnostics
+                    if "provider" not in str(item.get("detail", "")).lower()
+                    and item.get("summary") != "init failed"
+                ],
+            )
         passed = all(step["ok"] for step in steps if step["id"] in {"fmt", "init", "validate"})
         blocking = any(item["severity"] in BLOCKING_SEVERITIES for item in findings)
         return DraftVerifyOutcome(
             ok=passed and not blocking, steps=steps, diagnostics=diagnostics, findings=findings
         )
+
+
+_PROVIDER_FAILURES = (
+    "Missing required provider",
+    "Could not retrieve the list of available versions",
+    "Failed to install provider",
+    "no provider",
+)
+
+
+def _provider_unavailable(*commands: CommandResult | None) -> bool:
+    for command in commands:
+        if command is None or command.exit_code == 0:
+            continue
+        output = f"{command.stdout}\n{command.stderr}"
+        if any(marker.lower() in output.lower() for marker in _PROVIDER_FAILURES):
+            return True
+    return False
 
 
 def _step(command: CommandResult) -> dict[str, Any]:

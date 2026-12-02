@@ -128,6 +128,38 @@ async def test_verifier_refuses_unsafe_paths() -> None:
     assert outcome.ok is False and outcome.error is not None
 
 
+class ProviderlessSandbox:
+    """The scan image has no provider cache: init/validate cannot run, fmt and scanners can."""
+
+    async def run(self, plan: ScanPlan) -> SandboxResult:
+        return SandboxResult(
+            commands=(
+                CommandResult("fmt", 0, "", "", False, 1),
+                CommandResult(
+                    "init",
+                    1,
+                    "",
+                    "Error: Missing required provider\nThis configuration requires provider "
+                    "registry.opentofu.org/hashicorp/aws.",
+                    False,
+                    1,
+                ),
+                CommandResult("validate", 1, "", "Error: Missing required provider", False, 1),
+            )
+        )
+
+
+@pytest.mark.asyncio
+async def test_verifier_reports_a_providerless_sandbox_as_skipped_not_failed() -> None:
+    outcome = await DraftVerifier(sandbox=ProviderlessSandbox(), backend="http", plugin_dir=None).verify(
+        _request(scan=False)
+    )
+    assert outcome.ok is True
+    skipped = {step["id"] for step in outcome.steps if step.get("skipped")}
+    assert skipped == {"init", "validate"}
+    assert outcome.diagnostics[0]["summary"] == "validate skipped"
+
+
 @pytest.mark.asyncio
 async def test_sandbox_tools_have_a_per_run_quota() -> None:
     rig = harness(FakeBackends(components=[component("main", "aws_vpc")]))

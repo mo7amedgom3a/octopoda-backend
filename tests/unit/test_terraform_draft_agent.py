@@ -107,6 +107,19 @@ async def test_rejects_empty_request() -> None:
         await TerraformDraftAgent(model()).draft("   ")
 
 
+def test_empty_optional_files_are_dropped() -> None:
+    draft = TerraformDraft.model_validate(
+        {
+            **DRAFT,
+            "files": [
+                {"path": "main.tf", "content": 'resource "aws_s3_bucket" "main" {}\n'},
+                {"path": "variables.tf", "content": "  \n"},
+            ],
+        }
+    )
+    assert [item.path for item in draft.files] == ["main.tf"]
+
+
 def test_build_chat_model_targets_gateway_compat() -> None:
     settings = Settings(
         environment="test",

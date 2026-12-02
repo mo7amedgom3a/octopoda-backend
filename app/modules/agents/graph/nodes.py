@@ -24,7 +24,15 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, To
 from langgraph.types import interrupt
 
 from app.modules.agents.application.catalog import AGENT_SPECS, NAMES, SPECIALISTS, proposal_title, route
-from app.modules.agents.application.skills import advisor, classifier, cost, iac, reviewer, security
+from app.modules.agents.application.skills import (
+    advisor,
+    classifier,
+    cost,
+    iac,
+    removal,
+    reviewer,
+    security,
+)
 from app.modules.agents.application.skills.answers import describe, summary_text
 from app.modules.agents.application.skills.base import Draft, SkillContext
 from app.modules.agents.application.skills.iac import Decl, Edge
@@ -142,9 +150,13 @@ async def route_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
         steps = list(dict.fromkeys(decision.steps)) or (route(intent) if change else [])
         question = decision.question if not state.get("report", {}).get("clarified") else None
         ctx.report["routing"] = decision.rationale[:300]
+    # An explicit removal is not a design task: never let the adding model handle it (removal.py).
     if agent == "planner":
         change = True  # the planner always plans; a question still gets an answer below
         steps = steps or route(intent)
+    if change and agent in {"chat", "planner"} and (target := await removal.detect(ctx)) is not None:
+        steps, question = ["iac"], None
+        ctx.report["routing"] = f"Explicit removal of `{target['handle']}`."
     if question and change:
         if deps.interrupts:
             return _leave(deps, next="clarify", pending=[], steps=[], question=question)
@@ -196,6 +208,9 @@ async def delegate_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
 async def iac_specialist(deps: RunDeps, intent: Intent) -> Draft:
     """A3: the model designs declarations; compile + repair are the skill's (model-assisted)."""
     ctx = deps.ctx
+    removed = await removal.plan(ctx)
+    if removed is not None:
+        return removed
     if not deps.thinker.available("iac"):
         return await iac.generate(ctx, intent)
     graph = await ctx.graph()
@@ -460,7 +475,14 @@ async def verify_proposal(ctx: SkillContext, proposal_id: str, *, agent: str) ->
         return
     ctx.report["verify"] = {
         "ok": bool(result.get("ok")),
-        "steps": [{"id": step.get("id"), "ok": step.get("ok")} for step in result.get("steps", [])],
+        "steps": [
+            {
+                "id": step.get("id"),
+                "ok": step.get("ok"),
+                **({"skipped": True} if step.get("skipped") else {}),
+            }
+            for step in result.get("steps", [])
+        ],
         "diagnostics": [
             f"{item.get('severity')}: {item.get('summary')}" for item in result.get("diagnostics", [])[:8]
         ],

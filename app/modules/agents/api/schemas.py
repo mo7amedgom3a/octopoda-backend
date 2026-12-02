@@ -144,11 +144,14 @@ class AgentMessageOut(ApiModel):
     run_id: str | None = None
     proposal_id: str | None = None
     sources: list[dict[str, Any]] = Field(default_factory=list)
+    #: The pending question/approval of an interrupted run, so a reloaded chat can offer the answer.
+    interrupt: dict[str, Any] | None = None
     created_at: datetime
 
     @classmethod
     def of(cls, message: AgentMessage) -> AgentMessageOut:
         content = message.content
+        interrupt = content.get("interrupt")
         return cls(
             id=encode(IdPrefix.MESSAGE, message.id),
             seq=message.seq,
@@ -158,6 +161,7 @@ class AgentMessageOut(ApiModel):
             run_id=content.get("runId"),
             proposal_id=content.get("proposalId"),
             sources=list(content.get("sources") or []),
+            interrupt=interrupt if isinstance(interrupt, dict) else None,
             created_at=message.created_at,
         )
 
