@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 
 import pytest
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.modules.agents.application.skills.base import Draft
 from app.modules.agents.graph import nodes
+from app.modules.agents.graph.models import plain_messages
 from app.modules.agents.graph.runtime import LangGraphRuntime
 from app.modules.agents.ports.outbound import AgentRequest
 from app.modules.agents.testing import harness
@@ -345,3 +346,9 @@ async def test_classifier_uses_the_model_only_for_catalog_kinds_with_confidence(
     assert all(op["op"] == "component.retype" and op["previous"] == "generic" for op in ops)
     advice = " ".join(outcome.report["advice"])
     assert "`maybe`" in advice and "`made-up`" in advice
+
+
+def test_content_blocks_are_flattened_for_the_gateway() -> None:
+    message = HumanMessage(content=[{"type": "text", "text": "hello "}, {"type": "text", "text": "world"}])
+    [plain] = plain_messages([message])
+    assert plain.content == "hello world"

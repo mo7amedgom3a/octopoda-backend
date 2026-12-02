@@ -73,12 +73,13 @@ class Thinker:
                 await self.emit.node("budget", agent=agent, detail={"used": self.meter.used})
             return None
         runnable: Any = model.bind_tools(list(tools)) if tools else model
+        payload = plain_messages(messages)
         started = time.monotonic()
         try:
             if on_token is None:
-                message = cast(AIMessage, await runnable.ainvoke(list(messages)))
+                message = cast(AIMessage, await runnable.ainvoke(payload))
             else:
-                message = await self._stream(runnable, messages, on_token)
+                message = await self._stream(runnable, payload, on_token)
         except _PASS_THROUGH:
             raise
         except Exception as exc:  # noqa: BLE001 - a provider failure falls back to the skills
@@ -153,6 +154,16 @@ class Thinker:
         return None
 
 
+def plain_messages(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
+    """Workers AI's compat endpoint only accepts string content; the agents only use the text."""
+    return [
+        message
+        if isinstance(message.content, str)
+        else message.model_copy(update={"content": text_of(message)})
+        for message in messages
+    ]
+
+
 def text_of(message: BaseMessage | AIMessageChunk) -> str:
     content = message.content
     if isinstance(content, str):
@@ -181,4 +192,4 @@ def _estimate(messages: Sequence[BaseMessage]) -> int:
     return sum(len(text_of(message)) for message in messages) // 4
 
 
-__all__ = ["ModelRouter", "Thinker", "parse_json", "text_of"]
+__all__ = ["ModelRouter", "Thinker", "parse_json", "plain_messages", "text_of"]

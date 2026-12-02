@@ -136,7 +136,8 @@ def content_hash(title: str, content: str) -> str:
 
 
 class KnowledgeIngestor:
-    def __init__(self, store: KnowledgeStore, embedder: Embedder | None, *, batch: int = 64) -> None:
+    #: Workers AI bge-m3 accepts ~60k tokens per request; 8 chunks stay well under it.
+    def __init__(self, store: KnowledgeStore, embedder: Embedder | None, *, batch: int = 8) -> None:
         self._store = store
         self._embedder = embedder
         self._batch = batch

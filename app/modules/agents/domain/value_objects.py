@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 
-EMBEDDING_DIMENSIONS = 1536  # text-embedding-3-small / Titan v2 (1024 → pad or change per corpus)
+EMBEDDING_DIMENSIONS = 1024  # workers-ai/@cf/baai/bge-m3 (the gateway's reachable embedding model)
 
 
 class SessionStatus(StrEnum):

@@ -167,7 +167,7 @@ chunks are embedded, and chunks removed from a source are deleted. It runs from
 | `AGENTS_CHECKPOINT_DSN` | `DATABASE_URL` | psycopg DSN for the checkpointer |
 | `AGENTS_INTERRUPT_TIMEOUT_SECONDS` | 86400 | How long an interrupted run waits |
 | `AGENTS_SANDBOX_VERIFY` / `AGENTS_SANDBOX_CALLS_PER_RUN` | false / 2 | Verify every proposal with `tofu validate`; sandbox quota |
-| `AGENTS_EMBEDDING_MODEL` | — | e.g. `openai/text-embedding-3-small` (1536 dims) |
+| `AGENTS_EMBEDDING_MODEL` | — | `workers-ai/@cf/baai/bge-m3` (1024 dims; migration `0013`) |
 | `AGENTS_KNOWLEDGE_INGEST_ENABLED` / `AGENTS_KNOWLEDGE_SCHEDULE_CRON` | false / Mon 03:30 | Weekly corpus ingest |
 
 ## Invariants
