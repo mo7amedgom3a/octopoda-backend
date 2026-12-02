@@ -236,3 +236,15 @@ async def test_a_formatting_error_fails_validation(tmp_path) -> None:
     )
     if not result.ok:
         assert result.diagnostics[0].code == "OCTO_TF_422_FMT"
+
+
+async def test_edges_become_iam_policies_and_resolve_the_role(catalog_rules: dict[str, KindRule]) -> None:
+    module = await _render(catalog_rules)
+    files = module.files
+
+    # The orders fixture: the lambda reads/writes the bucket and publishes to the queue.
+    assert "aws_iam_role_policy" in files["iam.tf"]
+    assert "s3:GetObject" in files["iam.tf"] and "s3:PutObject" in files["iam.tf"]
+    assert "sqs:SendMessage" in files["iam.tf"]
+    assert "role" in files["lambda_function.tf"]
+    assert "aws_iam_role.orders-lambda-role.arn" in files["lambda_function.tf"]

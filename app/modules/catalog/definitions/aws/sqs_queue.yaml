@@ -36,7 +36,9 @@ connections:
   outbound:
     - to: aws_lambda_function
       intents: [triggers]
-      compiles: [event_source_mapping]
+      iam:
+        triggers: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+      compiles: [event_source_mapping, iam_statement]
 
 terraform:
   resource: aws_sqs_queue

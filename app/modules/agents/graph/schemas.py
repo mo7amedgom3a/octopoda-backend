@@ -20,6 +20,10 @@ class Declaration(BaseModel):
     alias: str = Field(description="catalog DSL alias, e.g. lambda, sqs, s3, rds, subnet")
     handle: str = Field(pattern=r"^[a-z][a-z0-9-]{1,62}$")
     parent: str | None = None
+    #: Companion owner: `iam-role <handle> of <lambda>`. Required companions of a Lambda use it.
+    owner: str | None = None
+    #: Rename an existing handle: `lambda <new> was <old>`. The component id is kept.
+    was: str | None = None
     attrs: dict[str, Any] = Field(default_factory=dict)
 
 

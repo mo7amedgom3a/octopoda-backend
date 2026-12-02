@@ -33,7 +33,7 @@ from app.modules.agents.application.skills import (
     reviewer,
     security,
 )
-from app.modules.agents.application.skills.answers import describe, summary_text
+from app.modules.agents.application.skills.answers import describe, outcome_block, summary_text
 from app.modules.agents.application.skills.base import Draft, SkillContext
 from app.modules.agents.application.skills.iac import Decl, Edge
 from app.modules.agents.application.skills.intent import Intent, parse
@@ -215,13 +215,32 @@ async def iac_specialist(deps: RunDeps, intent: Intent) -> Draft:
         return await iac.generate(ctx, intent)
     graph = await ctx.graph()
     kinds = (await ctx.call("list_kinds")).get("kinds", [])
-    existing = {item["handle"] for item in graph.get("components", [])}
+    components = graph.get("components", [])
+    existing = {item["handle"] for item in components}
     base_prompt = "\n\n".join(
         (
             fence_text(str(graph.get("octo") or ""), label="head.octo"),
             fence_facts(
                 [
-                    {"typeKey": kind.get("typeKey"), "allowedParents": kind.get("allowedParents", [])}
+                    {
+                        "handle": item.get("handle"),
+                        "kind": item.get("kind"),
+                        "parent": item.get("parentId"),
+                    }
+                    for item in components
+                ],
+                label="existing",
+            ),
+            fence_facts(
+                [
+                    {
+                        "typeKey": kind.get("typeKey"),
+                        "allowedParents": kind.get("allowedParents", []),
+                        "requiredAttrs": kind.get("requiredAttrs", []),
+                        "defaults": kind.get("defaults", {}),
+                        "companions": kind.get("companions", []),
+                        "connections": kind.get("connections", []),
+                    }
                     for kind in kinds
                 ],
                 label="catalog",
@@ -267,7 +286,14 @@ async def iac_specialist(deps: RunDeps, intent: Intent) -> Draft:
 
 def _declarations(draft: OctoDraft, existing: set[str]) -> tuple[list[Decl], list[Edge]]:
     decls = [
-        Decl(item.alias.strip(), item.handle, dict(item.attrs), item.parent)
+        Decl(
+            item.alias.strip(),
+            item.handle,
+            dict(item.attrs),
+            item.parent,
+            owner=item.owner.strip() if item.owner else None,
+            was=item.was.strip() if item.was else None,
+        )
         for item in draft.declarations
         if item.handle not in existing
     ]
@@ -497,13 +523,12 @@ async def summarize_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
     lead = state.get("lead") or deps.request.agent
     proposal = state.get("proposal_id")
     drafts = _drafts(state)
+    # `agents` (the model's rationale) is deliberately absent: it can claim changes that the
+    # reviewer dropped. The deterministic outcome block below is the only source of truth.
     facts = {
         "lead": lead,
         "proposalPrepared": bool(proposal),
-        **{
-            key: ctx.report.get(key)
-            for key in ("plan", "notes", "advice", "review", "cost", "ops", "agents", "verify")
-        },
+        **{key: ctx.report.get(key) for key in ("plan", "notes", "advice", "review", "cost", "verify")},
     }
     reply = None
     if deps.thinker.available(lead):
@@ -514,9 +539,12 @@ async def summarize_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
                 SystemMessage(content=f"{prompt('system')}\n\n{prompt('summarize')}"),
                 HumanMessage(content=f"Request:\n{_text(state)}\n\n{fence_facts(facts)}"),
             ],
-            on_token=lambda chunk: _speak(deps, chunk),
         )
-    if reply is None or not text_of(reply).strip():
+    outcome = outcome_block(proposal, ctx.report)
+    context = text_of(reply).strip() if reply is not None else ""
+    if context:
+        await ctx.say(f"{outcome}\n\n{context}")
+    else:
         await ctx.say(summary_text(drafts, proposal, ctx.report))
     return _leave(deps)
 

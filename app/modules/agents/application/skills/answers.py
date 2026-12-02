@@ -106,8 +106,36 @@ def summary_text(drafts: list[Draft], proposal: str | None, report: dict[str, An
     return "\n".join(lines).strip()
 
 
+def outcome_block(proposal: str | None, report: dict[str, Any]) -> str:
+    """The part of the reply that is never model-written: exactly the ops that survived review.
+
+    The model used to be asked for the whole summary; it would restate the request as if it had
+    been implemented (for example "added orders-fn, orders-s3-fn and orders-bucket" while the
+    reviewer had dropped every add). This block is derived from ``report["notes"]``, which the
+    reviewer filters to the surviving ops, so the outcome cannot disagree with the proposal.
+    """
+    review = report.get("review") or {}
+    notes = [str(note) for note in report.get("notes") or []]
+    if proposal:
+        lines = ["**Proposal outcome**", ""]
+        lines += [f"- {note}" for note in notes] or ["- One proposal is ready for review."]
+        dropped = [str(item) for item in review.get("dropped") or []]
+        if dropped:
+            lines += ["", "**Not included**", *[f"- {item}" for item in dropped[:5]]]
+        if cost := describe_cost(report):
+            lines += ["", cost]
+        lines += ["", "Nothing changes until you accept it in the studio."]
+        return "\n".join(lines)
+    reasons = [str(reason) for reason in review.get("reasons") or []] or ["No proposal was prepared."]
+    lines = ["**No proposal was prepared**", "", *[f"- {reason}" for reason in reasons[:5]]]
+    advice = [str(item) for item in report.get("advice") or []]
+    if advice:
+        lines += ["", "**Advice**", *[f"- {item}" for item in advice[:4]]]
+    return "\n".join(lines)
+
+
 def _label(kind: str) -> str:
     return kind.removeprefix("aws_").replace("_", " ")
 
 
-__all__ = ["describe", "review_only", "summary_text"]
+__all__ = ["describe", "outcome_block", "review_only", "summary_text"]

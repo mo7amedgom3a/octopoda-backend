@@ -58,6 +58,11 @@ connections:
     - to: aws_security_group
       intents: [secured_by]
       compiles: [sg_attachment]
+    - to: aws_lambda_function
+      intents: [invokes]
+      iam:
+        invokes: [lambda:InvokeFunction]
+      compiles: [iam_statement]
   inbound:
     - from: aws_sqs_queue
       intents: [triggers]

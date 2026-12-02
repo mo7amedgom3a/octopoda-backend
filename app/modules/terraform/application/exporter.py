@@ -37,6 +37,7 @@ UNRENDERABLE = "OCTO_TF_400_UNRENDERABLE_KIND"
 UNCOMPILED = "OCTO_TF_400_UNCOMPILED_EDGE"
 UNKNOWN_ATTRIBUTE = "OCTO_TF_400_UNKNOWN_ATTRIBUTE"
 MISSING_PARENT = "OCTO_TF_400_MISSING_PARENT"
+MISSING_ATTRIBUTE = "OCTO_TF_400_MISSING_ATTRIBUTE"
 
 #: Companion kind → (owner attribute, referenced attribute of the companion).
 _COMPANION_ATTRIBUTE: dict[str, tuple[str, str]] = {
@@ -53,7 +54,17 @@ _SECURITY_GROUP_ATTRIBUTE: dict[str, str] = {
 }
 
 #: Edge compile kinds this renderer implements; the rest produce a warning diagnostic.
-_COMPILED = frozenset({"env_ref", "iam_statement", "sg_attachment"})
+_COMPILED = frozenset({"env_ref", "iam_statement", "sg_attachment", "event_source_mapping"})
+
+#: Attributes that point at another component when authored as a handle (the agent writes these).
+_REFERENCE_COMPONENT: dict[str, tuple[str, str]] = {
+    "role": ("aws_iam_role", "arn"),
+    "db_subnet_group_name": ("aws_db_subnet_group", "name"),
+    "parameter_group_name": ("aws_db_parameter_group", "name"),
+}
+
+#: What a Lambda needs to consume an SQS queue when the edge carries no explicit actions.
+_SQS_TRIGGER_ACTIONS = frozenset({"sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"})
 
 _ARN_LEAVES = {"load_balancer_arn", "certificate_arn", "target_group_arn", "role_arn"}
 _NAME_LEAVES = {"db_subnet_group_name", "parameter_group_name"}
@@ -96,6 +107,16 @@ class _Edge:
     actions: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class _Extra:
+    """A resource that is not a component: today an SQS → Lambda event source mapping."""
+
+    kind: str
+    name: str
+    body: Body
+    comment: str = ""
+
+
 @dataclass
 class _Rendered:
     files: dict[str, str] = field(default_factory=dict)
@@ -103,6 +124,7 @@ class _Rendered:
     variables: dict[str, str] = field(default_factory=dict)
     iam: dict[UUID, set[str]] = field(default_factory=dict)
     addresses: dict[str, UUID] = field(default_factory=dict)
+    extras: list[_Extra] = field(default_factory=list)
     components: int = 0
 
     def warn(self, code: str, message: str, *, address: str | None = None) -> None:
@@ -278,6 +300,8 @@ def _render(
             continue
         body = _component_body(component, components, rule, rules, edges, rendered)
         _emit(rendered, component, body)
+    for extra in rendered.extras:
+        _emit_extra(rendered, extra)
     _emit_iam(rendered, renderable)
     return rendered
 
@@ -294,6 +318,13 @@ def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it r
     config = _effective_config(component, rule, properties, rendered)
     _apply_parent(component, components, rule, properties, config, rendered)
     _apply_companions(component, components, properties, config, rendered)
+    if component.kind == "aws_lambda_function" and _role_of(component, components) is None:
+        rendered.warn(
+            MISSING_ATTRIBUTE,
+            f"{component.handle}: no execution role (add an iam-role companion)",
+            address=component.address,
+        )
+    _resolve_references(component, components, config)
     _apply_redacted(component, properties, config, rendered)
     _apply_edges(component, components, rule, properties, config, edges, rendered)
     _apply_tags(component, properties, config)
@@ -383,7 +414,7 @@ def _apply_redacted(
         _set_path(config, properties, path, Raw(f"var.{name}"))
 
 
-def _apply_edges(  # noqa: PLR0917 - a renderer helper takes the context it reads
+def _apply_edges(  # noqa: PLR0917, PLR0912 - one branch per compile kind
     component: _Component,
     components: Mapping[UUID, _Component],
     rule: KindRule,
@@ -398,35 +429,46 @@ def _apply_edges(  # noqa: PLR0917 - a renderer helper takes the context it read
         target = components.get(edge.to_id)
         if target is None or target.kind == GENERIC_KIND:
             continue
-        allowed = _edge_rule(rule, target.kind)
+        allowed = _edge_rule(rule, target.kind, edge.intent)
         if allowed is None:
             continue
-        compile_kind = _compile_kind(allowed.compiles)
-        if compile_kind is None:
-            rendered.warn(
-                UNCOMPILED,
-                f"{component.handle} → {target.address} ({edge.intent}): no compiler for "
-                f"{', '.join(allowed.compiles) or 'this edge'}",
-                address=component.address,
-            )
-            continue
-        if compile_kind == "env_ref":
+        # `compiles` lists everything the edge means, not alternatives: a lambda → S3 edge is an
+        # environment variable *and* an IAM policy; a queue trigger is a resource *and* a policy.
+        compiles = set(allowed.compiles)
+        actions = edge.actions or allowed.actions
+        applied = False
+        if "env_ref" in compiles:
             _compile_env_ref(target, config)
-        elif compile_kind == "sg_attachment":
+            applied = True
+        if "sg_attachment" in compiles:
             path = _SECURITY_GROUP_ATTRIBUTE.get(component.kind)
             if path:
                 _append_path(config, properties, path, Raw(f"{target.address}.id"))
-        elif compile_kind == "iam_statement":
-            owner = components.get(component.owned_by_id) if component.owned_by_id else None
-            role = owner if owner is not None and owner.kind == "aws_iam_role" else None
+                applied = True
+        if "event_source_mapping" in compiles:
+            _compile_event_source_mapping(component, target, components, actions, rendered)
+            applied = True
+        if "iam_statement" in compiles:
+            role = _role_of(component, components)
+            if role is None and target.kind == "aws_lambda_function":
+                # A queue's `triggers` edge grants the receiving Lambda permission to poll.
+                role = _role_of(target, components)
             if role is None:
                 rendered.warn(
                     UNCOMPILED,
                     f"{component.handle} → {target.address}: no IAM role to attach {edge.intent}",
                     address=component.address,
                 )
-                continue
-            rendered.iam.setdefault(role.id, set()).update(edge.actions)
+            else:
+                rendered.iam.setdefault(role.id, set()).update(actions)
+                applied = True
+        if not applied:
+            rendered.warn(
+                UNCOMPILED,
+                f"{component.handle} → {target.address} ({edge.intent}): no compiler for "
+                f"{', '.join(allowed.compiles) or 'this edge'}",
+                address=component.address,
+            )
 
 
 def _apply_tags(component: _Component, properties: Mapping[str, Any], config: dict[str, Any]) -> None:
@@ -487,6 +529,32 @@ def _emit(rendered: _Rendered, component: _Component, body: Body) -> None:
     rendered.files[filename] = chunk if existing is None else f"{existing}\n{chunk}"
 
 
+def _emit_extra(rendered: _Rendered, extra: _Extra) -> None:
+    lines = hcl.block("resource", extra.body, labels=[extra.kind, extra.name])
+    header = hcl.comment(extra.comment) if extra.comment else None
+    chunk = hcl.document([header, *lines] if header else lines)
+    filename = _filename(extra.kind)
+    existing = rendered.files.get(filename)
+    rendered.files[filename] = chunk if existing is None else f"{existing}\n{chunk}"
+
+
+def _policy_expression(actions: Sequence[str]) -> str:
+    """An HCL object for `jsonencode`; `terraform fmt` aligns object keys, so build it aligned."""
+    action_list = ", ".join(json.dumps(action) for action in actions)
+    return (
+        "jsonencode({\n"
+        "  Statement = [\n"
+        "    {\n"
+        f"      Action   = [{action_list}]\n"
+        '      Effect   = "Allow"\n'
+        '      Resource = ["*"]\n'
+        "    },\n"
+        "  ]\n"
+        '  Version = "2012-10-17"\n'
+        "})"
+    )
+
+
 def _emit_iam(rendered: _Rendered, renderable: Mapping[UUID, _Component]) -> None:
     if not rendered.iam:
         return
@@ -497,18 +565,11 @@ def _emit_iam(rendered: _Rendered, renderable: Mapping[UUID, _Component]) -> Non
         if role is None or not actions:
             continue
         handle = f"{_slug(role.handle)}-policy"
-        statement = {
-            "Version": "2012-10-17",
-            "Statement": [{"Effect": "Allow", "Action": actions, "Resource": ["*"]}],
-        }
         body = (
             Body()
             .attribute("name", handle)
             .attribute("role", Raw(f"{role.address}.id"))
-            .attribute(
-                "policy",
-                Raw("jsonencode(" + json.dumps(statement, sort_keys=True, separators=(",", ": ")) + ")"),
-            )
+            .attribute("policy", Raw(_policy_expression(actions)))
         )
         chunks.extend(hcl.block("resource", body, labels=["aws_iam_role_policy", handle]))
         chunks.append("")
@@ -533,15 +594,12 @@ def _reference_attribute(leaf: str, address: str) -> str:
     return f"{address}.id"
 
 
-def _compile_kind(compiles: Sequence[str]) -> str | None:
-    for candidate in ("env_ref", "sg_attachment", "iam_statement"):
-        if candidate in compiles:
-            return candidate
-    return None
-
-
-def _edge_rule(rule: KindRule, target_kind: str) -> EdgeRuleDTO | None:
-    return next((edge for edge in rule.connections if edge.kind == target_kind), None)
+def _edge_rule(rule: KindRule, target_kind: str, intent: str) -> EdgeRuleDTO | None:
+    """The catalog rule for this exact (target, intent); a lambda→S3 `writes_to` is not `reads_from`."""
+    return next(
+        (edge for edge in rule.connections if edge.kind == target_kind and intent in edge.intents),
+        None,
+    )
 
 
 def _compile_env_ref(target: _Component, config: dict[str, Any]) -> None:
@@ -558,6 +616,83 @@ def _compile_env_ref(target: _Component, config: dict[str, Any]) -> None:
     variables[name] = Raw(f"{target.address}.{attribute}")
     environment["variables"] = variables
     config["environment"] = environment
+
+
+def _compile_event_source_mapping(
+    source: _Component,
+    target: _Component,
+    components: Mapping[UUID, _Component],
+    actions: Sequence[str],
+    rendered: _Rendered,
+) -> None:
+    """SQS → Lambda is a resource of its own, not an argument of either component."""
+    name = f"{_slug(source.handle)}-{_slug(target.handle)}"
+    if any(extra.name == name for extra in rendered.extras):
+        return
+    body = (
+        Body()
+        .attribute("event_source_arn", Raw(f"{source.address}.arn"))
+        .attribute("function_name", Raw(f"{target.address}.arn"))
+        .attribute("batch_size", 10)
+        .attribute("enabled", True)
+    )
+    rendered.extras.append(
+        _Extra(
+            "aws_lambda_event_source_mapping",
+            name,
+            body,
+            comment=f"octopoda: {source.handle} triggers {target.handle}",
+        )
+    )
+    role = _role_of(target, components)
+    if role is None:
+        rendered.warn(
+            UNCOMPILED,
+            f"{source.handle} → {target.address}: the Lambda has no IAM role for the trigger policy",
+            address=source.address,
+        )
+        return
+    rendered.iam.setdefault(role.id, set()).update(actions or _SQS_TRIGGER_ACTIONS)
+
+
+def _role_of(component: _Component, components: Mapping[UUID, _Component]) -> _Component | None:
+    """The IAM role a component runs as: a companion it owns, or the handle it references."""
+    # A companion role is owned *by* the component (`candidate.owned_by_id == component.id`).
+    for item in components.values():
+        if item.owned_by_id == component.id and item.kind == "aws_iam_role":
+            return item
+    value = component.overrides.get("role")
+    if isinstance(value, str):
+        return next(
+            (item for item in components.values() if item.kind == "aws_iam_role" and item.handle == value),
+            None,
+        )
+    if isinstance(value, Raw) and value.expression.startswith("aws_iam_role."):
+        handle = value.expression.split(".")[1]
+        return next(
+            (item for item in components.values() if item.kind == "aws_iam_role" and item.handle == handle),
+            None,
+        )
+    return None
+
+
+def _resolve_references(
+    component: _Component, components: Mapping[UUID, _Component], config: dict[str, Any]
+) -> None:
+    """Turn a handle authored in a reference attribute into an HCL reference.
+
+    The IaC agent writes `role = "notifications-exec-role"`; Terraform needs
+    `aws_iam_role.notifications-exec-role.arn`. The importer's data already has the same shape.
+    """
+    by_handle = {item.handle: item for item in components.values()}
+    for attribute, (kind, target_attribute) in _REFERENCE_COMPONENT.items():
+        value = config.get(attribute)
+        if not isinstance(value, str):
+            continue
+        referenced = by_handle.get(value)
+        if referenced is None or referenced.kind != kind:
+            continue
+        config[attribute] = Raw(f"{referenced.address}.{target_attribute}")
 
 
 # --- helpers ------------------------------------------------------------------------------------

@@ -17,6 +17,19 @@ class CatalogKindsBackend:
                 "category": kind.category,
                 "isContainer": kind.is_container,
                 "allowedParents": list(kind.allowed_parents),
+                # The authoring contract: the design model needs required/defaults/companions and
+                # the allowed edges, not just the parents (one call, not a get_kind per kind).
+                "requiredAttrs": list(kind.required_attrs),
+                "defaults": dict(kind.defaults),
+                "companions": list(kind.companions),
+                "connections": [
+                    {
+                        "direction": rule.direction,
+                        "kind": rule.kind,
+                        "intents": list(rule.intents),
+                    }
+                    for rule in kind.connections
+                ],
             }
             for kind in page.data
         ]

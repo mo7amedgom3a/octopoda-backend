@@ -31,13 +31,16 @@ class Decl:
     handle: str
     attrs: dict[str, Any] = field(default_factory=dict)
     parent: str | None = None
+    owner: str | None = None  # the `of <owner>` companion clause
+    was: str | None = None  # the `was <old-handle>` rename clause
 
     def line(self) -> str:
-        parts = [
-            self.alias,
-            self.handle,
-            *(fmt_attr(key, value) for key, value in sorted(self.attrs.items())),
-        ]
+        parts = [self.alias, self.handle]
+        if self.owner:
+            parts += ["of", self.owner]
+        if self.was:
+            parts += ["was", self.was]
+        parts += [fmt_attr(key, value) for key, value in sorted(self.attrs.items())]
         return " ".join(parts)
 
 
@@ -83,6 +86,73 @@ async def generate(ctx: SkillContext, intent: Intent) -> Draft:
     )
 
 
+LAMBDA_ALIASES = frozenset({"lambda", "aws_lambda_function"})
+ROLE_ALIASES = frozenset({"iam-role", "aws_iam_role"})
+LOG_ALIASES = frozenset({"log-group", "aws_cloudwatch_log_group"})
+
+#: The trust policy every generated Lambda execution role needs (the standard AWS service principal).
+LAMBDA_TRUST = (
+    '{"Version":"2012-10-17","Statement":[{"Effect":"Allow",'
+    '"Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
+)
+
+
+def _prepare_declarations(decls: list[Decl], existing: set[str]) -> tuple[list[Decl], list[str]]:
+    """A Lambda's execution role and log group are catalog companions.
+
+    Attach the role the model referenced, or create one (`<fn>-exec-role`), and add a correctly
+    named log group, so the exported HCL has a real `aws_iam_role.<x>.arn` instead of a handle
+    string.
+    """
+    advice: list[str] = []
+    handles = existing | {decl.handle for decl in decls}
+    additions: list[Decl] = []
+    for decl in decls:
+        if decl.alias not in LAMBDA_ALIASES:
+            continue
+        role_handle = decl.attrs.get("role")
+        role = (
+            next(
+                (item for item in decls if item.handle == role_handle and item.alias in ROLE_ALIASES),
+                None,
+            )
+            if isinstance(role_handle, str)
+            else None
+        )
+        if role is not None:
+            role.owner = decl.handle
+            decl.attrs.pop("role", None)
+        elif not (isinstance(role_handle, str) and role_handle in existing):
+            handle = f"{decl.handle}-exec-role"
+            if handle not in handles:
+                additions.append(
+                    Decl(
+                        "iam-role",
+                        handle,
+                        {"name": handle, "assume_role_policy": LAMBDA_TRUST},
+                        owner=decl.handle,
+                    )
+                )
+                handles.add(handle)
+                decl.attrs.pop("role", None)
+        if any(item.alias in LOG_ALIASES and item.owner == decl.handle for item in decls):
+            continue
+        handle = f"{decl.handle}-log-group"
+        if handle in handles:
+            continue
+        name = str(decl.attrs.get("function_name") or decl.handle)
+        additions.append(
+            Decl(
+                "log-group",
+                handle,
+                {"name": f"/aws/lambda/{name}", "retention_in_days": 14},
+                owner=decl.handle,
+            )
+        )
+        handles.add(handle)
+    return decls + additions, advice
+
+
 async def build(
     ctx: SkillContext,
     decls: list[Decl],
@@ -97,6 +167,8 @@ async def build(
     added lines are dropped. Lines the person wrote are never touched."""
     graph = await ctx.graph()
     revision = int(graph.get("revision", 0))
+    existing = {str(item["handle"]) for item in graph.get("components", []) if item.get("handle")}
+    decls, skipped = _prepare_declarations(decls, existing)
     await ctx.step(
         "plan",
         AGENT,
@@ -104,7 +176,11 @@ async def build(
         declarations=[f"{decl.alias} {decl.handle}" for decl in decls],
     )
     if not decls and not edges:
-        return Draft(AGENT, base_revision=revision, advice=["Everything requested already exists."])
+        return Draft(
+            AGENT,
+            base_revision=revision,
+            advice=[*skipped, "Everything requested already exists."],
+        )
 
     text = str(graph.get("octo") or f"architecture {ctx.request.architecture}\n")
     outline = await ctx.call("parse_dsl", text=text)
@@ -139,7 +215,7 @@ async def build(
         return Draft(
             AGENT,
             base_revision=revision,
-            advice=["I could not produce a valid .octo patch: " + "; ".join(messages)],
+            advice=[*skipped, "I could not produce a valid .octo patch: " + "; ".join(messages)],
             data={"diagnostics": result.get("diagnostics", [])},
         )
     kept = [decl for decl in decls if decl.line().strip() in {line.strip() for line in added}]
@@ -153,6 +229,7 @@ async def build(
         AGENT,
         ops=list(result.get("ops", [])),
         notes=notes,
+        advice=skipped,
         base_revision=int(result.get("baseRevision", revision)),
         data={"octoPatch": [decl.line() for decl in kept] + [e.line() for e in edges if e.line() in added]},
     )
