@@ -324,6 +324,10 @@ def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it r
             f"{component.handle}: no execution role (add an iam-role companion)",
             address=component.address,
         )
+    if component.kind == "aws_lambda_function" and not ({"filename", "s3_bucket", "image_uri"} & set(config)):
+        # `terraform validate` requires one of these for a Zip function. The artifact is supplied
+        # at deploy time; the convention is `<handle>.zip` in the module directory.
+        config["filename"] = f"{_slug(component.handle)}.zip"
     _resolve_references(component, components, config)
     _apply_redacted(component, properties, config, rendered)
     _apply_edges(component, components, rule, properties, config, edges, rendered)
@@ -482,38 +486,56 @@ def _apply_tags(component: _Component, properties: Mapping[str, Any], config: di
 
 def _body(config: Mapping[str, Any], properties: Mapping[str, Any]) -> Body:
     body = Body()
-    blocks: list[tuple[str, str, Any]] = []
     for key in sorted(config):
         prop = properties.get(key) or {}
-        value = config[key]
         marker = prop.get("x-tf-block")
+        value = config[key]
         if isinstance(marker, str):
-            blocks.append((key, marker, value))
-            continue
-        if key == "depends_on" and isinstance(value, list):
+            _emit_block(body, key, marker, prop, value)
+        elif key == "depends_on" and isinstance(value, list):
             body.attribute(key, value)
-            continue
-        body.attribute(key, value)
-    for name, marker, value in blocks:
-        _emit_block(body, name, marker, value)
+        else:
+            body.attribute(key, value)
     return body
 
 
-def _emit_block(body: Body, name: str, marker: str, value: Any) -> None:
-    if marker == "single":
-        if isinstance(value, dict):
-            body.block(name, Body().attributes(value))
-        return
+def _emit_block(body: Body, name: str, marker: str, schema: Mapping[str, Any], value: Any) -> None:
+    """Render a nested block from the schema, recursively.
+
+    ``x-tf-block`` is on every nested level of the generated schema (for example
+    `server_side_encryption_configuration → rule → apply_server_side_encryption_by_default`).
+    Rendering a nested block as an attribute (`rule = [{...}]`) is invalid HCL.
+    """
+    nested = _block_properties(schema)
     if marker == "map":
-        if isinstance(value, dict):
-            for item in value.values():
-                if isinstance(item, dict):
-                    body.block(name, Body().attributes(item))
+        items = value.values() if isinstance(value, dict) else []
+    elif marker in {"list", "single"}:
+        items = [value] if isinstance(value, dict) else (value if isinstance(value, list) else [])
+    else:
+        items = []
+    if not items:
+        body.attribute(name, value)
         return
-    if isinstance(value, list):
-        for item in value:
-            if isinstance(item, dict):
-                body.block(name, Body().attributes(item))
+    for item in items:
+        if isinstance(item, dict):
+            body.block(name, _nested_body(item, nested))
+
+
+def _nested_body(values: Mapping[str, Any], properties: Mapping[str, Any]) -> Body:
+    body = Body()
+    for key in sorted(values):
+        prop = properties.get(key) or {}
+        marker = prop.get("x-tf-block")
+        if isinstance(marker, str):
+            _emit_block(body, key, marker, prop, values[key])
+        else:
+            body.attribute(key, values[key])
+    return body
+
+
+def _block_properties(schema: Mapping[str, Any]) -> Mapping[str, Any]:
+    item = schema.get("items") if schema.get("type") == "array" else schema
+    return (item or {}).get("properties") or {}
 
 
 def _emit(rendered: _Rendered, component: _Component, body: Body) -> None:

@@ -119,6 +119,8 @@ def _prepare_declarations(decls: list[Decl], existing: set[str]) -> tuple[list[D
             if isinstance(role_handle, str)
             else None
         )
+        if not ({"filename", "s3_bucket", "image_uri"} & set(decl.attrs)):
+            decl.attrs["filename"] = f"{decl.handle}.zip"
         if role is not None:
             role.owner = decl.handle
             decl.attrs.pop("role", None)
