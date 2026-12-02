@@ -41,6 +41,16 @@ class ComponentReparent(Document):
     parent_id: UUID | str | None
 
 
+class ComponentRetype(Document):
+    """Change a component's catalog kind, keeping its id, handle, overrides and edges. Used to
+    classify an imported ``generic`` component (A7). ``previous`` is an optimistic check."""
+
+    op: Literal["component.retype"] = "component.retype"
+    target_id: UUID
+    kind: str = Field(min_length=1, max_length=128)
+    previous: str | None = None
+
+
 class ComponentRemove(Document):
     op: Literal["component.remove"] = "component.remove"
     target_id: UUID
@@ -94,6 +104,7 @@ ChangeOp = Annotated[
     ComponentAdd
     | ComponentUpdate
     | ComponentReparent
+    | ComponentRetype
     | ComponentRemove
     | EdgeAdd
     | EdgeUpdate

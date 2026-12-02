@@ -149,7 +149,8 @@ def test_dev_token_is_idempotent(client: TestClient) -> None:
 
 
 def test_dev_token_is_disabled_outside_local() -> None:
-    settings = Settings(environment="production", auth_jwt_secret=SecretStr("x" * 40))
+    # No dotenv: the local sandbox/gateway settings must not decide whether a production app boots.
+    settings = Settings(environment="production", auth_jwt_secret=SecretStr("x" * 40), _env_file=None)
     with TestClient(create_app(settings)) as production:
         res = production.post("/v1/auth/dev-token", json={})
     assert res.status_code == 404

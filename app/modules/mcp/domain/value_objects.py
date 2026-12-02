@@ -23,6 +23,9 @@ TOOL_SCOPES: dict[str, str] = {
     "get_findings": "evidence:read",
     "get_estimate": "evidence:read",
     "get_proposal_impact": "evidence:read",
+    "render_terraform": "arch:read",
+    "sandbox_validate": "evidence:read",
+    "sandbox_scan": "evidence:read",
     "propose_changes": "arch:propose",
     "request_proof": "proofs:request",
 }

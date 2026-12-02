@@ -236,6 +236,7 @@ async def test_local_plan_of_the_orders_repository_is_credential_free() -> None:
     snapshot = await MockRepoSource().fetch("octopoda-examples/orders-infra", branch="main", root_path=".")
     plan = ScanPlan(
         run_id="t",
+        workspace_id="ws_00000000000000000000000000",
         org_id="o",
         architecture_id="a",
         project_id="p",

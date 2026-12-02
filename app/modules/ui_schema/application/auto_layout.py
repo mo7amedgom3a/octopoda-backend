@@ -11,7 +11,7 @@ import hashlib
 import json
 import math
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -105,6 +105,13 @@ class _Subtree:
     margin: float
     pinned: bool
     collapsed: bool
+    # Children of a node that is not a container (an RDS instance inside its DB subnet group):
+    # a card can't hold them, so they are packed beside it in the nearest container.
+    hoisted: list[_Subtree] = field(default_factory=list)
+
+
+def _with_hoisted(trees: list[_Subtree]) -> list[_Subtree]:
+    return [item for tree in trees for item in (tree, *tree.hoisted)]
 
 
 def resolve_layout(
@@ -177,14 +184,16 @@ def resolve_layout(
                 )
             )
 
+        hoisted: list[_Subtree] = []
         if not child_trees or not is_container:
             placed: list[tuple[GraphNode, _Subtree, Point]] = []
             size = base
+            hoisted = _with_hoisted(child_trees)
         else:
             placed, size = _arrange_children(
                 node,
                 base,
-                child_trees,
+                _with_hoisted(child_trees),
                 padding,
                 margin,
                 pinned,
@@ -194,10 +203,12 @@ def resolve_layout(
 
         if collapsed:
             size = Size(base.width, max(MIN_HEIGHT, min(base.height, padding.top)))
-        return _Subtree(node, size, padding, placed, auto_margin, auto_padding, margin, pinned, collapsed)
+        return _Subtree(
+            node, size, padding, placed, auto_margin, auto_padding, margin, pinned, collapsed, hoisted
+        )
 
     roots = children.get(None, [])
-    root_trees = [build(node, 0, frozenset()) for node in roots]
+    root_trees = _with_hoisted([build(node, 0, frozenset()) for node in roots])
     root_spec = [
         _Spec(
             tree.node,
@@ -213,6 +224,7 @@ def resolve_layout(
     resolved: dict[UUID, ResolvedNode] = {}
     for tree in root_trees:
         _emit(tree, root_boxes[tree.node.id], Point(0, 0), resolved, kinds, layout)
+    _relative_to_card_parents(resolved, kinds)
     if len(graph.nodes) <= max_nodes:
         for node_id in sorted(set(by_id) - set(resolved), key=str):
             node = by_id[node_id]
@@ -223,6 +235,17 @@ def resolve_layout(
         bounds=_bounds(resolved),
         layout_hash=_hash(resolved, layout.revision if layout is not None else 0),
     )
+
+
+def _relative_to_card_parents(resolved: dict[UUID, ResolvedNode], kinds: dict[str, KindView]) -> None:
+    """A hoisted node keeps `position` relative to its real parent (a card has no padding)."""
+    for item in resolved.values():
+        parent = resolved.get(item.node.parent_id) if item.node.parent_id is not None else None
+        if parent is None:
+            continue
+        parent_kind = kinds.get(parent.node.kind)
+        if parent_kind is None or not parent_kind.is_container:
+            item.position = Point(item.absolute.x - parent.absolute.x, item.absolute.y - parent.absolute.y)
 
 
 def _emit(  # noqa: PLR0917 - serialization reads clearer with explicit inputs

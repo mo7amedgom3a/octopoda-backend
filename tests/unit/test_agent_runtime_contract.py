@@ -1,6 +1,7 @@
 """Every registered agent runtime satisfies the runtime contract (no database).
 
-Adel: add the LangGraph runtime factory to ``RUNTIMES`` once it can run against the fakes.
+``langgraph`` runs with a scripted model; ``langgraph-offline`` has no model at all and must still
+satisfy the contract through the deterministic skills (provider down, or out of budget).
 """
 
 from collections.abc import Callable
@@ -8,13 +9,20 @@ from collections.abc import Callable
 import pytest
 
 from app.core.config import Settings
-from app.modules.agents.graph.graph import LangGraphRuntime
+from app.modules.agents.graph.runtime import LangGraphRuntime
+from app.modules.agents.infrastructure.llm import GatewayModelRouter
 from app.modules.agents.mock.runtime import MockRuntime
 from app.modules.agents.ports.outbound import AgentRuntime
 from app.modules.agents.testing import check_runtime, harness
+from app.modules.agents.testing.fake_llm import ScriptedRouter
 from app.modules.agents.testing.fakes import FakeBackends, component
 
-RUNTIMES: dict[str, Callable[[], AgentRuntime]] = {"mock": MockRuntime}
+RUNTIMES: dict[str, Callable[[], AgentRuntime]] = {
+    "mock": MockRuntime,
+    "langgraph": lambda: LangGraphRuntime(ScriptedRouter()),
+    "langgraph-offline": lambda: LangGraphRuntime(ScriptedRouter(configured=False)),
+    "langgraph-no-budget": lambda: LangGraphRuntime(ScriptedRouter(), token_budget=1),
+}
 
 
 @pytest.mark.asyncio
@@ -50,8 +58,7 @@ def test_langgraph_runtime_is_unconfigured_without_a_provider() -> None:
         openai_api_base=None,
         cloudflare_account_id=None,
         cloudflare_gateway_id=None,
-        planner_model_id=None,
-        bedrock_agent_id=None,
+        cloudflare_api_token=None,
     )
-    runtime = LangGraphRuntime(settings)
+    runtime = LangGraphRuntime(GatewayModelRouter(settings))
     assert runtime.configured is False

@@ -47,6 +47,7 @@ class WarehouseGraphBackend:
         rationale: str,
         ops: Sequence[JsonDict],
         source: str = "agent",
+        idempotency_key: str | None = None,
     ) -> JsonDict:
         try:
             reference = await self._warehouse.propose(
@@ -59,6 +60,7 @@ class WarehouseGraphBackend:
                     ops=list(ops),
                     source=source if source in {"agent", "mcp"} else "agent",
                     rationale=rationale or None,
+                    idempotency_key=idempotency_key,
                 ),
             )
         except OctopodaError as exc:
@@ -70,6 +72,15 @@ class WarehouseGraphBackend:
             "changeSetId": str(reference.change_set_id),
             "status": reference.status,
         }
+
+
+def _terraform_type(kind: str, extensions: dict[str, Any] | None) -> JsonDict:
+    if kind != "generic":
+        return {}
+    terraform = (extensions or {}).get("terraform")
+    if isinstance(terraform, dict) and isinstance(terraform.get("type"), str):
+        return {"terraformType": terraform["type"]}
+    return {}
 
 
 def _graph(graph: GraphDTO) -> JsonDict:
@@ -85,6 +96,7 @@ def _graph(graph: GraphDTO) -> JsonDict:
                 "parentId": str(component.parent_id) if component.parent_id else None,
                 "ownedById": str(component.owned_by_id) if component.owned_by_id else None,
                 "overrides": dict(component.overrides or {}),
+                **_terraform_type(component.kind, component.extensions),
             }
             for component in sorted(live, key=lambda item: item.handle)
         ],

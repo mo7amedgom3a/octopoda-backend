@@ -16,36 +16,46 @@ organization. An invisible row is a 404, exactly like an invisible org.
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Depends, Path, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.db.session import get_session, session_scope
-from app.core.db.unit_of_work import get_write_session
+from app.core.db.unit_of_work import WriteSession
 from app.core.errors import NotFoundError, UnauthorizedError
 from app.core.ids import IdPrefix, decode, encode
 from app.core.temporal.client import get_temporal_client
 from app.modules.agents.adapters.catalog_adapter import CatalogKindsBackend
 from app.modules.agents.adapters.dsl_adapter import DslToolBackend
 from app.modules.agents.adapters.evidence_adapter import EvidenceToolBackend
+from app.modules.agents.adapters.sandbox_adapter import SandboxVerifyBackend
 from app.modules.agents.adapters.sync_adapter import SyncHealthBackend
 from app.modules.agents.adapters.warehouse_adapter import WarehouseGraphBackend
+from app.modules.agents.application.budget import parse_prices
+from app.modules.agents.application.knowledge import HybridKnowledge, KnowledgeIngestor
+from app.modules.agents.application.launcher import InProcessLauncher, RunLauncher
 from app.modules.agents.application.runner import AgentRunner, RunStores
 from app.modules.agents.application.sessions import ERROR_NOT_FOUND as AGENT_NOT_FOUND
 from app.modules.agents.application.sessions import AgentService
 from app.modules.agents.application.tool_gateway import ToolGateway
 from app.modules.agents.domain.entities import AgentRun, AgentSession
-from app.modules.agents.graph.graph import LangGraphRuntime
+from app.modules.agents.domain.value_objects import AgentRunStatus, SessionStatus
+from app.modules.agents.graph.runtime import LangGraphRuntime
+from app.modules.agents.infrastructure.knowledge import LangChainEmbedder, SqlKnowledgeStore
+from app.modules.agents.infrastructure.knowledge_corpus import builtin_sources, catalog_sources
+from app.modules.agents.infrastructure.llm import GatewayModelRouter, build_embeddings
 from app.modules.agents.infrastructure.repositories import (
     SqlAgentMessageRepository,
     SqlAgentRunRepository,
     SqlAgentSessionRepository,
+    SqlLlmCallRepository,
     SqlToolCallRepository,
 )
+from app.modules.agents.infrastructure.temporal_launcher import TemporalLauncher
 from app.modules.agents.mock.knowledge import StaticKnowledge
 from app.modules.agents.mock.runtime import MockRuntime
 from app.modules.agents.ports.inbound import AgentToolsPort
@@ -85,6 +95,8 @@ from app.modules.evidence.application.scan import ScanPipeline
 from app.modules.evidence.application.scan_policy import ScanPolicyService
 from app.modules.evidence.application.services import ReadService, RunService, enqueue_run
 from app.modules.evidence.application.source_scan import SourceScanner
+from app.modules.evidence.application.terminal import ScanTerminalTicketService
+from app.modules.evidence.application.verify import DraftVerifier
 from app.modules.evidence.domain.entities import Finding, FindingWaiver, Run
 from app.modules.evidence.infrastructure.artifacts import EvidenceArtifactStore
 from app.modules.evidence.infrastructure.repositories import (
@@ -98,9 +110,11 @@ from app.modules.evidence.infrastructure.repositories import (
     SqlScanPolicyRepository,
     SqlVersionWatchRepository,
 )
+from app.modules.evidence.infrastructure.sandbox.http import HttpSandbox
 from app.modules.evidence.infrastructure.sandbox.local import LocalSandbox
+from app.modules.evidence.infrastructure.sandbox.temporal import TemporalSandbox
 from app.modules.evidence.ports.inbound import EvidencePort, SourceScanPort
-from app.modules.evidence.ports.outbound import VersionGraphSource
+from app.modules.evidence.ports.outbound import SandboxRunner, VersionGraphSource
 from app.modules.execution.application.dto import StatusUpdate
 from app.modules.execution.application.policy import ERROR_NOT_FOUND as EXECUTION_NOT_FOUND
 from app.modules.execution.application.sandbox import ScanWorkspaceService
@@ -158,7 +172,7 @@ from app.modules.sync.infrastructure.repositories import SqlSyncRepository
 from app.modules.sync.ports.inbound import SyncPort
 from app.modules.terraform.adapters.catalog_adapter import CatalogKindAdapter
 from app.modules.terraform.adapters.versions_adapter import VersionsSnapshotAdapter
-from app.modules.terraform.adapters.warehouse_adapter import WarehouseAdapter
+from app.modules.terraform.adapters.warehouse_adapter import WarehouseAdapter, WarehouseDraftGraphs
 from app.modules.terraform.application.ci_import import CiPlanImporter
 from app.modules.terraform.application.export_runner import ExportRunner
 from app.modules.terraform.application.exporter import TerraformExporter
@@ -241,7 +255,7 @@ def build_audit_service(session: AsyncSession) -> AuditService:
     return AuditService(SqlAuditRepository(session))
 
 
-def get_audit_service(session: Annotated[AsyncSession, Depends(get_write_session)]) -> AuditService:
+def get_audit_service(session: WriteSession) -> AuditService:
     return build_audit_service(session)
 
 
@@ -264,7 +278,7 @@ def build_sync_service(session: AsyncSession) -> SyncService:
     return SyncService(SqlSyncRepository(session))
 
 
-def get_sync_service(session: Annotated[AsyncSession, Depends(get_write_session)]) -> SyncService:
+def get_sync_service(session: WriteSession) -> SyncService:
     return build_sync_service(session)
 
 
@@ -286,9 +300,7 @@ def build_sync_port(session: AsyncSession) -> SyncPort:
 # --- identity --------------------------------------------------------------------------------
 
 
-def get_identity_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)], settings: AppSettings
-) -> IdentityService:
+def get_identity_service(session: WriteSession, settings: AppSettings) -> IdentityService:
     """Identity opens a transactional session: authentication itself writes ``last_used_at``."""
     return IdentityService(
         session,
@@ -346,7 +358,7 @@ AdminContext = Annotated[ActorContext, Depends(require_role(Role.ADMIN))]
 
 
 def get_projects_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> ProjectsService:
     """Projects shares the request's write session, and therefore identity's transaction (P15)."""
     return ProjectsService(
@@ -472,7 +484,7 @@ def get_projects_facade(service: ProjectsServiceDep) -> ProjectsFacade:
 
 
 def get_warehouse_validator(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     catalog: Annotated[CatalogPort, Depends(get_catalog_port)],
 ) -> ChangeSetValidator:
     """One validator per request: it caches the catalog and reads the live graph."""
@@ -483,7 +495,7 @@ WarehouseValidatorDep = Annotated[ChangeSetValidator, Depends(get_warehouse_vali
 
 
 def get_versions_port(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> VersionsInbound:
     """Versions' inbound port: the warehouse freezes a version inside its apply transaction."""
     return VersionRecorder(SqlVersionRepository(session))
@@ -493,7 +505,7 @@ VersionsInboundDep = Annotated[VersionsInbound, Depends(get_versions_port)]
 
 
 def get_warehouse_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     validator: WarehouseValidatorDep,
     versions: VersionsInboundDep,
 ) -> ChangeSetService:
@@ -516,7 +528,7 @@ WarehouseServiceDep = Annotated[ChangeSetService, Depends(get_warehouse_service)
 
 
 def get_warehouse_port(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     validator: WarehouseValidatorDep,
     service: WarehouseServiceDep,
     projects: Annotated[ProjectsFacade, Depends(get_projects_facade)],
@@ -577,7 +589,7 @@ def build_cost_service(session: AsyncSession, settings: Settings) -> CostService
 
 
 def get_versions_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     warehouse: WarehousePortDep,
 ) -> VersionsService:
     """Versions reads the graph and proposes a restore through the warehouse port."""
@@ -591,7 +603,7 @@ VersionsServiceDep = Annotated[VersionsService, Depends(get_versions_service)]
 
 
 def get_layout_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> LayoutService:
     return LayoutService(session, SqlLayoutRepository(session))
 
@@ -692,7 +704,7 @@ async def get_change_set_context(
     change_set: ChangeSetPath,
     principal: PrincipalDep,
     identity: IdentityServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> ResolvedChangeSet:
     """Load ``{change_set}`` unscoped, then prove the caller may see its org (404 either way)."""
     change_set_id = _decode_or_404(change_set, IdPrefix.CHANGE_SET, WAREHOUSE_NOT_FOUND, "Change set")
@@ -716,7 +728,7 @@ async def get_proposal_context(
     proposal: ProposalPath,
     principal: PrincipalDep,
     identity: IdentityServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> ResolvedProposal:
     """Load ``{proposal}`` unscoped, then prove the caller may see its org (404 either way)."""
     proposal_id = _decode_or_404(proposal, IdPrefix.PROPOSAL, WAREHOUSE_NOT_FOUND, "Proposal")
@@ -780,7 +792,7 @@ def build_warehouse_adapter(session: AsyncSession, settings: Settings) -> Wareho
 
 
 def get_warehouse_adapter(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     settings: AppSettings,
 ) -> WarehouseAdapter:
     return build_warehouse_adapter(session, settings)
@@ -815,7 +827,7 @@ def get_import_runner(settings: AppSettings) -> ImportRunner:
 
 
 def get_import_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     runner: Annotated[ImportRunner, Depends(get_import_runner)],
     settings: AppSettings,
     warehouse: WarehouseAdapterDep,
@@ -846,7 +858,7 @@ async def get_import_context(
     import_id: Annotated[str, Path(min_length=1, max_length=64, description="Import public id (imp_…)")],
     principal: PrincipalDep,
     identity: IdentityServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> ResolvedImport:
     """Load the job unscoped, then prove the caller may see its org (404 either way)."""
     job_id = _decode_or_404(import_id, IdPrefix.IMPORT, TERRAFORM_NOT_FOUND, "Import job")
@@ -863,7 +875,7 @@ ImportContext = Annotated[ResolvedImport, Depends(get_import_context)]
 
 
 def get_version_snapshots(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     warehouse: WarehousePortDep,
 ) -> VersionSnapshots:
     """A version with its documents resolved; the exporter never reads the live graph."""
@@ -906,7 +918,7 @@ def get_export_runner(settings: AppSettings) -> ExportRunner:
 
 
 def get_export_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     snapshots: VersionSnapshotsDep,
     runner: Annotated[ExportRunner, Depends(get_export_runner)],
     settings: AppSettings,
@@ -938,7 +950,7 @@ async def get_export_context(
     export_id: Annotated[str, Path(min_length=1, max_length=64, description="Export public id (exp_…)")],
     principal: PrincipalDep,
     identity: IdentityServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> ResolvedExport:
     job_id = _decode_or_404(export_id, IdPrefix.EXPORT, TERRAFORM_NOT_FOUND, "Export job")
     job = await SqlExportJobRepository(session).get(job_id)
@@ -966,8 +978,15 @@ def _get_ticket_signer(settings: Settings) -> Ed25519TicketSigner:
     return _ticket_signer
 
 
+def get_scan_terminal_ticket_service(settings: AppSettings) -> ScanTerminalTicketService:
+    return ScanTerminalTicketService(signer=_get_ticket_signer(settings), settings=settings)
+
+
+ScanTerminalTicketServiceDep = Annotated[ScanTerminalTicketService, Depends(get_scan_terminal_ticket_service)]
+
+
 def get_workspace_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     settings: AppSettings,
 ) -> WorkspaceService:
     client = get_temporal_client()
@@ -995,7 +1014,7 @@ async def get_workspace_context(
     workspace: Annotated[str, Path(min_length=1, max_length=64, description="Workspace public id (ws_…)")],
     principal: PrincipalDep,
     identity: IdentityServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> ResolvedWorkspace:
     """Load the workspace unscoped, then prove the caller may see its org (404 either way)."""
     workspace_id = _decode_or_404(workspace, IdPrefix.WORKSPACE, EXECUTION_NOT_FOUND, "Workspace")
@@ -1072,9 +1091,18 @@ def build_scan_pipeline(session: AsyncSession, settings: Settings) -> ScanPipeli
 
 
 def build_run_runner(settings: Settings) -> RunRunner:
+    if settings.evidence_sandbox_backend == "http":
+        token = settings.execution_scan_token
+        sandbox: SandboxRunner = HttpSandbox(
+            url=settings.execution_scan_url or "",
+            token=token.get_secret_value() if token is not None else "",
+            timeout_seconds=settings.execution_scan_timeout_seconds,
+        )
+    else:
+        sandbox = LocalSandbox(max_output_bytes=settings.evidence_max_tool_output_bytes)
     return RunRunner(
         pipeline=lambda session: build_scan_pipeline(session, settings),
-        sandbox=LocalSandbox(max_output_bytes=settings.evidence_max_tool_output_bytes),
+        sandbox=sandbox,
     )
 
 
@@ -1139,7 +1167,7 @@ async def run_auto_scan(settings: Settings) -> None:
 
 
 def get_scan_policy_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> ScanPolicyService:
     return ScanPolicyService(SqlScanPolicyRepository(session), audit=build_audit_service(session))
 
@@ -1154,9 +1182,7 @@ def get_run_runner(settings: AppSettings) -> RunRunner:
 RunRunnerDep = Annotated[RunRunner, Depends(get_run_runner)]
 
 
-def get_evidence_versions(
-    session: Annotated[AsyncSession, Depends(get_write_session)], settings: AppSettings
-) -> VersionGraphSource:
+def get_evidence_versions(session: WriteSession, settings: AppSettings) -> VersionGraphSource:
     """The version graph evidence prices and maps, over the request's session."""
     return VersionsGraphAdapter(build_version_snapshots(session, settings))
 
@@ -1165,7 +1191,7 @@ EvidenceVersionsDep = Annotated[VersionGraphSource, Depends(get_evidence_version
 
 
 def get_run_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     versions: EvidenceVersionsDep,
     runner: RunRunnerDep,
     settings: AppSettings,
@@ -1185,7 +1211,7 @@ RunServiceDep = Annotated[RunService, Depends(get_run_service)]
 
 
 def get_read_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     projects: Annotated[ProjectsFacade, Depends(get_projects_facade)],
     settings: AppSettings,
     warehouse: WarehousePortDep,
@@ -1227,7 +1253,7 @@ async def get_run_context(
     run: Annotated[str, Path(min_length=1, max_length=64, description="Run public id (run_…)")],
     principal: PrincipalDep,
     identity: IdentityServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> ResolvedRun:
     """Load the run unscoped, then prove the caller may see its org (404 either way)."""
     run_id = _decode_or_404(run, IdPrefix.RUN, EVIDENCE_NOT_FOUND, "Run")
@@ -1256,7 +1282,7 @@ async def get_finding_context(
     finding: Annotated[str, Path(min_length=1, max_length=64, description="Finding public id (fnd_…)")],
     principal: PrincipalDep,
     identity: IdentityServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> ResolvedFinding:
     finding_uuid = _decode_or_404(finding, IdPrefix.FINDING, EVIDENCE_NOT_FOUND, "Finding")
     found = await SqlFindingRepository(session).get(finding_uuid)
@@ -1273,7 +1299,7 @@ FindingContext = Annotated[ResolvedFinding, Depends(get_finding_context)]
 
 
 def get_finding_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     settings: AppSettings,
 ) -> FindingService:
     return FindingService(
@@ -1289,7 +1315,7 @@ FindingServiceDep = Annotated[FindingService, Depends(get_finding_service)]
 
 
 def get_proposal_impact_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     settings: AppSettings,
 ) -> ProposalImpactService:
     return ProposalImpactService(
@@ -1332,7 +1358,7 @@ def get_repo_sync_runner(settings: AppSettings) -> RepoSyncRunner:
 
 
 def get_git_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     runner: Annotated[RepoSyncRunner, Depends(get_repo_sync_runner)],
 ) -> GitService:
     return GitService(
@@ -1387,15 +1413,23 @@ def get_action_service(
 ActionServiceDep = Annotated[ActionService, Depends(get_action_service)]
 
 
-# --- agents (mock runtime until LangGraph lands) -------------------------------------------------
+# --- agents ----------------------------------------------------------------------------------------
 
 
-def build_agent_runtime(settings: Settings) -> AgentRuntime:
-    """The one place a runtime is chosen. Provider-backed mode safely falls back to mock locally."""
+def build_agent_runtime(settings: Settings, *, checkpointer: Any | None = None) -> AgentRuntime:
+    """The one place a runtime is chosen. ``langgraph`` without a provider falls back to the mock
+    locally; staging/production refuse to start that way (``Settings`` validation)."""
     if settings.agents_runtime == "mock":
         return MockRuntime()
     if settings.agents_runtime == "langgraph":
-        runtime = LangGraphRuntime(settings)
+        runtime = LangGraphRuntime(
+            GatewayModelRouter(settings),
+            token_budget=settings.agents_run_token_budget,
+            prices=parse_prices(settings.agents_model_prices),
+            max_tool_steps=settings.agents_max_tool_steps,
+            checkpointer=checkpointer,
+            sandbox_verify=settings.agents_sandbox_verify,
+        )
         return runtime if runtime.configured else MockRuntime()
     raise ValueError(f"Unknown agents runtime {settings.agents_runtime!r}")  # pragma: no cover
 
@@ -1417,6 +1451,74 @@ def build_evidence_port(session: AsyncSession, settings: Settings) -> ReadServic
     )
 
 
+def build_draft_verifier(settings: Settings) -> DraftVerifier:
+    """The sandbox an agent's draft is verified in: the same backend as version scans."""
+    sandbox: SandboxRunner
+    client = get_temporal_client()
+    if settings.evidence_sandbox_backend == "http":
+        token = settings.execution_scan_token
+        sandbox = HttpSandbox(
+            url=settings.execution_scan_url or "",
+            token=token.get_secret_value() if token is not None else "",
+            timeout_seconds=settings.execution_scan_timeout_seconds,
+        )
+    elif settings.evidence_sandbox_backend == "execution" and client is not None:
+        sandbox = TemporalSandbox(
+            client,
+            actor={"type": "agent", "id": "octopoda-verify", "name": "Octopoda draft verification"},
+            task_queue=settings.temporal_task_queue,
+            execution_task_queue=settings.execution_task_queue,
+            ttl_seconds=settings.evidence_scan_ttl_seconds,
+        )
+    else:
+        sandbox = LocalSandbox(max_output_bytes=settings.evidence_max_tool_output_bytes)
+    return DraftVerifier(
+        sandbox=sandbox,
+        backend=settings.evidence_sandbox_backend,
+        plugin_dir=settings.terraform_plugin_dir,
+        timeout_seconds=settings.evidence_scan_timeout_seconds,
+    )
+
+
+def build_agent_sandbox(session: AsyncSession, settings: Settings) -> SandboxVerifyBackend:
+    warehouse = build_warehouse_port(session, settings)
+    exporter = TerraformExporter(
+        VersionsSnapshotAdapter(build_version_snapshots(session, settings)),
+        CatalogKindAdapter(build_catalog_port(session, settings)),
+        drafts=WarehouseDraftGraphs(warehouse),
+    )
+    return SandboxVerifyBackend(exporter, build_draft_verifier(settings))
+
+
+def build_knowledge_backend(session: AsyncSession, settings: Settings) -> HybridKnowledge:
+    """``search_knowledge``: hybrid pgvector + full-text RAG, the static corpus when empty."""
+    embeddings = build_embeddings(settings)
+    return HybridKnowledge(
+        SqlKnowledgeStore(session),
+        LangChainEmbedder(embeddings) if embeddings is not None else None,
+        fallback=StaticKnowledge(),
+    )
+
+
+async def run_knowledge_ingest(*, include_catalog: bool = True) -> dict[str, Any]:
+    """Ingest the built-in corpus (+ one document per catalog kind); used by the worker activity
+    and ``make agents-ingest``. Idempotent."""
+    settings = get_settings()
+    async with session_scope() as session:
+        sources = builtin_sources()
+        if include_catalog:
+            kinds = CatalogKindsBackend(build_catalog_port(session, settings))
+            details = [await kinds.get_kind(str(kind["typeKey"])) for kind in await kinds.list_kinds()]
+            sources += catalog_sources([detail for detail in details if detail is not None])
+        embeddings = build_embeddings(settings)
+        ingestor = KnowledgeIngestor(
+            SqlKnowledgeStore(session), LangChainEmbedder(embeddings) if embeddings is not None else None
+        )
+        stats = await ingestor.ingest(sources)
+        await session.commit()
+        return stats.to_dict()
+
+
 def build_agent_tool_backends(session: AsyncSession, settings: Settings) -> ToolBackends:
     """Every tool backend over one session: shared by agent runs and the MCP server."""
     return ToolBackends(
@@ -1426,8 +1528,9 @@ def build_agent_tool_backends(session: AsyncSession, settings: Settings) -> Tool
         evidence=EvidenceToolBackend(
             build_evidence_port(session, settings), build_proposal_impact_service(session, settings)
         ),
-        knowledge=StaticKnowledge(),
+        knowledge=build_knowledge_backend(session, settings),
         sync=SyncHealthBackend(build_sync_port(session)),
+        sandbox=build_agent_sandbox(session, settings),
     )
 
 
@@ -1444,16 +1547,18 @@ def build_agent_stores(session: AsyncSession, settings: Settings) -> RunStores:
         tool_calls=SqlToolCallRepository(session),
         backends=build_agent_tool_backends(session, settings),
         audit=build_audit_service(session),
+        llm_calls=SqlLlmCallRepository(session),
     )
 
 
-def build_agent_runner(settings: Settings) -> AgentRunner:
+def build_agent_runner(settings: Settings, *, checkpointer: Any | None = None) -> AgentRunner:
     return AgentRunner(
-        runtime=build_agent_runtime(settings),
+        runtime=build_agent_runtime(settings, checkpointer=checkpointer),
         sessions=session_scope,
         stores=lambda session: build_agent_stores(session, settings),
         timeout_seconds=settings.agents_run_timeout_seconds,
         step_delay_ms=settings.agents_step_delay_ms,
+        sandbox_quota=settings.agents_sandbox_calls_per_run,
     )
 
 
@@ -1464,9 +1569,41 @@ def get_agent_runner(settings: AppSettings) -> AgentRunner:
 AgentRunnerDep = Annotated[AgentRunner, Depends(get_agent_runner)]
 
 
-def get_agent_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)], settings: AppSettings
-) -> AgentService:
+def build_run_launcher(settings: Settings) -> RunLauncher:
+    """Durable (Temporal ``AgentRunWorkflow``) when enabled and connected, else in-process."""
+    client = get_temporal_client()
+    if settings.agents_durable and settings.agents_runtime == "langgraph" and client is not None:
+        return TemporalLauncher(client, settings)
+    return InProcessLauncher(build_agent_runner(settings))
+
+
+def get_run_launcher(settings: AppSettings) -> RunLauncher:
+    return build_run_launcher(settings)
+
+
+RunLauncherDep = Annotated[RunLauncher, Depends(get_run_launcher)]
+
+
+async def close_unanswered_run(run_id: UUID) -> None:
+    """An interrupted run nobody answered in time: close it so the session is usable again."""
+    async with session_scope() as session:
+        runs = SqlAgentRunRepository(session)
+        sessions = SqlAgentSessionRepository(session)
+        run = await runs.get(run_id)
+        if run is None or run.status != AgentRunStatus.INTERRUPTED:
+            return
+        run.status = AgentRunStatus.FAILED
+        run.error = {"code": "OCTO_AGENT_408_NO_ANSWER", "message": "Nobody answered the agent's question"}
+        run.finished_at = utcnow()
+        await runs.update(run)
+        agent_session = await sessions.get(run.session_id)
+        if agent_session is not None and agent_session.status == SessionStatus.WAITING:
+            agent_session.status = SessionStatus.ACTIVE
+            await sessions.update(agent_session)
+        await session.commit()
+
+
+def get_agent_service(session: WriteSession, settings: AppSettings) -> AgentService:
     return AgentService(
         session,
         sessions=SqlAgentSessionRepository(session),
@@ -1475,6 +1612,7 @@ def get_agent_service(
         tool_calls=SqlToolCallRepository(session),
         runtime=build_agent_runtime(settings),
         stale_after_seconds=settings.agents_run_timeout_seconds + 60,
+        durable=build_run_launcher(settings).durable,
     )
 
 
@@ -1563,7 +1701,7 @@ class _ArchitectureResolver:
 
 
 def get_mcp_service(
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     settings: AppSettings,
     principal: PrincipalDep,
     identity: IdentityServiceDep,

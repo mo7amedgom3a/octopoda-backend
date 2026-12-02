@@ -47,6 +47,17 @@ class TerraformPort(Protocol):
     ) -> HclModuleDTO | None: ...
 
 
+class DraftRenderPort(Protocol):
+    """Render a graph that is not a version (agents verify drafts before a person accepts).
+
+    ``proposal_id`` renders the graph the proposal would produce; ``None`` renders the live head.
+    The DTO's ``version_id`` is the proposal (or architecture) id and ``seq`` is 0."""
+
+    async def render_draft(
+        self, org_id: UUID, architecture_id: UUID, proposal_id: UUID | None = None
+    ) -> HclModuleDTO | None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class PlanImportRequest:
     """A ``plan.json`` produced by CI or a repository sync, imported as a proposal."""

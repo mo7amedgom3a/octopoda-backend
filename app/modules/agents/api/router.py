@@ -5,23 +5,21 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Header, status
 
 from app.api.deps import (
     AgentRunContext,
-    AgentRunnerDep,
     AgentServiceDep,
     AgentSessionContext,
     PrincipalDep,
     ProjectContext,
     ProjectsServiceDep,
+    RunLauncherDep,
 )
-from app.core.db.unit_of_work import get_write_session
+from app.core.db.unit_of_work import WriteSession
 from app.core.errors import NotFoundError
 from app.core.ids import IdPrefix, decode
 from app.modules.agents.api import schemas
-from app.modules.agents.application.runner import start_in_process
 from app.modules.agents.application.sessions import ERROR_NOT_FOUND, ArchitectureScope
 
 router = APIRouter(tags=["agents"])
@@ -51,7 +49,7 @@ async def start_session(
     body: schemas.AgentStartSessionIn,
     service: AgentServiceDep,
     projects: ProjectsServiceDep,
-    db: Annotated[AsyncSession, Depends(get_write_session)],
+    db: WriteSession,
 ) -> schemas.AgentSessionOut:
     try:
         architecture_id = decode(body.architecture_id, IdPrefix.ARCHITECTURE)
@@ -101,8 +99,8 @@ async def send_message(  # noqa: PLR0917 - one parameter per HTTP input
     ctx: AgentSessionContext,
     body: schemas.AgentSendMessageIn,
     service: AgentServiceDep,
-    runner: AgentRunnerDep,
-    db: Annotated[AsyncSession, Depends(get_write_session)],
+    launcher: RunLauncherDep,
+    db: WriteSession,
     idempotency_key: IdempotencyKey,
 ) -> schemas.AgentMessageAcceptedOut:
     run, ticket = await service.send_message(
@@ -115,7 +113,7 @@ async def send_message(  # noqa: PLR0917 - one parameter per HTTP input
     )
     await db.commit()
     if ticket is not None:
-        start_in_process(runner, ticket)
+        await launcher.start(ticket)
     return schemas.AgentMessageAcceptedOut(
         run=schemas.AgentRunOut.of(run), stream_channel=schemas.AgentSessionOut.of(ctx.session).stream_channel
     )
@@ -141,8 +139,34 @@ async def get_run(ctx: AgentRunContext, service: AgentServiceDep) -> schemas.Age
 async def cancel_run(
     ctx: AgentRunContext,
     service: AgentServiceDep,
-    db: Annotated[AsyncSession, Depends(get_write_session)],
+    launcher: RunLauncherDep,
+    db: WriteSession,
 ) -> schemas.AgentRunOut:
     run = await service.cancel(ctx.actor, ctx.session, ctx.run)
     await db.commit()
+    await launcher.cancel(run.id)
+    return schemas.AgentRunOut.of(run)
+
+
+@router.post(
+    "/agent/runs/{run}/resume",
+    response_model=schemas.AgentRunOut,
+    response_model_by_alias=True,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Answer an interrupted run (a clarifying question or an approval); it continues streaming",
+)
+async def resume_run(
+    ctx: AgentRunContext,
+    body: schemas.AgentResumeIn,
+    service: AgentServiceDep,
+    launcher: RunLauncherDep,
+    db: WriteSession,
+) -> schemas.AgentRunOut:
+    if not launcher.durable:
+        await launcher.resume(ctx.run.id, {})  # raises: only durable runs can be resumed
+    run, payload = await service.resume(
+        ctx.actor, ctx.session, ctx.run, answer=body.answer, approve=body.approve
+    )
+    await db.commit()
+    await launcher.resume(run.id, payload)
     return schemas.AgentRunOut.of(run)

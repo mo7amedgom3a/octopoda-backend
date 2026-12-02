@@ -1,19 +1,21 @@
-"""A3 IaC generation agent (mock): request → ``.octo`` patch → compile → repair (≤3) → ops.
+"""A3 IaC skill: declarations → ``.octo`` patch → compile → repair (≤3) → ops.
 
-The "thinking" is a keyword recipe book; everything after it is real: the patch is compiled by the
-DSL port against the head graph (catalog + warehouse validation included), errors come back as
-diagnostics with line numbers and are repaired by dropping/renaming the offending added lines.
+``plan`` is a keyword recipe book (the mock runtime's "thinking", and the LangGraph fallback when
+the model's draft is unusable). Everything after it is real: the patch is compiled by the DSL port
+against the head graph (catalog + warehouse validation included), errors come back as diagnostics
+with line numbers and are repaired by dropping the offending added lines.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.modules.agents.mock.base import Draft, MockContext
-from app.modules.agents.mock.intent import Intent
+from app.modules.agents.application.skills.base import Draft, SkillContext
+from app.modules.agents.application.skills.intent import Intent
 
 AGENT = "iac"
 MAX_REPAIRS = 3
@@ -63,21 +65,45 @@ def fmt_attr(key: str, value: Any) -> str:
     return f"{key}={json.dumps(value, separators=(',', ':'))}"
 
 
-async def generate(ctx: MockContext, intent: Intent) -> Draft:
+#: A model's second try: given the compile errors, return corrected declarations (or ``None``).
+Revise = Callable[
+    [list[dict[str, Any]], list[Decl], list[Edge]], Awaitable[tuple[list[Decl], list[Edge]] | None]
+]
+
+
+async def generate(ctx: SkillContext, intent: Intent) -> Draft:
+    """The recipe-book path: keyword intent → declarations → ``build``."""
     graph = await ctx.graph()
     revision = int(graph.get("revision", 0))
     if not intent.builds:
         return Draft(AGENT, base_revision=revision)
-    components = graph.get("components", [])
-    decls, edges = plan(intent, components)
+    decls, edges = plan(intent, graph.get("components", []))
+    return await build(
+        ctx, decls, edges, detail={"wants": sorted(intent.wants), "production": intent.production}
+    )
+
+
+async def build(
+    ctx: SkillContext,
+    decls: list[Decl],
+    edges: list[Edge],
+    *,
+    revise: Revise | None = None,
+    detail: dict[str, Any] | None = None,
+) -> Draft:
+    """Declarations → ``.octo`` patch → ``compile_dsl`` → repair (≤3) → a ``Draft`` of ops.
+
+    Repair asks ``revise`` (the model) first; without it, or when it has no answer, the rejected
+    added lines are dropped. Lines the person wrote are never touched."""
+    graph = await ctx.graph()
+    revision = int(graph.get("revision", 0))
     await ctx.step(
         "plan",
         AGENT,
-        wants=sorted(intent.wants),
-        production=intent.production,
-        declarations=[decl.line().split(" ")[0] + " " + decl.handle for decl in decls],
+        **(detail or {}),
+        declarations=[f"{decl.alias} {decl.handle}" for decl in decls],
     )
-    if not decls:
+    if not decls and not edges:
         return Draft(AGENT, base_revision=revision, advice=["Everything requested already exists."])
 
     text = str(graph.get("octo") or f"architecture {ctx.request.architecture}\n")
@@ -97,6 +123,11 @@ async def generate(ctx: MockContext, intent: Intent) -> Draft:
         await ctx.step(
             "repair", AGENT, attempt=attempt, diagnostics=[item.get("code") for item in errors][:10]
         )
+        revised = await revise(errors, decls, edges) if revise is not None else None
+        if revised is not None and (revised[0] or revised[1]):
+            decls, edges = revised
+            patched, added = patch(text, decls, edges, lines_of)
+            continue
         patched, removed = repair(patched, errors, added)
         added -= removed
         if not removed:
@@ -310,4 +341,4 @@ def _indent_step(lines: list[str]) -> int:
     return indents[0] if indents else 2
 
 
-__all__ = ["AGENT", "Decl", "Edge", "fmt_attr", "generate", "patch", "plan", "repair"]
+__all__ = ["AGENT", "Decl", "Edge", "Revise", "build", "fmt_attr", "generate", "patch", "plan", "repair"]

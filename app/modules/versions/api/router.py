@@ -151,17 +151,43 @@ def _version(version: Version) -> schemas.VersionOut:
 
 
 def _graph(view: VersionView) -> schemas.VersionGraphOut:
+    """The version graph with references resolved to public ids.
+
+    Revision documents store raw UUIDs for ``parentId`` and the connection endpoints. The read-only
+    version canvas needs the same public ids the live view and the diff use, so resolve them here
+    instead of leaking UUIDs to the client.
+    """
+    components = {str(doc.subject_id): encode(IdPrefix.COMPONENT, doc.subject_id) for doc in view.components}
     return schemas.VersionGraphOut(
         version=_version(view.version),
-        components=[_revision(IdPrefix.COMPONENT, doc) for doc in view.components],
-        connections=[_revision(IdPrefix.EDGE, doc) for doc in view.connections],
+        components=[_component(doc, components) for doc in view.components],
+        connections=[_connection(doc, components) for doc in view.connections],
     )
 
 
-def _revision(prefix: IdPrefix, doc: RevisionDoc) -> schemas.RevisionOut:
+def _component(doc: RevisionDoc, components: dict[str, str]) -> schemas.RevisionOut:
+    document = dict(doc.document)
+    parent = document.get("parentId")
+    if isinstance(parent, str) and parent in components:
+        document["parentId"] = components[parent]
+    return _revision(IdPrefix.COMPONENT, doc, document)
+
+
+def _connection(doc: RevisionDoc, components: dict[str, str]) -> schemas.RevisionOut:
+    document = dict(doc.document)
+    for key in ("fromId", "toId"):
+        endpoint = document.get(key)
+        if isinstance(endpoint, str) and endpoint in components:
+            document[key] = components[endpoint]
+    return _revision(IdPrefix.EDGE, doc, document)
+
+
+def _revision(
+    prefix: IdPrefix, doc: RevisionDoc, document: dict[str, object] | None = None
+) -> schemas.RevisionOut:
     return schemas.RevisionOut(
         id=encode(prefix, doc.subject_id),
-        document=doc.document,
+        document=doc.document if document is None else document,
     )
 
 

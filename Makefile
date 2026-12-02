@@ -83,6 +83,12 @@ seed-cost-rates: ## Upsert cost.skus from app/modules/cost/rate_cards (idempoten
 ingest-aws-prices: ## Ingest AWS Price List prices into cost.skus (network; args="--regions us-east-1")
 	uv run python -m scripts.ingest_aws_prices $(args)
 
+agents-ingest: ## Ingest the agents' RAG corpus into agents.knowledge_chunks (idempotent; embeds if AGENTS_EMBEDDING_MODEL)
+	uv run python -m scripts.agents_ingest $(args)
+
+agents-eval: ## Live agent eval (needs a model provider): prompts → valid-proposal rate, tokens, latency → docs/agents-eval.md
+	uv run python -m scripts.agents_eval $(args)
+
 catalog-icons: ## Suggest icon keys: make catalog-icons q=lambda
 	uv run python -m scripts.catalog_icons --query "$(q)"
 

@@ -1,220 +1,598 @@
-"""Provider-backed LangGraph nodes. All side effects go through scoped agent tools."""
+"""The nodes of the agent graph. Each one thinks with a model and acts through the deterministic
+skills, so a node always produces a result (the skills are the fallback when the model is not
+configured, fails, returns invalid JSON or the run is out of budget).
+
+Flow (``runtime.build_graph``)::
+
+    route ─┬─ chat ──────────────────────────────────────────────► END   (A2, tool loop)
+           ├─ review_only ───────────────────────────────────────► END   (A6 on a proposal)
+           ├─ clarify ─► route                                          (interrupt: a question)
+           └─ delegate ⟲ (one specialist per step) ─► gate ─┬─ approve ─┐  (interrupt: removals)
+                                                             └──────────┴─► finalize ─► summarize ─► END
+
+Only ``finalize`` writes (``propose_changes``, once). Interrupts live in their own tiny nodes
+because LangGraph re-runs an interrupted node from its start on resume.
+"""
 
 from __future__ import annotations
 
-import json
-import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any
 
-from app.modules.agents.graph.state import AgentState
-from app.modules.agents.ports.outbound import AgentTools, RunEmitter
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.types import interrupt
 
-_FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL)
-MAX_REPAIRS = 3
+from app.modules.agents.application.catalog import AGENT_SPECS, NAMES, SPECIALISTS, proposal_title, route
+from app.modules.agents.application.skills import advisor, classifier, cost, iac, reviewer, security
+from app.modules.agents.application.skills.answers import describe, summary_text
+from app.modules.agents.application.skills.base import Draft, SkillContext
+from app.modules.agents.application.skills.iac import Decl, Edge
+from app.modules.agents.application.skills.intent import Intent, parse
+from app.modules.agents.graph.context import (
+    fence_facts,
+    fence_text,
+    fence_tool,
+    history_messages,
+    history_text,
+    tool_schemas,
+)
+from app.modules.agents.graph.models import Thinker, text_of
+from app.modules.agents.graph.prompts import PROMPT_VERSION, prompt
+from app.modules.agents.graph.schemas import Classifications, OctoDraft, Route, Selection
+from app.modules.agents.graph.state import RunState, draft_from_state, draft_to_state
+from app.modules.agents.ports.outbound import AgentRequest, AgentTools, JsonDict, RunEmitter
 
-
-def _json_object(text: str) -> dict[str, Any]:
-    text = text.strip()
-    if match := _FENCE.match(text):
-        text = match[1].strip()
-    start = text.find("{")
-    end = text.rfind("}")
-    if start >= 0 and end >= start:
-        text = text[start : end + 1]
-    try:
-        value = json.loads(text)
-    except json.JSONDecodeError:
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-async def load_context(state: AgentState, *, tools: AgentTools, emit: RunEmitter) -> AgentState:
-    await emit.node("load_context", agent=state["request"]["agent"])
-    graph = await tools.call("get_architecture")
-    kinds = await tools.call("list_kinds")
-    context = {
-        "revision": graph.get("revision", 0),
-        "components": graph.get("components", [])[:200],
-        "connections": graph.get("connections", [])[:200],
-        "octo": str(graph.get("octo", ""))[:20_000],
-        "kinds": kinds.get("kinds", [])[:150],
-    }
-    findings = await tools.call("get_findings")
-    if "error" not in findings:
-        context["findings"] = findings.get("findings", [])[:100]
-    estimate = await tools.call("get_estimate")
-    if "error" not in estimate:
-        context["estimate"] = estimate
-    return {**state, "context": context, "repair_attempts": 0}
+TOOLS_OF = {spec.kind: spec.tools for spec in AGENT_SPECS}
+MAX_GRAPH_LINES = 120
 
 
-async def plan(state: AgentState, *, provider: Any, emit: RunEmitter) -> AgentState:
-    request: dict[str, Any] = state["request"]
-    await emit.node("plan", agent=request["agent"], detail={"boundedContext": True})
-    if request["agent"] in {"chat", "reviewer", "security"}:
-        plan_steps = ["answer"] if request["agent"] in {"chat", "security"} else ["review"]
-    else:
-        plan_steps = ["load", "design", "compile", "validate", "review", "propose"]
-    prompt = (
-        "You are Octopoda's cloud architecture agent. Produce a concise JSON plan only.\n"
-        "Never execute infrastructure, never apply Terraform, and never invent credentials.\n"
-        f"Agent: {request['agent']}\n"
-        f"Request: {request['text']}\n"
-        f"Architecture: {request['architecture']}\n"
-        f"Scoped context: {json.dumps(state.get('context', {}), separators=(',', ':'))[:30_000]}\n"
-        'Return JSON: {"reply":"...","assumptions":[...],"steps":[...]}\n'
+@dataclass(slots=True)
+class RunDeps:
+    """Per-run collaborators (not state): the tools, the stream, the models and the skill context."""
+
+    request: AgentRequest
+    tools: AgentTools
+    emit: RunEmitter
+    thinker: Thinker
+    interrupts: bool  # a checkpointer is attached, so the graph may stop and resume
+    max_tool_steps: int = 6
+    sandbox_verify: bool = False  # verify the proposal in the sandbox after creating it
+    specialists: dict[str, Callable[[RunDeps, Intent], Awaitable[Draft]]] | None = None
+    ctx: SkillContext = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.ctx = SkillContext(request=self.request, tools=self.tools, emit=self.emit)
+
+
+# --- state <-> skill context ---------------------------------------------------------------------
+
+
+def _enter(deps: RunDeps, state: RunState) -> SkillContext:
+    ctx = deps.ctx
+    ctx.report = dict(state.get("report") or {})
+    ctx.reply = [state.get("reply") or ""]
+    ctx.sources = list(state.get("sources") or [])
+    return ctx
+
+
+def _leave(deps: RunDeps, **update: Any) -> dict[str, Any]:
+    ctx = deps.ctx
+    return {"report": ctx.report, "reply": "".join(ctx.reply), "sources": ctx.sources, **update}
+
+
+def _text(state: RunState) -> str:
+    return str(state["request"]["text"])
+
+
+async def _speak(deps: RunDeps, text: str) -> None:
+    """Stream a model chunk to the studio and keep it for the final message."""
+    await deps.emit.token(text)
+    deps.ctx.reply.append(text)
+
+
+async def _graph_outline(ctx: SkillContext) -> str:
+    graph = await ctx.graph()
+    lines = [
+        f"{item['handle']} ({item['kind']})"
+        for item in graph.get("components", [])
+        if not item.get("ownedById")
+    ]
+    extra = f"\n… and {len(lines) - MAX_GRAPH_LINES} more" if len(lines) > MAX_GRAPH_LINES else ""
+    return f"revision {graph.get('revision', 0)}\n" + "\n".join(lines[:MAX_GRAPH_LINES]) + extra
+
+
+# --- route / clarify -----------------------------------------------------------------------------
+
+
+async def route_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
+    ctx = _enter(deps, state)
+    request = state["request"]
+    agent, text = request["agent"], _text(state)
+    ctx.report.setdefault("promptVersion", PROMPT_VERSION)
+    if agent == "reviewer":
+        return _leave(deps, lead="reviewer", next="review_only")
+    if agent not in {"chat", "planner"}:
+        steps = [agent]
+        await ctx.step("plan", agent, steps=steps)
+        ctx.report["plan"] = steps
+        return _leave(deps, lead=agent, steps=steps, pending=steps, next="delegate")
+
+    intent = parse(text)
+    change, steps, question = intent.change and not intent.question, route(intent), None
+    decision = await deps.thinker.structured(
+        Route,
+        agent=agent,
+        node="route",
+        system=prompt("router"),
+        user="\n\n".join(
+            part
+            for part in (
+                fence_text(await _graph_outline(ctx), label="architecture"),
+                fence_text(history_text(request.get("history") or []), label="conversation")
+                if request.get("history")
+                else "",
+                f"Latest message:\n{text}",
+            )
+            if part
+        ),
     )
-    result = await provider(prompt)
-    parsed = _json_object(result)
-    reply = str(parsed.get("reply", "")).strip()
-    return {
-        **state,
-        "plan": plan_steps,
-        "reply": reply,
-        "report": {
-            "plan": plan_steps,
-            "assumptions": parsed.get("assumptions", [])[:20],
+    if decision is not None:
+        change = decision.change
+        steps = list(dict.fromkeys(decision.steps)) or (route(intent) if change else [])
+        question = decision.question if not state.get("report", {}).get("clarified") else None
+        ctx.report["routing"] = decision.rationale[:300]
+    if agent == "planner":
+        change = True  # the planner always plans; a question still gets an answer below
+        steps = steps or route(intent)
+    if question and change:
+        if deps.interrupts:
+            return _leave(deps, next="clarify", pending=[], steps=[], question=question)
+        await ctx.say(question)
+        return _leave(deps, lead=agent, next="end")
+    if not change:
+        return _leave(deps, lead="chat", next="chat")
+    if agent == "chat":
+        await ctx.step("handoff", "chat", to="planner")
+        await ctx.say("That is a change request, so I am handing it to the planner.\n\n")
+    await ctx.step("plan", "planner", steps=steps)
+    await ctx.say("Plan: " + " → ".join(NAMES[step] for step in steps) + " → Reviewer.\n\n")
+    ctx.report["plan"] = steps
+    return _leave(deps, lead="planner", steps=steps, pending=steps, next="delegate")
+
+
+async def clarify_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
+    question = str(state.get("question") or "Could you clarify the request?")
+    answer = interrupt({"kind": "question", "prompt": question, "options": []})
+    text = f"{_text(state)}\n\nClarification — {question}\n{_answer_text(answer)}"
+    report = {**(state.get("report") or {}), "clarified": True}
+    return {"request": {**state["request"], "text": text}, "report": report, "reply": "", "next": "route"}
+
+
+def _answer_text(answer: Any) -> str:
+    if isinstance(answer, dict):
+        return str(answer.get("answer") or answer.get("text") or "")[:2_000]
+    return str(answer)[:2_000]
+
+
+# --- specialists ---------------------------------------------------------------------------------
+
+
+async def delegate_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
+    ctx = _enter(deps, state)
+    pending = list(state.get("pending") or [])
+    step = pending.pop(0)
+    if state.get("lead") == "planner":
+        await ctx.step("delegate", "planner", to=step)
+    specialists = deps.specialists or SPECIALIST_NODES
+    draft = await specialists[step](deps, parse(_text(state)))
+    agents = dict(ctx.report.get("agents") or {})
+    if draft.data:
+        agents[draft.agent] = draft.data
+    ctx.report["agents"] = agents
+    return _leave(deps, drafts=[draft_to_state(draft)], pending=pending)
+
+
+async def iac_specialist(deps: RunDeps, intent: Intent) -> Draft:
+    """A3: the model designs declarations; compile + repair are the skill's (model-assisted)."""
+    ctx = deps.ctx
+    if not deps.thinker.available("iac"):
+        return await iac.generate(ctx, intent)
+    graph = await ctx.graph()
+    kinds = (await ctx.call("list_kinds")).get("kinds", [])
+    existing = {item["handle"] for item in graph.get("components", [])}
+    base_prompt = "\n\n".join(
+        (
+            fence_text(str(graph.get("octo") or ""), label="head.octo"),
+            fence_facts(
+                [
+                    {"typeKey": kind.get("typeKey"), "allowedParents": kind.get("allowedParents", [])}
+                    for kind in kinds
+                ],
+                label="catalog",
+            ),
+            f"Request:\n{deps.request.text}",
+        )
+    )
+    draft = await deps.thinker.structured(
+        OctoDraft, agent="iac", node="design", system=prompt("iac"), user=base_prompt
+    )
+    if draft is None:
+        return await iac.generate(ctx, intent)
+    decls, edges = _declarations(draft, existing)
+    if not decls and not edges:
+        if intent.builds:
+            return await iac.generate(ctx, intent)
+        return Draft("iac", base_revision=int(graph.get("revision", 0)), advice=["Nothing new to add."])
+
+    async def revise(
+        errors: list[JsonDict], current: list[Decl], links: list[Edge]
+    ) -> tuple[list[Decl], list[Edge]] | None:
+        fixed = await deps.thinker.structured(
+            OctoDraft,
+            agent="iac",
+            node="repair",
+            system=f"{prompt('iac')}\n\n{prompt('iac_repair')}",
+            user="\n\n".join(
+                (
+                    base_prompt,
+                    "Your declarations:\n" + "\n".join(decl.line() for decl in current),
+                    "Your edges:\n" + "\n".join(edge.line() for edge in links),
+                    fence_facts(errors[:20], label="diagnostics"),
+                )
+            ),
+        )
+        return _declarations(fixed, existing) if fixed is not None else None
+
+    built = await iac.build(ctx, decls, edges, revise=revise, detail={"designer": "model"})
+    if draft.rationale:
+        built.data["rationale"] = draft.rationale[:500]
+    return built
+
+
+def _declarations(draft: OctoDraft, existing: set[str]) -> tuple[list[Decl], list[Edge]]:
+    decls = [
+        Decl(item.alias.strip(), item.handle, dict(item.attrs), item.parent)
+        for item in draft.declarations
+        if item.handle not in existing
+    ]
+    handles = existing | {decl.handle for decl in decls}
+    edges = [
+        Edge(edge.source, edge.target, edge.intent.strip() or "triggers")
+        for edge in draft.edges
+        if edge.source in handles and edge.target in handles
+    ]
+    return decls, edges
+
+
+async def _curated(deps: RunDeps, agent: str, candidate: Draft) -> Draft:
+    """A4/A5/A8: the skill finds candidates, the model keeps what serves the request."""
+    candidates = list(dict.fromkeys(candidate.op_notes.values()))
+    if not candidates or not deps.thinker.available(agent):
+        return candidate
+    selection = await deps.thinker.structured(
+        Selection,
+        agent=agent,
+        node="curate",
+        system=prompt("curate").replace("{agent}", NAMES.get(agent, agent)),
+        user="\n\n".join(
+            (
+                f"Request:\n{deps.request.text}",
+                fence_facts(
+                    [{"index": i, "change": note} for i, note in enumerate(candidates)], label="candidates"
+                ),
+                fence_facts({"data": candidate.data, "advice": candidate.advice}, label="analysis"),
+            )
+        ),
+    )
+    if selection is None:
+        return candidate
+    kept = {candidates[i] for i in selection.keep if 0 <= i < len(candidates)}
+    ops: list[JsonDict] = []
+    op_notes: dict[int, str] = {}
+    for index, op in enumerate(candidate.ops):
+        note = candidate.op_notes.get(index)
+        if note is None or note in kept:
+            if note is not None:
+                op_notes[len(ops)] = note
+            ops.append(op)
+    dropped = [note for note in candidates if note not in kept]
+    await deps.ctx.step("curate", agent, kept=len(kept), dropped=len(dropped))
+    return Draft(
+        candidate.agent,
+        ops=ops,
+        notes=[note for note in candidate.notes if note in kept or note not in candidates],
+        op_notes=op_notes,
+        advice=candidate.advice + [item[:300] for item in selection.advice],
+        destructive=candidate.destructive,
+        base_revision=candidate.base_revision,
+        data=candidate.data,
+    )
+
+
+async def security_specialist(deps: RunDeps, intent: Intent) -> Draft:
+    return await _curated(deps, "security", await security.analyze(deps.ctx))
+
+
+async def cost_specialist(deps: RunDeps, intent: Intent) -> Draft:
+    return await _curated(deps, "cost", await cost.analyze(deps.ctx))
+
+
+async def advisor_specialist(deps: RunDeps, intent: Intent) -> Draft:
+    production = intent.production or intent.reliability
+    return await _curated(deps, "advisor", await advisor.analyze(deps.ctx, production=production))
+
+
+async def classifier_specialist(deps: RunDeps, intent: Intent) -> Draft:
+    """A7: exact Terraform-type matches are deterministic; the model classifies the rest."""
+    ctx = deps.ctx
+    generic = await classifier.generic_components(ctx)
+    await ctx.step("plan", classifier.AGENT, generic=len(generic))
+    if not generic:
+        return Draft(
+            classifier.AGENT, advice=["No generic components: every imported resource has a catalog kind."]
+        )
+    keys = await classifier.catalog_keys(ctx)
+    decisions: dict[str, tuple[str | None, float, str]] = {
+        item["handle"]: (
+            str(item["terraformType"]),
+            classifier.EXACT_CONFIDENCE,
+            "its Terraform type is a catalog kind",
+        )
+        for item in generic
+        if item.get("terraformType") in keys
+    }
+    unsure = [item for item in generic if item["handle"] not in decisions]
+    if unsure and deps.thinker.available(classifier.AGENT):
+        answer = await deps.thinker.structured(
+            Classifications,
+            agent=classifier.AGENT,
+            node="classify",
+            system=prompt("classifier"),
+            user="\n\n".join(
+                (
+                    fence_facts(sorted(keys), label="catalog"),
+                    fence_facts(
+                        [
+                            {
+                                "handle": item["handle"],
+                                "terraformType": item.get("terraformType"),
+                                "attributes": sorted(item.get("overrides") or {})[:30],
+                            }
+                            for item in unsure[:50]
+                        ],
+                        label="candidates",
+                    ),
+                )
+            ),
+        )
+        for row in answer.items if answer is not None else []:
+            if row.handle in decisions or row.handle not in {item["handle"] for item in unsure}:
+                continue
+            type_key = row.typeKey if row.typeKey in keys else None
+            decisions[row.handle] = (
+                type_key,
+                row.confidence if type_key else 0.0,
+                row.reason[:200] or "model",
+            )
+    draft = classifier.build_draft(generic, decisions)
+    await ctx.step("propose", classifier.AGENT, classified=len(draft.ops))
+    return draft
+
+
+SPECIALIST_NODES: dict[str, Callable[[RunDeps, Intent], Awaitable[Draft]]] = {
+    "classifier": classifier_specialist,
+    "iac": iac_specialist,
+    "security": security_specialist,
+    "cost": cost_specialist,
+    "advisor": advisor_specialist,
+}
+assert set(SPECIALISTS) <= set(SPECIALIST_NODES)  # noqa: S101 - import-time wiring check
+
+
+# --- gate / approve / finalize / summarize --------------------------------------------------------
+
+
+def _drafts(state: RunState) -> list[Draft]:
+    return [draft_from_state(item) for item in state.get("drafts") or []]
+
+
+async def gate_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
+    ctx = _enter(deps, state)
+    ops = await reviewer.gate(ctx, _drafts(state))
+    removing = reviewer.removals(ops)
+    if removing and deps.interrupts:
+        ctx.report["review"] = {**ctx.report.get("review", {}), "awaitingApproval": len(removing)}
+        return _leave(deps, ops=ops, next="approve")
+    return _leave(deps, ops=ops, next="finalize")
+
+
+async def approve_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
+    ops = list(state.get("ops") or [])
+    removing = reviewer.removals(ops)
+    answer = interrupt(
+        {
+            "kind": "approval",
+            "prompt": f"The proposal removes {len(removing)} item(s) from the architecture. "
+            "Prepare it for review anyway?",
+            "options": ["approve", "decline"],
+            "ops": len(ops),
+        }
+    )
+    approved = (
+        bool(answer.get("approve"))
+        if isinstance(answer, dict) and "approve" in answer
+        else (_answer_text(answer).strip().lower() in {"approve", "approved", "yes", "y", "ok"})
+    )
+    report = dict(state.get("report") or {})
+    review = dict(report.get("review") or {})
+    review.pop("awaitingApproval", None)
+    if not approved:
+        review["ok"] = False
+        review["reasons"] = [*review.get("reasons", []), "Declined by the person before proposing"]
+        ops = []
+    report["review"] = review
+    return {"ops": ops, "approved": approved, "report": report, "reply": ""}
+
+
+async def finalize_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
+    ctx = _enter(deps, state)
+    lead = state.get("lead") or deps.request.agent
+    proposal = await reviewer.submit(
+        ctx,
+        _drafts(state),
+        list(state.get("ops") or []),
+        title=proposal_title(lead, _text(state)),
+        agent=lead,
+    )
+    if proposal is not None and deps.sandbox_verify:
+        await verify_proposal(ctx, proposal, agent=lead)
+    return _leave(deps, proposal_id=proposal)
+
+
+async def verify_proposal(ctx: SkillContext, proposal_id: str, *, agent: str) -> None:
+    """Render the proposal's graph and run ``tofu validate`` in the sandbox; the verdict goes on
+    the report (``verify``) for the person and the summary. The proposal stays either way."""
+    await ctx.step("verify", agent, proposalId=proposal_id)
+    result = await ctx.call("sandbox_validate", proposalId=proposal_id)
+    if "error" in result:
+        ctx.report["verify"] = {"ok": None, "skipped": result["error"].get("message")}
+        return
+    ctx.report["verify"] = {
+        "ok": bool(result.get("ok")),
+        "steps": [{"id": step.get("id"), "ok": step.get("ok")} for step in result.get("steps", [])],
+        "diagnostics": [
+            f"{item.get('severity')}: {item.get('summary')}" for item in result.get("diagnostics", [])[:8]
+        ],
+    }
+    if not result.get("ok"):
+        review = ctx.report.setdefault("review", {"ok": True, "reasons": []})
+        review.setdefault("reasons", []).append("The generated Terraform did not validate in the sandbox")
+
+
+async def summarize_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
+    ctx = _enter(deps, state)
+    lead = state.get("lead") or deps.request.agent
+    proposal = state.get("proposal_id")
+    drafts = _drafts(state)
+    facts = {
+        "lead": lead,
+        "proposalPrepared": bool(proposal),
+        **{
+            key: ctx.report.get(key)
+            for key in ("plan", "notes", "advice", "review", "cost", "ops", "agents", "verify")
         },
     }
+    reply = None
+    if deps.thinker.available(lead):
+        reply = await deps.thinker.complete(
+            agent=lead,
+            node="summarize",
+            messages=[
+                SystemMessage(content=f"{prompt('system')}\n\n{prompt('summarize')}"),
+                HumanMessage(content=f"Request:\n{_text(state)}\n\n{fence_facts(facts)}"),
+            ],
+            on_token=lambda chunk: _speak(deps, chunk),
+        )
+    if reply is None or not text_of(reply).strip():
+        await ctx.say(summary_text(drafts, proposal, ctx.report))
+    return _leave(deps)
 
 
-async def answer(state: AgentState, *, provider: Any, emit: RunEmitter) -> AgentState:
-    request: dict[str, Any] = state["request"]
-    await emit.node("answer", agent=request["agent"])
-    prompt = (
-        "Answer the architecture question from the scoped context below. "
-        "Do not claim a change was made. If asked to change infrastructure, say it was not applied "
-        "and describe the proposal step.\n"
-        f"Request: {request['text']}\n"
-        f"Scoped context: {json.dumps(state.get('context', {}), separators=(',', ':'))[:30_000]}\n"
-        'Return JSON: {"reply":"...","sources":[{"title":"...","url":"..."}]}\n'
-    )
-    parsed = _json_object(await provider(prompt))
-    reply = str(parsed.get("reply", "")).strip()
-    if not reply:
-        reply = "I could not derive a grounded answer from the scoped architecture context."
-    await emit.token(reply)
-    return {**state, "reply": reply, "sources": parsed.get("sources", [])[:20]}
+# --- chat (A2) and reviewer-only (A6) -------------------------------------------------------------
 
 
-async def propose(state: AgentState, *, provider: Any, emit: RunEmitter) -> AgentState:
-    request: dict[str, Any] = state["request"]
-    await emit.node("propose", agent=request["agent"])
-    prompt = (
-        "Design the smallest valid Octopoda .octo patch for the request. "
-        "Use only catalog kinds in the context. Preserve existing declarations. "
-        "Do not add credentials, account IDs or Terraform apply code. "
-        "Return complete JSON, no markdown.\n"
-        f"Request: {request['text']}\n"
-        f"Architecture name: {request['architecture']}\n"
-        f"Scoped context: {json.dumps(state.get('context', {}), separators=(',', ':'))[:30_000]}\n"
-        'Return JSON: {"reply":"...","title":"...","rationale":"...","octo":"architecture ...\\n"}\n'
-    )
-    parsed = _json_object(await provider(prompt))
-    text = str(parsed.get("octo", "")).strip()
-    if not text:
-        text = str(state["context"].get("octo", "")).strip()
-    if not text.startswith("architecture "):
-        text = f"architecture {request['architecture']}\n{text}"
-    reply = str(parsed.get("reply", "")).strip()
-    if reply:
-        await emit.token(reply)
-    return {
-        **state,
-        "draft_text": text,
-        "draft_title": str(parsed.get("title", f"Agent: {request['text'][:170]}"))[:200],
-        "draft_rationale": str(parsed.get("rationale", "")),
-        "reply": reply,
-    }
-
-
-async def compile_draft(state: AgentState, *, tools: AgentTools, emit: RunEmitter) -> AgentState:
-    await emit.node("compile", agent=state["request"]["agent"])
-    result = await tools.call("compile_dsl", text=state["draft_text"])
-    state = {**state, "ops": list(result.get("ops", [])), "diagnostics": list(result.get("diagnostics", []))}
-    if result.get("ok"):
-        return state
-    if state["repair_attempts"] >= MAX_REPAIRS:
-        return state
-    await emit.node(
-        "repair",
-        agent=state["request"]["agent"],
-        detail={"diagnostics": state["diagnostics"][:10]},
-    )
-    return state
-
-
-async def validate(state: AgentState, *, tools: AgentTools, emit: RunEmitter) -> AgentState:
-    await emit.node("validate", agent="reviewer")
-    if not state.get("ops"):
-        return {
-            **state,
-            "diagnostics": [{"code": "OCTO_AGENT_NO_CHANGES", "message": "The model produced no change ops"}],
-        }
-    result = await tools.call("validate_changes", ops=state["ops"])
-    issues = list(result.get("issues", []))
-    if not result.get("ok"):
-        return {**state, "diagnostics": issues}
-    await emit.node("handoff", agent="reviewer", detail={"ok": True})
-    return {**state, "diagnostics": []}
-
-
-async def repair(state: AgentState, *, provider: Any, tools: AgentTools, emit: RunEmitter) -> AgentState:
+async def chat_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
+    ctx = _enter(deps, state)
     request = state["request"]
-    attempt = state["repair_attempts"] + 1
-    await emit.node("repair", agent=request["agent"], detail={"attempt": attempt})
-    prompt = (
-        "Repair the .octo patch below using only the diagnostics. "
-        "Keep existing declarations. Return JSON with the complete corrected .octo text.\n"
-        f"DRAFT:\n{state['draft_text']}\n"
-        f"DIAGNOSTICS:\n{json.dumps(state['diagnostics'])[:20_000]}\n"
-        'Return JSON: {"octo":"architecture ...\\n","reply":"..."}\n'
-    )
-    parsed = _json_object(await provider(prompt))
-    text = str(parsed.get("octo", "")).strip()
-    if not text.startswith("architecture "):
-        text = state["draft_text"]
-    result = await tools.call("compile_dsl", text=text)
-    return {
-        **state,
-        "draft_text": text,
-        "ops": list(result.get("ops", [])),
-        "diagnostics": list(result.get("diagnostics", [])),
-        "repair_attempts": attempt,
-    }
+    intent = parse(_text(state))
+    if not deps.thinker.available("chat"):
+        await describe(ctx, intent)
+        return _leave(deps)
+    allowed = TOOLS_OF["chat"]
+    schemas = tool_schemas(deps.tools.specs, allowed)
+    messages: list[BaseMessage] = [
+        SystemMessage(
+            content=f"{prompt('system')}\n\n{prompt('chat')}\n\nArchitecture: `{request['architecture']}`."
+        ),
+        *history_messages(request.get("history") or []),
+        HumanMessage(content=_text(state)),
+    ]
+    answered = False
+    for step in range(deps.max_tool_steps + 1):
+        last = step == deps.max_tool_steps
+        reply = await deps.thinker.complete(
+            agent="chat",
+            node="chat",
+            messages=messages,
+            tools=None if last else schemas,
+            on_token=lambda chunk: _speak(deps, chunk),
+        )
+        if reply is None:
+            break
+        answered = answered or bool(text_of(reply).strip())
+        if not reply.tool_calls:
+            break
+        messages.append(reply)
+        for call in reply.tool_calls:
+            result = await _call_allowed(deps, call["name"], call.get("args") or {}, allowed)
+            if call["name"] == "search_knowledge":
+                for passage in result.get("passages", []) if isinstance(result, dict) else []:
+                    source = {"title": passage.get("title"), "url": passage.get("url")}
+                    if source not in ctx.sources:
+                        ctx.sources.append(source)
+            messages.append(ToolMessage(content=fence_tool(call["name"], result), tool_call_id=call["id"]))
+    if not answered:
+        await describe(ctx, intent)
+    return _leave(deps)
 
 
-async def finalize(state: AgentState, *, tools: AgentTools, emit: RunEmitter) -> AgentState:
-    request = state["request"]
-    await emit.node("finalize", agent=request["agent"])
-    if state.get("diagnostics") or not state.get("ops"):
-        return {
-            **state,
-            "error": {
-                "code": "OCTO_AGENT_VALIDATION_FAILED",
-                "message": "The generated change could not be validated",
-            },
-        }
-    result = await tools.call(
-        "propose_changes",
-        title=state["draft_title"],
-        rationale=state["draft_rationale"],
-        ops=state["ops"],
-        baseRevision=state["context"]["revision"],
-    )
-    if "error" in result:
-        return {**state, "error": result["error"]}
-    proposal_id = str(result["proposalId"])
-    await emit.token("\n\nThe proposal is ready for human approval; no infrastructure was changed.")
-    report = {
-        "title": state["draft_title"],
-        "notes": [state["draft_rationale"]] if state["draft_rationale"] else [],
-        "review": {"ok": True},
-        "ops": len(state["ops"]),
-        "plan": state.get("plan", []),
-    }
-    state["report"] = report
-    state["proposal_id"] = proposal_id
-    state["reply"] = (state.get("reply") + "\n\n") if state.get("reply") else ""
-    state["reply"] += "Prepared one proposal for review."
-    return state
+async def _call_allowed(deps: RunDeps, name: str, args: JsonDict, allowed: tuple[str, ...]) -> JsonDict:
+    if name not in allowed:
+        return {"error": {"code": "OCTO_AGENT_403_TOOL_DENIED", "message": f"{name} is not available here"}}
+    return await deps.tools.call(name, **args)
+
+
+async def review_only_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
+    ctx = _enter(deps, state)
+    proposal = (state["request"].get("context") or {}).get("proposalId")
+    if not proposal:
+        await ctx.say(
+            "The reviewer gates every proposal the other agents make. Pass a proposal to review its impact."
+        )
+        return _leave(deps)
+    impact = await ctx.call("get_proposal_impact", proposalId=str(proposal))
+    if "deltaCents" in impact:
+        ctx.report["cost"] = {key: impact[key] for key in ("currentCents", "proposedCents", "deltaCents")}
+    reply = None
+    if deps.thinker.available("reviewer"):
+        reply = await deps.thinker.complete(
+            agent="reviewer",
+            node="review",
+            messages=[
+                SystemMessage(content=f"{prompt('system')}\n\n{prompt('reviewer')}"),
+                HumanMessage(content=fence_facts({"impact": impact})),
+            ],
+            on_token=lambda chunk: _speak(deps, chunk),
+        )
+    if reply is None or not text_of(reply).strip():
+        await ctx.say(
+            "Reviewed the proposal against the current head. "
+            + (reviewer.describe_cost(ctx.report) or "No cost impact available.")
+        )
+    return _leave(deps)
+
+
+__all__ = [
+    "SPECIALIST_NODES",
+    "RunDeps",
+    "approve_node",
+    "chat_node",
+    "clarify_node",
+    "delegate_node",
+    "finalize_node",
+    "gate_node",
+    "review_only_node",
+    "route_node",
+    "summarize_node",
+]

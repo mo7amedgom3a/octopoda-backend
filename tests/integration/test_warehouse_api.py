@@ -374,6 +374,41 @@ def test_unknown_kind_is_rejected(client: TestClient) -> None:
     assert res.json()["error"]["code"] == "OCTO_WH_400_INVALID_KIND"
 
 
+def test_retype_classifies_a_generic_component_in_place(client: TestClient) -> None:
+    """A7's op: an imported `generic` becomes a catalog kind; id, handle and overrides are kept."""
+    tenant = _tenant(client)
+    added = _submit(
+        client,
+        tenant,
+        _body(
+            [
+                {
+                    "op": "component.add",
+                    "component": {"handle": "invoices", "kind": "generic", "overrides": {"bucket": "inv"}},
+                }
+            ]
+        ),
+    )
+    assert added.status_code == 200, added.text
+    before = next(item for item in _graph(client, tenant)["components"] if item["handle"] == "invoices")
+    retype = {
+        "op": "component.retype",
+        "targetId": before["id"],
+        "kind": "aws_s3_bucket",
+        "previous": "generic",
+    }
+    res = _submit(client, tenant, _body([retype], base=added.json()["revision"]))
+    assert res.status_code == 200, res.text
+    after = next(item for item in _graph(client, tenant)["components"] if item["handle"] == "invoices")
+    assert after["id"] == before["id"] and after["kind"] == "aws_s3_bucket"
+    assert after["overrides"] == {"bucket": "inv"}
+
+    unknown = {"op": "component.retype", "targetId": before["id"], "kind": "aws_ufo"}
+    rejected = _submit(client, tenant, _body([unknown], base=res.json()["revision"]))
+    assert rejected.status_code == 400
+    assert rejected.json()["error"]["code"] == "OCTO_WH_400_INVALID_KIND"
+
+
 def test_layout_update_is_rejected_and_names_its_owner(client: TestClient) -> None:
     tenant = _tenant(client)
     res = _submit(

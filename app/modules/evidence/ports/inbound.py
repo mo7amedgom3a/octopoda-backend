@@ -176,3 +176,32 @@ class SourceScanPort(Protocol):
     when asked, ``terraform plan`` with mock provider credentials. Returns the plan JSON."""
 
     async def scan(self, request: SourceScanRequest) -> SourceScanOutcome: ...
+
+
+@dataclass(frozen=True, slots=True)
+class DraftVerifyRequest:
+    """Verify rendered HCL that is not a version yet (an agent's draft): nothing is stored."""
+
+    org_id: UUID
+    project_id: UUID
+    architecture_id: UUID
+    requested_by: ActorRef
+    files: dict[str, str]
+    #: Terraform address → component id (``HclModuleDTO.addresses``), to pin findings.
+    addresses: dict[str, str] = field(default_factory=dict)
+    scan: bool = False  # also run Checkov
+
+
+@dataclass(frozen=True, slots=True)
+class DraftVerifyOutcome:
+    ok: bool  # fmt clean, init and validate passed (and no high/critical finding when scanned)
+    steps: tuple[dict[str, Any], ...] = ()  # {id, ok, exitCode, timedOut}
+    diagnostics: tuple[dict[str, Any], ...] = ()  # {severity, summary, detail, file, line}
+    findings: tuple[dict[str, Any], ...] = ()  # {ruleId, severity, title, componentId, file, line}
+    error: dict[str, Any] | None = None
+
+
+class DraftVerifyPort(Protocol):
+    """``tofu fmt/init/validate`` (+ Checkov) on draft files in the sandbox; read-only."""
+
+    async def verify(self, request: DraftVerifyRequest) -> DraftVerifyOutcome: ...

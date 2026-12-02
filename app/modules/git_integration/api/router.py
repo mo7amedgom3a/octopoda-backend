@@ -7,8 +7,7 @@ and read the PR-comment markdown the GitHub App will post in phase 2.
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Header, Query, Response, status
 
 from app.api.deps import (
     ArchitectureContext,
@@ -18,7 +17,7 @@ from app.api.deps import (
     RangeCommentServiceDep,
     ResolvedArchitecture,
 )
-from app.core.db.unit_of_work import get_write_session
+from app.core.db.unit_of_work import WriteSession
 from app.core.ids import IdPrefix, decode
 from app.modules.git_integration.api import schemas
 from app.modules.git_integration.application.policy import not_found
@@ -107,7 +106,7 @@ async def start_sync(
     ctx: ArchitectureContext,
     body: schemas.StartSyncIn,
     service: GitServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     idempotency_key: IdempotencyKey,
 ) -> schemas.SyncOut:
     ci_sync, replayed = await service.start_sync(

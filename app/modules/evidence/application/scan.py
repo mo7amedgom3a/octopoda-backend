@@ -147,7 +147,10 @@ def build_commands(
     Checkov exit 1 means findings, not a failed scan. OPA only runs when a policy directory is
     configured, because an empty policy set is a skip, not a finding.
     """
-    iac = "tofu" if backend == "execution" or shutil.which("tofu") is not None else "terraform"
+    # `execution` and `http` run in the scanner image (OpenTofu); a local subprocess uses whatever
+    # is on this host (tofu preferred, terraform as the fallback).
+    remote = backend in {"execution", "http"}
+    iac = "tofu" if remote or shutil.which("tofu") is not None else "terraform"
     commands = [
         SandboxCommand(
             id="fmt",
@@ -337,6 +340,9 @@ class ScanPipeline:
         )
         return ScanPlan(
             run_id=str(run.id),
+            # The node sleeps the sandbox under this id; deriving it from the run lets the API mint
+            # a terminal ticket without a round-trip to the node.
+            workspace_id=encode(IdPrefix.WORKSPACE, run.id),
             # The execution module resolves tenant ids from public ids, like every other port.
             org_id=public(IdPrefix.ORGANIZATION, run.org_id),
             architecture_id=public(IdPrefix.ARCHITECTURE, run.architecture_id),

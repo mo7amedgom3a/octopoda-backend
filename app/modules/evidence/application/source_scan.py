@@ -173,6 +173,7 @@ class SourceScanner:
             commands.extend(plan_commands(iac=iac, plugin_dir=self._plugin_dir))
         return ScanPlan(
             run_id=str(run.id),
+            workspace_id=encode(IdPrefix.WORKSPACE, run.id),
             org_id=encode(IdPrefix.ORGANIZATION, run.org_id),
             architecture_id=encode(IdPrefix.ARCHITECTURE, run.architecture_id),
             project_id=encode(IdPrefix.PROJECT, request.project_id),

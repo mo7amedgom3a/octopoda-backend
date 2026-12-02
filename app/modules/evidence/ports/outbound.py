@@ -191,6 +191,7 @@ class ScanPlan:
     """What the runner hands to a sandbox (JSON-safe; also the Temporal payload)."""
 
     run_id: str
+    workspace_id: str
     org_id: str
     architecture_id: str
     project_id: str
@@ -206,6 +207,7 @@ class ScanPlan:
     def to_payload(self) -> dict[str, Any]:
         return {
             "run_id": self.run_id,
+            "workspace_id": self.workspace_id,
             "org_id": self.org_id,
             "architecture_id": self.architecture_id,
             "project_id": self.project_id,
@@ -223,6 +225,7 @@ class ScanPlan:
     def from_payload(cls, data: dict[str, Any]) -> "ScanPlan":
         return cls(
             run_id=str(data["run_id"]),
+            workspace_id=str(data.get("workspace_id", "")),
             org_id=str(data["org_id"]),
             architecture_id=str(data["architecture_id"]),
             project_id=str(data["project_id"]),

@@ -111,6 +111,28 @@ class WaiverOut(ApiModel):
         )
 
 
+class ScanTerminalTicketOut(ApiModel):
+    ticket: str
+    workspace_id: str
+    path: str
+    url: str | None
+    protocol: str
+    expires_at: datetime
+    ttl_seconds: int
+
+    @classmethod
+    def of(cls, view: Any) -> "ScanTerminalTicketOut":
+        return cls(
+            ticket=view.ticket,
+            workspace_id=view.workspace_id,
+            path=view.path,
+            url=view.url,
+            protocol=view.protocol,
+            expires_at=view.expires_at,
+            ttl_seconds=view.ttl_seconds,
+        )
+
+
 class FindingOut(ApiModel):
     id: str
     rule_id: str

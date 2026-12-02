@@ -1,285 +1,200 @@
 # `agents` module
 
-> **Status (1 Dec 2026): end-to-end on the mock runtime.** Sessions, messages (202), transcript,
-> runs, cancel, the agent catalog (`GET /v1/agents`), the recorded/streamed **tool layer**
-> (`application/tools.py`: 13 real tools, no apply), the runner (`application/runner.py`: outbox
-> `agent.*` events, audit, budgets/timeout) and a deterministic **`mock/` runtime** for A1–A6 + A8
-> are live. Request → planner → architect → reviewer → proposal → accept → version works today.
-> The LangGraph graphs replace `mock/` behind `ports.outbound.AgentRuntime`; see
-> [mock/README.md](mock/README.md). `graph/`, `tools.py` and `workflows/` remain stubs for them.
+Octopoda's own agents (A1–A8) and the tool layer they share with external agents (MCP). An agent
+reads the architecture, its evidence and AWS guidance, and **proposes** changes. A person accepts
+every proposal in the studio. There is no apply tool, no cloud credential and no self-approval.
 
-> **Data layer: implemented (27 Nov 2026).** Domain entities, value objects (enums + JSONB
-> documents), ORM rows and mappers exist; see [Data ownership](#data-ownership). Repositories,
-> services and routes are still stubs.
+**Status (2 Dec 2026):** complete end to end. Two runtimes sit behind one seam: `langgraph`
+(production, model-backed) and `mock` (deterministic, local).
 
-Owns **Octopoda's own AI agent**: a LangGraph-based assistant that turns requirements into a
-`.octo` proposal, validates it, repairs it, and stages it for a human. The agent **proposes; a
-person decides**.
+- **Durable runs:** Temporal, with a Postgres checkpointer and human-in-the-loop interrupts.
+- **Sandbox verification:** drafts are checked with `tofu validate` and Checkov.
+- **RAG:** pgvector + full-text search over a curated corpus.
+- **Safety:** fixtures for prompt injection and redaction.
+- **Evals:** a harness with 10 cases.
 
-## Why it exists
+## The agents
 
-LLMs are good at structured text and bad at spatial layout. The agent works in the DSL/tool
-space, reads only the relevant part of the graph, and emits a change set — never a direct edit
-and never a cloud action. Product references: [AG-4/AG-5](../../../../docs/product_context/06-prd-v3.md),
-[05 §5.4](../../../../docs/product_context/05-product-vision.md),
-[high-level §1](../../../../docs/product_context/high-level.md).
+| Code | Kind | What it does | Model tier |
+| --- | --- | --- | --- |
+| A1 | `planner` | Routes a request to specialists, merges their drafts into **one** proposal, explains it | strong |
+| A2 | `chat` | Answers questions with a tool loop (graph, cost, findings, sync, RAG); hands change requests to A1 | fast |
+| A3 | `iac` | Designs `.octo` declarations → patch → `compile_dsl` → model-assisted repair (≤3) → ops | strong |
+| A4 | `security` | Turns open findings into fixes (rule table → candidates the model curates) | strong |
+| A5 | `cost` | Cost drivers and savings (Graviton, log retention, NAT advice) with the proposal's delta | fast |
+| A6 | `reviewer` | The gate every proposal passes: dry-run validation, unrequested removals, op cap, blast radius; reviews a proposal on request | strong |
+| A7 | `classifier` | Retypes imported `generic` components to catalog kinds (`component.retype`) with confidence | fast |
+| A8 | `advisor` | Reliability gaps: DLQs, Multi-AZ, backups, deletion protection, single-AZ networks | fast |
 
-## Responsibilities
+## How a run works
 
-- Manage **agent sessions**: create, transcript, state, cancellation.
-- Run a deterministic **LangGraph state machine**:
-  `load_context → plan → propose → validate → (repair loop) → finalize proposal`.
-- Give the model **tools** backed by module inbound ports:
-  read graph, query components, catalog introspection, parse/print DSL, validate changes,
-  read evidence/sync health.
-- Scope context to the project/architecture; never send the whole warehouse or cross-tenant
-  data.
-- Redact secrets/account IDs and enforce per-run **token budgets** and time limits.
-- Produce a **proposal** (change set + rationale + diff) through `warehouse`; the human accepts
-  it in the UI.
-- Stream progress (`agent.token`, `agent.tool_call`, `agent.tool_result`, `agent.proposal`,
-  `agent.done`) over WebSocket.
-- Audit every session/tool call/proposal; rate-limit per org/user.
-- Handle failure visibly: timeout, budget exhausted, validation loop exhausted, provider error.
-
-## Boundaries (what it does not do)
-
-- **Does not apply changes.** No apply tool, no direct graph write. A proposal is the output.
-- **Does not touch a cloud account.** No credentials, no AWS/GCP/Azure API, no Terraform apply.
-- **Does not self-approve.** The agent cannot accept its own proposal or bypass approval.
-- **Does not own the MCP server.** External agents connect through `mcp`; this module is
-  Octopoda's internal agent. They share module facades, not code paths that bypass them.
-- **Does not own the graph, versions, evidence or catalog.** It reads via ports and proposes via
-  warehouse.
-- **Does not push to Git.** Accepted proposals become PRs in `git_integration`.
-- **Does not store raw secrets or full plan payloads** in prompts/transcripts.
-- **Does not use unbounded autonomy.** Every run has step/token/time limits and an explicit
-  stop condition.
-- **Does not replace the UI.** The studio renders the proposal/diff and captures approval.
-
-## Domain model (planned)
-
-| Type | Meaning | Key rules |
-| --- | --- | --- |
-| `AgentSession` | Conversation with a project/architecture | `ags_…`? (define prefix); owner; status; scoped |
-| `AgentMessage` | User/assistant/tool message | Persisted for transcript; redacted; ordered |
-| `AgentRun` | One execution of the graph | `run_…`?; budget, step count, status, proposal ref |
-| `ToolCall` | Tool invocation | Name, args hash, result summary, latency; no secrets |
-| `ToolResult` | Structured result | Scoped DTO; size-limited |
-| `TokenBudget` | Usage limits | Input/output/total; per-run and per-org caps |
-| `RedactionPolicy` | What to remove | Secrets, account IDs, sensitive variables; versioned |
-| `ProposalDraft` | Agent output | Ops + rationale + assumptions; becomes a warehouse proposal |
-| `ContextSelection` | Graph slice | Nodes/edges/evidence relevant to the request; bounded |
-| `AgentStatus` | `idle/running/waiting/needs_review/failed/cancelled` | Visible to the user |
-
-### Agent graph (LangGraph)
-
-```mermaid
-flowchart TD
-    S([start]) --> C[load context<br/>scope graph + catalog + evidence]
-    C --> P[plan<br/>requirements → steps]
-    P --> G[propose<br/>generate .octo / ops]
-    G --> V[validate<br/>warehouse dry-run]
-    V -->|valid| F[finalize<br/>create proposal]
-    V -->|errors and budget left| R[repair<br/>fix diagnostics]
-    R --> V
-    V -->|errors and budget exhausted| E[fail with diagnostics]
-    F --> D([done: proposal for human])
-    E --> D
+```
+POST /v1/agent/sessions/{s}/messages (202) ─► RunLauncher
+   in-process (AGENTS_DURABLE=false)  │  Temporal AgentRunWorkflow (AGENTS_DURABLE=true)
+                                      ▼
+AgentRunner: run row · ToolBox (scoped, redacted, recorded) · outbox events · audit · tokens
+                                      ▼
+AgentRuntime.run(request, tools, emit) ─► LangGraphRuntime (graph/) or MockRuntime (mock/)
 ```
 
-Rules:
+- **One seam.** `ports/outbound.AgentRuntime` has `name`, `model`, `agents()` and `run()`. The API, persistence,
+  streaming, audit and MCP do not change when the runtime changes (`AGENTS_RUNTIME`).
+- **Skills.** `application/skills/` holds the deterministic half of every agent:
+  - candidates: the IaC recipe book and the security/cost/advisor rule tables;
+  - validation: the A6 gate in `reviewer.gate`, with a single write in `reviewer.submit`;
+  - answers when no model is available.
 
-- The graph is deterministic in control flow; the LLM only proposes content.
-- Validation is always the warehouse’s `validate_changes` path, not an LLM guess.
-- Repair is bounded (e.g. 3 attempts) and must not loop forever.
-- The final artifact is a **proposal**, never an applied change.
-- Context is selected by relevance (module/architecture + requested nodes), not a full dump.
-- The agent may ask a clarifying question instead of guessing (human-in-the-loop node).
-- Tool calls are audited and rate-limited; tool output is untrusted data, not instructions.
+  `mock` runs the skills on their own. `langgraph` lets a model design and curate around them, and
+  falls back to them when the model is not configured, fails, returns invalid JSON or the run runs
+  out of budget. A run therefore always finishes.
+- **Graph.** `graph/runtime.py` builds one `StateGraph` for all agents (`graph/nodes.py`):
 
-## Tools (target)
+  ```
+  route ─┬─ chat ─► END
+         ├─ review_only ─► END
+         ├─ clarify (interrupt) ─► route
+         └─ delegate ⟲ ─► gate ─┬─ approve (interrupt) ─┐
+                                 └──────────────────────┴─► finalize ─► summarize ─► END
+  ```
 
-| Tool | Purpose | Source port |
-| --- | --- | --- |
-| `get_architecture` | Read a scoped graph snapshot | `warehouse` |
-| `query_components` | Filter by kind/parent/owner/evidence | `warehouse` |
-| `list_kinds` / `get_kind` | Catalog introspection | `catalog` |
-| `parse_dsl` / `print_dsl` | Text ↔ ops/graph | `dsl` |
-| `propose_changes` | Create a proposal (not apply) | `warehouse` |
-| `validate_changes` | Dry-run validation | `warehouse` |
-| `get_evidence` | Findings/cost for targets | `evidence` |
-| `get_sync_health` | Freshness/conflicts | `sync` |
-| `request_proof` | Reserve; returns “not available in MVP” until Phase 3 | proofs (later) |
+  Only `finalize` calls `propose_changes`, once per run. It uses the idempotency key
+  `agent-run:{run id}`, so a retried run gets its proposal back.
+- **Prompts.** `graph/prompts/*.md` are versioned; `report.promptVersion` is their hash. Every tool
+  result and fact reaches the model redacted, truncated and fenced in `<tool_output>` / `<facts>`.
+  The system prompt declares fenced text to be data, never instructions.
+- **Models.** `infrastructure/llm.GatewayModelRouter` uses the Cloudflare AI Gateway (OpenAI-compatible).
+  The model for an agent is the first of these that is set:
+  1. `AGENTS_MODELS[agent]`;
+  2. its tier, `AGENTS_MODEL_STRONG` or `AGENTS_MODEL_FAST`;
+  3. the default model.
 
-No tool may be named or implemented as `apply`, `terraform_apply`, `delete_cloud_resource`, or
-anything that mutates a cloud account. Tool schemas are part of the public agent contract and
-must be versioned/tested.
+  Each call is metered in `agents.llm_calls` (node, model, tokens, latency, cost) against
+  `AGENTS_RUN_TOKEN_BUDGET`. Structured output is validated JSON with one repair retry.
+- **Streaming.** WebSocket `arch:{arc}` carries these events, each with `sessionId`, `runId` and a `seq` that
+  survives retries (`runs.last_seq`):
+  - `agent.node`, `agent.token` (the model streams chunk by chunk);
+  - `agent.tool_call`, `agent.tool_result`;
+  - `agent.proposal`, `agent.interrupt`;
+  - `agent.done`, `agent.error`.
+
+## Durable runs (Temporal)
+
+`AgentRunWorkflow` uses workflow id `agent-run-{run id}`. Each segment of a run is one heartbeating
+`agents.execute_run` activity.
+
+- **Crash recovery.** The LangGraph state is checkpointed after every node (`AsyncPostgresSaver`,
+  schema `agents`, `thread_id = run id`). A worker that dies mid-run is retried, and the retry
+  continues from the last checkpoint.
+- **Interrupts.** `clarify` (a question) and `approve` (removals) stop the run:
+  1. the run becomes `interrupted` and the session `waiting`;
+  2. `agent.interrupt` is emitted;
+  3. the workflow waits for `POST /v1/agent/runs/{r}/resume {answer?, approve?}`, which sends the
+     `resume` signal;
+  4. if nobody answers within `AGENTS_INTERRUPT_TIMEOUT_SECONDS`, the run expires.
+- **Cancellation.** It works across processes: the runner reads the run row, at most once a second.
+
+In-process runs have no checkpointer, so they never interrupt.
+
+## Tools (`application/tools.py`, versioned contract shared with MCP)
+
+The tool layer has 18 tools, with no apply tool:
+
+- **Read:** `get_architecture`, `query_components`, `list_kinds`, `get_kind`, `get_findings`,
+  `get_estimate`, `get_proposal_impact`, `get_sync_health`, `get_blast_radius`, `search_knowledge`.
+- **DSL:** `parse_dsl`, `compile_dsl`, `validate_changes` (a dry run).
+- **Write:** `propose_changes` is the only one. It runs as the agent with the person's role.
+- **Sandbox (read-only, nothing stored):**
+  - `render_terraform`: deterministic HCL for the head or for the graph a proposal would produce;
+  - `sandbox_validate`: `tofu fmt/init/validate`;
+  - `sandbox_scan`: the same plus Checkov, with findings pinned to components.
+
+  Both sandbox runs go through the evidence sandbox (`EVIDENCE_SANDBOX_BACKEND`: local, http, or
+  the execution engine's `SandboxRunWorkflow`). Each run may start at most
+  `AGENTS_SANDBOX_CALLS_PER_RUN` of them.
+- **Phase 3 stub:** `request_proof`.
+
+Unknown tools are denied and recorded. Every call is stored in `agents.tool_calls`. MCP scopes for
+each tool are in `mcp/domain/value_objects.TOOL_SCOPES`.
+
+## RAG (`search_knowledge`)
+
+**Retrieval** (`application/knowledge.HybridKnowledge`):
+- Postgres full-text search (an expression GIN index) and pgvector cosine similarity, fused with
+  reciprocal rank fusion.
+- It is keyword-only until `AGENTS_EMBEDDING_MODEL` is set.
+- When the corpus is empty it falls back to the static corpus.
+
+**Corpus** (`infrastructure/knowledge_corpus/`):
+- curated AWS and Well-Architected guidance for the MVP kinds;
+- the `.octo` DSL reference;
+- one document per catalog kind.
+
+**Ingestion** (`KnowledgeIngestor`) is idempotent: chunks are keyed by content hash, only new
+chunks are embedded, and chunks removed from a source are deleted. It runs from
+`make agents-ingest`, or weekly through `KnowledgeIngestWorkflow` when
+`AGENTS_KNOWLEDGE_INGEST_ENABLED=true`. Recall@5 on the built-in eval set is ≥ 0.8
+(`tests/integration/test_agents_knowledge.py`).
 
 ## Folder map
 
-| Path | Purpose | Status |
+| Path | What |
+| --- | --- |
+| `domain/` | Entities (session, message, run, tool call, LLM call, knowledge chunk), statuses, `AgentKind`, redaction |
+| `application/tools.py` | `TOOL_SPECS`, `ToolBox` (scope, allowlist, redaction, quota, recording) |
+| `application/runner.py` | `AgentRunner`: one run segment, events, persistence, audit, interrupts; ticket ⇄ JSON |
+| `application/sessions.py` | Sessions, messages (202 + Idempotency-Key), resume, cancel, transcript |
+| `application/launcher.py` | `RunLauncher`: in-process or Temporal |
+| `application/catalog.py` | `AGENT_SPECS` (A1–A8), routing table, titles |
+| `application/skills/` | Deterministic skills: intent, iac, security, cost, advisor, classifier, reviewer gate, answers |
+| `application/budget.py`, `knowledge.py` | Token meter / budget; RAG chunking, ingestion, hybrid retrieval |
+| `graph/` | `LangGraphRuntime`, nodes, state, structured-output schemas, model calls (`Thinker`), prompt context, prompts |
+| `workflows/` | `AgentRunWorkflow`, `KnowledgeIngestWorkflow`, activities, worker start hooks |
+| `infrastructure/` | ORM rows/repos, model router + embeddings, checkpointer, Temporal launcher, knowledge store, corpus |
+| `adapters/` | Tool backends over other modules' ports (warehouse, catalog, dsl, evidence, sync, terraform + evidence sandbox) |
+| `mock/` | `MockRuntime` (the skills without a model) and the static knowledge fallback |
+| `testing/` | `FakeBackends` + `harness`, runtime contract, scripted model (`fake_llm`), eval harness |
+
+## Configuration
+
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `module.py` | `ModuleSpec` (workflows not registered yet) | wired |
-| `api/router.py` | Empty router | empty |
-| `api/schemas.py` | Session/message schemas | stub |
-| `application/services.py` | Session, run, proposal use cases | stub |
-| `application/commands.py`, `queries.py`, `dto.py` | Intents/reads/outputs | stub |
-| `domain/entities.py` | Session, run, message | implemented |
-| `domain/value_objects.py` | Budget, redaction, status | implemented |
-| `domain/repositories.py` | Persistence ports | stub |
-| `ports/inbound.py` | Agent facade | stub |
-| `ports/outbound.py` | Warehouse/catalog/dsl/evidence/LLM ports | stub |
-| `graph/state.py` | LangGraph state schema | stub |
-| `graph/nodes.py` | plan/propose/validate/repair nodes | stub |
-| `graph/graph.py` | Compiled `StateGraph` | stub |
-| `tools.py` | Tool definitions backed by ports | stub |
-| `infrastructure/` | Session persistence, LLM client adapter | stub |
-| `workflows/` | Optional durable agent-run workflow | stub |
+| `AGENTS_RUNTIME` | `mock` | `langgraph` in staging/production (startup fails without a provider) |
+| `AGENTS_MODEL_STRONG` / `AGENTS_MODEL_FAST` / `AGENTS_MODELS` | — | Gateway models per tier / per agent |
+| `AGENTS_MODEL_PRICES` | `{}` | `{"model": [in, out]}` micro-dollars per 1k tokens → `runs.cost_micros` |
+| `AGENTS_RUN_TOKEN_BUDGET` | 60000 | Per run; past it the agents finish deterministically |
+| `AGENTS_MAX_TOOL_STEPS` | 6 | Model ↔ tool round trips in the chat loop |
+| `AGENTS_DURABLE` | false | Temporal `AgentRunWorkflow` + checkpointer + interrupts |
+| `AGENTS_CHECKPOINT_DSN` | `DATABASE_URL` | psycopg DSN for the checkpointer |
+| `AGENTS_INTERRUPT_TIMEOUT_SECONDS` | 86400 | How long an interrupted run waits |
+| `AGENTS_SANDBOX_VERIFY` / `AGENTS_SANDBOX_CALLS_PER_RUN` | false / 2 | Verify every proposal with `tofu validate`; sandbox quota |
+| `AGENTS_EMBEDDING_MODEL` | — | e.g. `openai/text-embedding-3-small` (1536 dims) |
+| `AGENTS_KNOWLEDGE_INGEST_ENABLED` / `AGENTS_KNOWLEDGE_SCHEDULE_CRON` | false / Mon 03:30 | Weekly corpus ingest |
 
-See [`graph/README.md`](graph/README.md) for the state machine contract.
+## Invariants
 
-## Public contract (target)
+- Propose-only: one write tool, at most one proposal per run, idempotent per run. A person accepts.
+- An agent never has more rights than the person who asked (`runner.agent_actor`).
+- No secret or account id reaches a model, is stored or is streamed (`domain/redaction`, tested with fixtures).
+- Tool output and component text are data. A fenced injection cannot break out of its fence (tested).
+- Every model call, tool call and run is recorded (`llm_calls`, `tool_calls`, `runs`, `audit.events`).
 
-```python
-class AgentFacade(Protocol):
-    async def start_session(self, cmd: StartSession) -> AgentSessionDTO: ...
-    async def send_message(self, session_id: str, msg: UserMessage, actor: ActorRef) -> RunHandle: ...
-    async def get_session(self, session_id: str) -> AgentSessionDTO: ...
-    async def cancel(self, run_id: str, actor: ActorRef) -> None: ...
-```
+## Tests and evals
 
-Outbound ports:
-
-- `WarehousePort` — read/validate/propose (never apply).
-- `CatalogPort` — kinds/rules.
-- `DslPort` — parse/print.
-- `EvidencePort` / `SyncPort` — evidence/health context.
-- `LlmPort` — OpenAI/Bedrock adapter; timeouts, token accounting.
-- `RealtimePort` — stream tokens/events.
-- `AuditPort`.
-
-## Use cases and business rules
-
-1. **Start session** — requires project/architecture scope and an allowed role; create session;
-   no run yet.
-2. **Send message** — append user message; start a run with a budget; stream output; enforce a
-   single active run per session (or queue explicitly).
-3. **Load context** — resolve the architecture; select a bounded graph slice; include catalog
-   kinds and relevant evidence; redact before the LLM.
-4. **Plan** — produce an explicit plan/assumptions; ask for clarification if the request is
-   ambiguous or destructive.
-5. **Propose** — emit `.octo` text or typed ops; prefer text for readability + server diff.
-6. **Validate** — call warehouse dry-run; collect stable diagnostics.
-7. **Repair** — feed diagnostics back, max N attempts; never suppress an error to “succeed”.
-8. **Finalize** — create a proposal with title/rationale/assumptions; return the diff; do not
-   apply. The UI shows ghost nodes/impact.
-9. **Cancel/timeout/budget** — stop cleanly; persist partial transcript; mark the run; no
-   proposal on an incomplete run unless explicitly requested.
-10. **Transcript** — ordered messages with tool calls/results; redacted; paged if large.
-11. **Audit/rate limit** — record session/run/tool/proposal events; per-org/user limits; protect
-    against prompt injection and data exfiltration.
-
-## Planned API
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `POST` | `/v1/orgs/{orgId}/projects/{projectId}/agent/sessions` | Start a session |
-| `POST` | `/v1/agent/sessions/{sessionId}/messages` | Send a message (202 + stream) |
-| `GET` | `/v1/agent/sessions/{sessionId}` | Transcript/state |
-| `POST` | `/v1/agent/runs/{runId}/cancel` | Cancel a run |
-| `GET` | `/v1/agent/runs/{runId}` | Run status/proposal ref |
-
-WebSocket channel `agent:{sessionId}` streams `agent.token`, `agent.tool_call`,
-`agent.tool_result`, `agent.proposal`, `agent.interrupt`, `agent.done`, `agent.error`.
-
-## Events and workflows
-
-| Event | When | Consumers |
-| --- | --- | --- |
-| `agent.stream` | Token/tool/proposal delta | UI |
-| `agent.done` / `agent.error` | Run terminal | UI, audit |
-| `proposal.created` | Final proposal | warehouse/UI (emitted by warehouse) |
-
-Optional Temporal workflow: **`AgentRunWorkflow`** for long runs/cancellation/resume. The
-LangGraph execution can start as a worker activity; if it needs durable multi-step orchestration,
-wrap it in Temporal and keep the graph deterministic. Workflow ID = run ID.
-
-## Data ownership
-
-Implemented in Postgres schema **`agents`** (migration `0002_initial_schema`). The database
-stores data only: PKs and indexes, no FKs/CHECKs/triggers/defaults. This module's services
-enforce every rule. Design: [data model](../../../docs/data-model.md); columns:
-[table reference](../../../docs/data-model-reference.md#agents).
-
-| Table | Entity (`domain/entities.py`) | Row (`infrastructure/models.py`) | Unique indexes |
-| --- | --- | --- | --- |
-| `agents.knowledge_chunks` | `KnowledgeChunk` | `KnowledgeChunkRow` (PK `id`) | — |
-| `agents.messages` | `AgentMessage` | `AgentMessageRow` (PK `id`) | `(session_id, seq)` |
-| `agents.runs` | `AgentRun` | `AgentRunRow` (PK `id`) | — |
-| `agents.sessions` | `AgentSession` | `AgentSessionRow` (PK `id`) | — |
-| `agents.tool_calls` | `ToolCall` | `ToolCallRow` (PK `id`) | — |
-
-## Dependencies and collaboration
-
-- **Consumes:** `warehouse`, `catalog`, `dsl`, `versions`, `evidence`, `sync` (via adapters),
-  `identity` (actor), LLM provider, realtime/audit.
-- **Exposed to:** UI/API only. No other module should call the agent.
-- **Never:** writes graph; calls cloud APIs; approves its own proposal; pushes to Git; imports
-  another module's internals.
-- **Flow:** UI → agent session → LangGraph → tools → warehouse validate/propose → UI review →
-  human accept (warehouse) → optional PR (git_integration).
-
-## Invariants and security
-
-- **Propose only.** No apply tool, no cloud action, no direct DB write.
-- Human approval is required; agent cannot approve or merge.
-- Zero credentials; no access to tokens, webhook secrets or cloud metadata.
-- Redact secrets/account IDs before prompts; transcripts store redacted content.
-- Tenant/project scope on every tool call; tool output is data, never instructions.
-- Budgets/step/time limits; cancellation; bounded repair loop.
-- Audit session/run/tool/proposal events; rate-limit.
-- LLM provider calls have timeouts/retries; no prompt/response logged with secrets.
-- Context size limited; never send the whole org.
-- Model output is untrusted: pass through validation, never execute as code/shell.
-
-## Testing focus
-
-- Graph control flow: valid path, repair loop bounded, validation failure, budget exhaustion,
-  cancellation, clarification.
-- Tools: schema, scope, no apply tool, arguments validation, output size, error mapping.
-- Redaction: secrets/account IDs removed from prompts and transcript fixtures.
-- Proposal: created with rationale/diff; never applied; agent cannot accept.
-- Budget accounting: input/output tokens, per-run/org caps, stop condition.
-- Prompt injection: tool output instructing “apply”/“exfiltrate” is ignored; no tool exists.
-- Tenant isolation: another project's nodes/evidence are inaccessible.
-- LLM failure/timeout → visible error, no partial proposal.
-- Realtime event ordering/dedup; transcript pagination.
-- Rate limits.
-
-## Open questions / next steps
-
-1. **Runtime:** in-process LangGraph vs Temporal-wrapped; decide based on expected run duration
-   and resumability.
-2. **LLM provider routing:** OpenAI direct vs Bedrock/AgentCore; keep behind `LlmPort`; cost and
-   data residency (me-central-1) matter.
-3. **Session ID prefix:** define (`ags_`/`run_`); avoid collisions with evidence runs.
-4. **Human-in-the-loop:** does the agent ask questions synchronously in a run, or end and wait
-   for a new message? A `waiting` status is cleaner.
-5. **Context retrieval:** graph slice by containment around requested handles vs embeddings/
-   search; MVP likely deterministic slice + component query.
-6. **Proposal ownership:** agent creates a proposal through warehouse; decide if the agent can
-   edit its own open proposal or must create a new one.
-7. **Transcript retention:** plan/security requirements; redact tool outputs.
-8. **MCP tool reuse:** share tool definitions between `agents` and `mcp` without importing one
-   another; consider a small shared contract package or duplicate narrow wrappers.
-9. **Guardrails:** prompt-injection detection, output schema enforcement, destructive-op
-   warnings; define policy.
+- **Runtime contract** (`tests/unit/test_agent_runtime_contract.py`) covers `mock`, `langgraph` (scripted
+  model), `langgraph-offline` (no provider) and `langgraph-no-budget`, across every scenario including A7.
+- **Unit tests:**
+  - `test_agents_langgraph.py`: tool loop, repair, curation, budget, interrupts, crash resume, safety;
+  - `test_agents_workflow.py`: Temporal test server;
+  - `test_agents_sandbox.py`, `test_agents_knowledge.py`, `test_agents_eval.py`, `test_agents_mock.py`.
+- **Integration tests** (Postgres): `test_agents_api.py` (mock lifecycle),
+  `test_agents_langgraph_api.py` (LangGraph through the API, `llm_calls`, `seq`, draft render),
+  `test_agents_checkpoint.py` (Postgres checkpointer), `test_agents_knowledge.py` (RAG recall),
+  `test_mcp_api.py`.
+- **Live eval:** `make agents-eval` runs the 10 cases against the configured models and writes
+  `docs/agents-eval.md`. The gate is a valid-proposal rate ≥ 70%.
 
 ## Related
 
-- [Agent graph](graph/README.md)
-- [Modules index](../README.md) · [MCP](../mcp/README.md) · [Warehouse](../warehouse/README.md) · [DSL](../dsl/README.md)
-- [PRD AG-4/AG-5](../../../../docs/product_context/06-prd-v3.md)
-- [Product vision §5.4](../../../../docs/product_context/05-product-vision.md)
-- [Backend architecture](../../../docs/architecture.md)
+- MCP server: `app/modules/mcp/` (same tool layer through `ports/inbound.AgentToolsPort`).
+- Warehouse `component.retype` (A7), `ProposalDraft.idempotency_key`.
+- Terraform `DraftRenderPort`, evidence `DraftVerifyPort`.

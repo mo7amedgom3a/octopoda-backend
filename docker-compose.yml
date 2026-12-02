@@ -19,6 +19,7 @@ x-backend: &backend
   volumes:
     - ./app:/app/app
     - ./migrations:/app/migrations
+    - ./secrets:/run/secrets:ro
   restart: unless-stopped
 
 x-temporal-db-env: &temporal-db-env

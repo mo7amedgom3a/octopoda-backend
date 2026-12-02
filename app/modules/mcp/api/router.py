@@ -12,12 +12,11 @@ the spec allows. ``GET /v1/mcp/tools`` is a plain manifest for docs and the toke
 import json
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Request, Response, status
+from fastapi import APIRouter, Header, Request, Response, status
 from fastapi.responses import JSONResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import McpServiceDep, PrincipalDep
-from app.core.db.unit_of_work import get_write_session
+from app.core.db.unit_of_work import WriteSession
 from app.modules.mcp.api import schemas
 from app.modules.mcp.domain.value_objects import PROTOCOL_VERSIONS, SERVER_NAME, SERVER_VERSION, RpcError
 
@@ -35,7 +34,7 @@ async def mcp_endpoint(
     request: Request,
     principal: PrincipalDep,
     service: McpServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     client: Annotated[str | None, Header(alias="X-Octopoda-Client", max_length=64)] = None,
 ) -> Response:
     raw = await request.body()

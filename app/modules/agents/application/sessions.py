@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import idempotency as keys
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, OctopodaError
 from app.core.ids import IdPrefix, decode, encode
+from app.modules.agents.application.launcher import workflow_id
 from app.modules.agents.application.runner import RunTicket, request_cancel
 from app.modules.agents.application.tools import TOOL_SPECS
 from app.modules.agents.domain.entities import AgentMessage, AgentRun, AgentSession, ToolCall
@@ -36,6 +37,8 @@ from app.shared.clock import utcnow
 ERROR_FORBIDDEN = "OCTO_AGENT_403_FORBIDDEN"
 ERROR_NOT_FOUND = "OCTO_AGENT_404_NOT_FOUND"
 ERROR_BUSY = "OCTO_AGENT_409_RUN_ACTIVE"
+ERROR_WAITING = "OCTO_AGENT_409_WAITING"
+ERROR_NOT_WAITING = "OCTO_AGENT_409_NOT_INTERRUPTED"
 ERROR_IDEMPOTENCY = "OCTO_AGENT_409_IDEMPOTENCY_MISMATCH"
 ERROR_INPUT = "OCTO_AGENT_422_INPUT"
 MAX_TEXT = 8_000
@@ -105,7 +108,9 @@ class AgentService:
         tool_calls: ToolCallRepository,
         runtime: AgentRuntime,
         stale_after_seconds: float = 180.0,
+        durable: bool = False,
     ) -> None:
+        self._durable = durable
         self._stale_after = timedelta(seconds=stale_after_seconds)
         self._db = db
         self._sessions = sessions
@@ -186,6 +191,11 @@ class AgentService:
         kind = _agent(agent)
         if agent_session.status == SessionStatus.CLOSED:
             raise ConflictError("This session is closed", code=ERROR_BUSY)
+        if agent_session.status == SessionStatus.WAITING:
+            raise ConflictError(
+                "The agent is waiting for your answer: resume or cancel the interrupted run",
+                code=ERROR_WAITING,
+            )
         clean_context = _context(context)
         scope = f"POST /v1/agent/sessions/{agent_session.id}/messages"
         request_hash = hashlib.sha256(
@@ -231,6 +241,8 @@ class AgentService:
             model=self._runtime.model,
             status=AgentRunStatus.RUNNING,
         )
+        if self._durable:
+            run.workflow_id = workflow_id(run.id)
         await self._runs.insert(run)
         await keys.store_response(
             self._db,
@@ -258,18 +270,61 @@ class AgentService:
                     for message in history
                 ),
                 context=clean_context,
+                run_id=str(run.id),
             ),
         )
         return run, ticket
 
+    async def resume(
+        self,
+        actor: ActorContext,
+        agent_session: AgentSession,
+        run: AgentRun,
+        *,
+        answer: str | None,
+        approve: bool | None,
+    ) -> tuple[AgentRun, dict[str, Any]]:
+        """Answer an interrupted run (a question or an approval). Returns the run, running again,
+        and the resume payload the launcher hands to the graph."""
+        require_use(actor)
+        _visible(actor, agent_session.project_id, "Run")
+        if run.status != AgentRunStatus.INTERRUPTED:
+            raise ConflictError("This run is not waiting for an answer", code=ERROR_NOT_WAITING)
+        text = (answer or "").strip()
+        if len(text) > MAX_TEXT or (not text and approve is None):
+            raise AgentInputError(f"Send an answer (1..{MAX_TEXT} characters) or approve")
+        payload: dict[str, Any] = {"answer": text}
+        if approve is not None:
+            payload["approve"] = approve
+        await self._messages.append(
+            AgentMessage(
+                org_id=agent_session.org_id,
+                session_id=agent_session.id,
+                seq=0,
+                role=MessageRole.USER,
+                content=redact({"text": text or ("Approved" if approve else "Declined"), "resume": True}),
+            )
+        )
+        run.status = AgentRunStatus.RUNNING
+        await self._runs.update(run)
+        agent_session.status = SessionStatus.ACTIVE
+        agent_session.updated_at = utcnow()
+        await self._sessions.update(agent_session)
+        return run, payload
+
     async def cancel(self, actor: ActorContext, agent_session: AgentSession, run: AgentRun) -> AgentRun:
         require_use(actor)
         _visible(actor, agent_session.project_id, "Run")
-        if run.status != AgentRunStatus.RUNNING:
+        if run.status not in {AgentRunStatus.RUNNING, AgentRunStatus.INTERRUPTED}:
             return run
+        waiting = run.status == AgentRunStatus.INTERRUPTED
         run.status = AgentRunStatus.CANCELLED
         run.finished_at = utcnow()
         await self._runs.update(run)
+        if waiting and agent_session.status == SessionStatus.WAITING:
+            agent_session.status = SessionStatus.ACTIVE
+            agent_session.updated_at = utcnow()
+            await self._sessions.update(agent_session)
         request_cancel(run.id)
         return run
 

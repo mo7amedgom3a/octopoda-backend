@@ -337,10 +337,17 @@ class ChangeSetService:
         *,
         title: str,
         rationale: str | None = None,
+        idempotency_key: str | None = None,
     ) -> ProposalView:
         policy.require_propose(actor)
         policy.ensure_project_visible(actor, scope.project_id)
         policy.ensure_active(scope.archived)
+        if idempotency_key is not None:
+            existing = await self._change_sets.get_by_key(scope.org_id, idempotency_key)
+            if existing is not None and existing.architecture_id == scope.architecture_id:
+                proposal = await self._proposals.get_by_change_set(scope.org_id, existing.id)
+                if proposal is not None:
+                    return ProposalView(proposal=proposal, change_set=existing)
         current = await self._current_revision(scope.org_id, scope.architecture_id)
         plan, validation = await self._validator.run(
             org_id=scope.org_id,
@@ -363,7 +370,7 @@ class ChangeSetService:
             actor_id=actor.actor.id,
             actor=actor.actor,
             source=request.source,
-            idempotency_key=f"prp-{uuid.uuid4().hex}",
+            idempotency_key=idempotency_key or f"prp-{uuid.uuid4().hex}",
             ops=request.ops,
             status=ChangeSetStatus.VALIDATED,
             approval_required=False,

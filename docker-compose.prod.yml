@@ -16,6 +16,10 @@ services:
   worker:
     <<: *runtime
     command: ["python", "-m", "app.worker.main"]
+    # The runtime image's HEALTHCHECK probes the API port; the Temporal worker serves no HTTP,
+    # so inheriting it marks a healthy worker "unhealthy" forever.
+    healthcheck:
+      disable: true
   # No file-watching migrations outside local dev: `migrate` runs once per deploy.
   migrate-watch:
     profiles: ["dev-only"]

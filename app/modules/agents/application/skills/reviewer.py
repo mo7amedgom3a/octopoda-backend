@@ -1,8 +1,8 @@
-"""A6 reviewer gate (mock) and the single finalize step every proposing agent goes through.
+"""A6 reviewer gate and the single finalize step every proposing agent goes through.
 
-The review itself is deterministic and real: warehouse dry-run validation, destructive ops
-without an explicit request, an over-broad change (op count / blast radius). Validation issues
-that point at an op (``/ops/{i}``) are repaired by dropping those ops, at most three loops.
+The review is deterministic and real: warehouse dry-run validation, destructive ops without an
+explicit request, an over-broad change (op count / blast radius). Validation issues that point at
+an op (``/ops/{i}``) are repaired by dropping those ops, at most three loops.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.modules.agents.mock.base import Draft, MockContext, money
+from app.modules.agents.application.skills.base import Draft, SkillContext, money
 
 AGENT = "reviewer"
 MAX_LOOPS = 3
@@ -28,7 +28,7 @@ class Review:
     blast: int = 0
 
 
-async def review(ctx: MockContext, ops: list[dict[str, Any]], *, destructive_ok: bool) -> Review:
+async def review(ctx: SkillContext, ops: list[dict[str, Any]], *, destructive_ok: bool) -> Review:
     await ctx.step("validate", AGENT, ops=len(ops))
     result = await ctx.call("validate_changes", ops=ops)
     reasons: list[str] = []
@@ -59,14 +59,15 @@ async def review(ctx: MockContext, ops: list[dict[str, Any]], *, destructive_ok:
     return Review(not reasons, reasons, bad, blast)
 
 
-async def finalize(ctx: MockContext, drafts: list[Draft], *, title: str, agent: str) -> str | None:
-    """Merge drafts → review (repair ≤3) → propose once → cost impact. Returns the proposal id."""
+async def gate(ctx: SkillContext, drafts: list[Draft]) -> list[dict[str, Any]]:
+    """Merge drafts → review (repair ≤3). Fills ``report.notes/advice/review``; returns the ops
+    that passed (empty when there is nothing to propose or the reviewer blocked the change)."""
     pairs = merge(drafts)
     general = [note for draft in drafts if not draft.op_notes for note in draft.notes]
     ctx.report["notes"] = general + _unique([note for _, note in pairs if note])
     ctx.report["advice"] = [item for draft in drafts for item in draft.advice]
     if not pairs:
-        return None
+        return []
     destructive_ok = any(draft.destructive for draft in drafts)
     verdict = Review(False)
     dropped: list[str] = []
@@ -88,20 +89,29 @@ async def finalize(ctx: MockContext, drafts: list[Draft], *, title: str, agent: 
         "blastRadius": verdict.blast,
         "dropped": _unique(dropped),
     }
-    ops = [op for op, _ in pairs]
-    if not verdict.ok or not ops:
+    if not verdict.ok:
+        return []
+    return [op for op, _ in pairs]
+
+
+async def submit(
+    ctx: SkillContext, drafts: list[Draft], ops: list[dict[str, Any]], *, title: str, agent: str
+) -> str | None:
+    """Propose once (the run's only write), then price it. Returns the proposal id."""
+    if not ops:
         return None
     base = next((draft.base_revision for draft in drafts if draft.base_revision is not None), None)
     if base is None:
         base = int((await ctx.graph()).get("revision", 0))
-    rationale = "\n".join(f"- {note}" for note in ctx.report["notes"]) or title
+    rationale = "\n".join(f"- {note}" for note in ctx.report.get("notes", [])) or title
     await ctx.step("finalize", agent, ops=len(ops))
     created = await ctx.call(
         "propose_changes", title=title[:200], rationale=rationale, ops=ops, baseRevision=base
     )
     if "error" in created:
-        ctx.report["review"]["reasons"].append(created["error"].get("message", "proposal failed"))
-        ctx.report["review"]["ok"] = False
+        review = ctx.report.setdefault("review", {"ok": False, "reasons": []})
+        review.setdefault("reasons", []).append(created["error"].get("message", "proposal failed"))
+        review["ok"] = False
         return None
     proposal_id = str(created["proposalId"])
     impact = await ctx.call("get_proposal_impact", proposalId=proposal_id)
@@ -114,6 +124,15 @@ async def finalize(ctx: MockContext, drafts: list[Draft], *, title: str, agent: 
     ctx.report["title"] = title[:200]
     ctx.report["ops"] = len(ops)
     return proposal_id
+
+
+async def finalize(ctx: SkillContext, drafts: list[Draft], *, title: str, agent: str) -> str | None:
+    """Merge drafts → review (repair ≤3) → propose once → cost impact. Returns the proposal id."""
+    return await submit(ctx, drafts, await gate(ctx, drafts), title=title, agent=agent)
+
+
+def removals(ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [op for op in ops if str(op.get("op", "")).endswith(".remove")]
 
 
 def merge(drafts: list[Draft]) -> list[tuple[dict[str, Any], str | None]]:

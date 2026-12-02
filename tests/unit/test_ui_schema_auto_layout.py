@@ -256,3 +256,32 @@ def test_pure_parent_cycle_is_reported() -> None:
     result = resolve_layout(graph(first, second), {"aws_s3_bucket": kind("aws_s3_bucket")}, None)
     assert result.nodes == {}
     assert any(item["code"] == "UI_LAYOUT_CYCLE" for item in result.diagnostics)
+
+
+def test_children_of_a_non_container_are_placed_beside_it() -> None:
+    """RDS lives inside a DB subnet group, which is a card, not a frame. The instance must still
+    get a real box in the nearest container (it used to fall back to 0,0 with a cycle error)."""
+    vpc = node("vpc", "aws_vpc")
+    subnet = node("private", "aws_subnet", parent=vpc)
+    group = node("db-subnets", "aws_db_subnet_group", parent=subnet)
+    db = node("orders-db", "aws_db_instance", parent=group)
+    kinds = {
+        "aws_vpc": kind("aws_vpc", container=True, size=(320.0, 200.0)),
+        "aws_subnet": kind("aws_subnet", container=True, size=(280.0, 160.0)),
+        "aws_db_subnet_group": kind("aws_db_subnet_group"),
+        "aws_db_instance": kind("aws_db_instance", size=(220.0, 76.0)),
+    }
+    result = resolve_layout(graph(vpc, subnet, group, db), kinds, None)
+
+    assert db.id in result.nodes
+    assert not [d for d in result.diagnostics if d["code"] == "UI_LAYOUT_CYCLE"]
+    sub, grp, inst = (rect(item, result.nodes) for item in (subnet, group, db))
+    assert not overlaps(grp, inst)
+    # Inside the subnet's frame.
+    assert sub[0] <= inst[0] and inst[0] + inst[2] <= sub[0] + sub[2]
+    assert sub[1] <= inst[1] and inst[1] + inst[3] <= sub[1] + sub[3]
+    # `position` stays relative to its real parent (the subnet group card).
+    placed = result.nodes[db.id]
+    parent = result.nodes[group.id]
+    assert placed.position.x == placed.absolute.x - parent.absolute.x
+    assert placed.position.y == placed.absolute.y - parent.absolute.y

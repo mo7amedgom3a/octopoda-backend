@@ -239,8 +239,12 @@ async def enqueue_run(run: Run, *, settings: Settings, runner: RunRunner) -> Non
     if run.status != RunStatus.QUEUED:
         return
     backend = settings.evidence_sandbox_backend
-    if settings.environment in {"staging", "production"} and backend != "execution":
+    if settings.environment in {"staging", "production"} and backend not in {"execution", "http"}:
         raise SandboxUnavailableError("Scans must run in the execution sandbox in staging/production")
+    if backend == "http":
+        # The sandbox is remote (the execution node's HTTP API); no Temporal on this control plane.
+        start_in_process(runner, run.id)
+        return
     if settings.evidence_temporal_enabled:
         if backend == "execution" and not settings.execution_enabled:
             raise SandboxUnavailableError("Sandboxes are disabled on this deployment")

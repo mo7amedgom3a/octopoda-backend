@@ -60,6 +60,11 @@ class FakeBackends:
     estimate: JsonDict | None = None
     revision: int = 1
     proposals: list[JsonDict] = field(default_factory=list)
+    #: What ``sandbox_validate`` / ``sandbox_scan`` report (``verifications`` records the calls).
+    verify_result: JsonDict = field(
+        default_factory=lambda: {"ok": True, "steps": [], "diagnostics": [], "findings": []}
+    )
+    verifications: list[JsonDict] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         by_handle = {item["handle"]: item for item in self.components}
@@ -98,6 +103,10 @@ class FakeBackends:
     async def propose(
         self, actor: ActorContext, org_id: UUID, architecture_id: UUID, **draft: Any
     ) -> JsonDict:
+        key = draft.get("idempotency_key")
+        for existing in self.proposals:
+            if key is not None and existing.get("idempotency_key") == key:
+                return {name: existing[name] for name in ("proposalId", "changeSetId", "status")}
         proposal = {
             "proposalId": str(uuid4()),
             "changeSetId": str(uuid4()),
@@ -197,9 +206,35 @@ class FakeBackends:
             }
         ][:limit]
 
+    # -- SandboxBackend ------------------------------------------------------------------------
+
+    async def render(self, org_id: UUID, architecture_id: UUID, proposal_id: UUID | None) -> JsonDict:
+        lines = [f'resource "{item["kind"]}" "{item["handle"]}" {{}}' for item in self.components]
+        text = "\n".join(lines) + "\n"
+        return {
+            "files": [{"path": "main.tf", "bytes": len(text)}],
+            "content": {"main.tf": text},
+            "diagnostics": [],
+        }
+
+    async def verify(
+        self,
+        actor: ActorContext,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        proposal_id: UUID | None,
+        *,
+        scan: bool,
+    ) -> JsonDict:
+        self.verifications.append({"proposalId": str(proposal_id) if proposal_id else None, "scan": scan})
+        return dict(self.verify_result)
+
     def backends(self) -> ToolBackends:
         evidence = _Evidence(self)
-        return ToolBackends(graph=self, catalog=self, dsl=self, evidence=evidence, knowledge=self, sync=self)
+        return ToolBackends(
+            graph=self, catalog=self, dsl=self, evidence=evidence, knowledge=self, sync=self, sandbox=self
+        )
 
 
 @dataclass(slots=True)

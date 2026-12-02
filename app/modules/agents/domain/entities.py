@@ -58,8 +58,24 @@ class AgentRun(Entity):
     cost_micros: int = 0
     proposal_id: UUID | None = None
     error: dict[str, Any] | None = None
+    last_seq: int = 0  # last streamed event number (a resumed/retried run continues after it)
     started_at: datetime = Field(default_factory=utcnow)
     finished_at: datetime | None = None
+
+
+class LlmCall(Entity):
+    """One model call of a run (A-AG-01 tracing): which node, which model, tokens, latency, cost."""
+
+    org_id: UUID
+    run_id: UUID
+    agent: str
+    node: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: int = 0
+    cost_micros: int = 0
+    created_at: datetime = Field(default_factory=utcnow)
 
 
 class ToolCall(Entity):
@@ -79,14 +95,17 @@ class ToolCall(Entity):
 
 
 class KnowledgeChunk(Entity):
-    """A retrievable passage with its embedding (pgvector). ``org_id`` None = global corpus."""
+    """A retrievable passage (keyword + pgvector). ``org_id`` None = global corpus; ``embedding``
+    None until an embeddings model is configured."""
 
     org_id: UUID | None = None
-    corpus: str  # 'aws-docs' | 'well-architected' | 'org-adrs'
+    corpus: str  # 'aws' | 'well-architected' | 'octopoda' | 'catalog' | org corpora later
     source_uri: str
+    title: str = ""
     service: str | None = None
     region: str | None = None
     content: str
+    content_hash: str = ""
     metadata: dict[str, Any] = {}
-    embedding: list[float]
+    embedding: list[float] | None = None
     created_at: datetime = Field(default_factory=utcnow)

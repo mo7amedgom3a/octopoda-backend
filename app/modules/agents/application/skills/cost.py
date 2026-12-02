@@ -1,21 +1,21 @@
-"""A5 cost agent (mock): cost drivers from the real estimate, saving proposals with a delta.
+"""A5 cost skill: cost drivers from the real estimate, saving candidates with a delta.
 
 The estimate and the proposal delta are real (evidence + in-house cost engine). The saving rules
-are the mock part: Graviton for Lambda/RDS, log retention, NAT → gateway-endpoint advice.
+are a fixed table: Graviton for Lambda/RDS, log retention, NAT → gateway-endpoint advice.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from app.modules.agents.mock.base import Draft, MockContext, money, update_op
+from app.modules.agents.application.skills.base import Draft, SkillContext, money, update_op
 
 AGENT = "cost"
 LOG_DAYS = 30
 _GRAVITON_RDS = {"db.t3.": "db.t4g.", "db.m5.": "db.m6g.", "db.r5.": "db.r6g."}
 
 
-async def analyze(ctx: MockContext) -> Draft:
+async def analyze(ctx: SkillContext) -> Draft:
     estimate = await ctx.call("get_estimate")
     components = await ctx.components()
     by_id = {component["id"]: component for component in components}

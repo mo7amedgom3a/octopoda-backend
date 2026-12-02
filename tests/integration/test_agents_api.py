@@ -303,7 +303,7 @@ def test_catalog_lists_the_agents_and_has_no_apply_tool(client: TestClient) -> N
     tenant = _tenant(client)
     catalog = client.get("/v1/agents", headers=_auth(tenant["token"])).json()
     assert catalog["runtime"] == "mock"
-    assert [agent["code"] for agent in catalog["agents"]] == ["A1", "A2", "A3", "A4", "A5", "A6", "A8"]
+    assert [agent["code"] for agent in catalog["agents"]] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"]
     tools = {tool["name"]: tool for tool in catalog["tools"]}
     assert [name for name, tool in tools.items() if tool["writes"]] == ["propose_changes"]
     assert not any("apply" in name or "delete" in name for name in tools)

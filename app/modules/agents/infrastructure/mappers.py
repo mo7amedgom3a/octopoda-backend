@@ -15,6 +15,7 @@ ROW_FOR: dict[type, type] = {
     e.AgentMessage: m.AgentMessageRow,
     e.AgentRun: m.AgentRunRow,
     e.ToolCall: m.ToolCallRow,
+    e.LlmCall: m.LlmCallRow,
     e.KnowledgeChunk: m.KnowledgeChunkRow,
 }
 
@@ -25,17 +26,24 @@ def knowledge_chunk_to_row(chunk: e.KnowledgeChunk) -> m.KnowledgeChunkRow:
     return m.KnowledgeChunkRow(**values)
 
 
+def knowledge_chunk_values(chunk: e.KnowledgeChunk) -> dict[str, Any]:
+    """Column values for an ``INSERT … ON CONFLICT`` (``metadata`` is the column name)."""
+    return chunk.model_dump(mode="python")
+
+
 def knowledge_chunk_to_entity(row: m.KnowledgeChunkRow) -> e.KnowledgeChunk:
     return e.KnowledgeChunk(
         id=row.id,
         org_id=row.org_id,
         corpus=row.corpus,
         source_uri=row.source_uri,
+        title=row.title,
         service=row.service,
         region=row.region,
         content=row.content,
+        content_hash=row.content_hash,
         metadata=row.metadata_,
-        embedding=[float(x) for x in row.embedding],
+        embedding=[float(x) for x in row.embedding] if row.embedding is not None else None,
         created_at=row.created_at,
     )
 

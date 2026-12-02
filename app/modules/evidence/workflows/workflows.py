@@ -12,7 +12,8 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, ChildWorkflowError
 
-from app.core.temporal.contracts import SANDBOX_RUN_INPUT_VERSION, SANDBOX_RUN_WORKFLOW
+from app.core.temporal.contracts import SANDBOX_RUN_WORKFLOW
+from app.modules.evidence.application.sandbox_input import sandbox_child_input
 from app.modules.evidence.workflows.activities import (
     FAIL_RUN,
     INGEST_RUN,
@@ -102,25 +103,6 @@ class ScanWorkflow:
             except ActivityError:
                 workflow.logger.error("could not record scan failure", extra={"run_id": run_id})
             return {"status": "failed", "code": code}
-
-
-def sandbox_child_input(plan: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
-    """The stable JSON shape consumed by ``execution.SandboxRunWorkflow`` (contract-tested)."""
-    run_id = str(params["run_id"])
-    return {
-        "input_version": SANDBOX_RUN_INPUT_VERSION,
-        "run_id": run_id,
-        "org_id": plan["org_id"],
-        "project_id": plan["project_id"],
-        "user": params["actor"],
-        "idempotency_key": f"scan-{run_id}",
-        "ttl_seconds": int(params["ttl_seconds"]),
-        "image_key": "scanner",
-        "profile": "small",
-        "files": plan["files"],
-        "commands": plan["commands"],
-        "execution_task_queue": params["execution_task_queue"],
-    }
 
 
 __all__ = ["ScanWorkflow", "sandbox_child_input"]

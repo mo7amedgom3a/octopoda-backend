@@ -1,4 +1,4 @@
-"""Keyword intent parsing: what the mock "understands" from a request (pure, deterministic)."""
+"""Keyword intent parsing (pure, deterministic): the mock router and the LangGraph fallback."""
 
 from __future__ import annotations
 

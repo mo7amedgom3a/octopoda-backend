@@ -5,6 +5,11 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.modules.agents.application.catalog import AGENT_SPECS, route
+from app.modules.agents.application.skills.base import Draft, SkillContext, update_op
+from app.modules.agents.application.skills.iac import Decl, Edge, fmt_attr, patch, plan, repair
+from app.modules.agents.application.skills.intent import parse
+from app.modules.agents.application.skills.reviewer import finalize, merge
 from app.modules.agents.application.tools import (
     ERROR_DENIED,
     TOOL_NAMES,
@@ -13,11 +18,7 @@ from app.modules.agents.application.tools import (
     ToolScope,
 )
 from app.modules.agents.domain.redaction import redact, truncate
-from app.modules.agents.mock.base import Draft, MockContext, update_op
-from app.modules.agents.mock.iac import Decl, Edge, fmt_attr, patch, plan, repair
-from app.modules.agents.mock.intent import parse
-from app.modules.agents.mock.reviewer import finalize, merge
-from app.modules.agents.mock.runtime import AGENT_SPECS, MockRuntime, route
+from app.modules.agents.mock.runtime import MockRuntime
 from app.modules.agents.ports.outbound import AgentRequest, ToolBackends
 from app.shared.authz import ActorContext
 from app.shared.vocabulary import ActorRef, ActorType
@@ -137,7 +138,7 @@ def test_intents_route_to_the_right_specialists() -> None:
 
 
 def test_agent_catalog_matches_the_backlog() -> None:
-    assert [spec.code for spec in AGENT_SPECS] == ["A1", "A2", "A3", "A4", "A5", "A6", "A8"]
+    assert [spec.code for spec in AGENT_SPECS] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"]
     for spec in AGENT_SPECS:
         assert set(spec.tools) <= TOOL_NAMES, spec.kind
 
@@ -244,8 +245,8 @@ class Emit:
         return None
 
 
-def context(tools: ScriptedTools) -> MockContext:
-    return MockContext(
+def context(tools: ScriptedTools) -> SkillContext:
+    return SkillContext(
         request=AgentRequest(agent="security", text="fix", architecture="orders"), tools=tools, emit=Emit()
     )
 

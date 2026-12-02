@@ -1,20 +1,21 @@
-"""A8 reliability advisor (mock): Well-Architected reliability gaps over the real graph.
+"""A8 reliability skill: Well-Architected reliability gaps over the real graph (deterministic).
 
 Checks: queues without a dead-letter queue, single-AZ or unprotected databases, short backups,
-a VPC with one subnet. Each fixable gap becomes ops; the rest is advice.
+a VPC with one subnet. Each fixable gap becomes ops; the rest is advice. The LangGraph advisor
+uses these as candidates the model curates and explains.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from app.modules.agents.mock.base import Draft, MockContext, update_op
+from app.modules.agents.application.skills.base import Draft, SkillContext, update_op
 
 AGENT = "advisor"
 BACKUP_DAYS = 7
 
 
-async def analyze(ctx: MockContext, *, production: bool = True) -> Draft:
+async def analyze(ctx: SkillContext, *, production: bool = True) -> Draft:
     components = await ctx.components()
     handles = {component["handle"] for component in components}
     await ctx.step("plan", AGENT, components=len(components))

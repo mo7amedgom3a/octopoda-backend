@@ -7,11 +7,10 @@ workflow's first status write always finds it.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Header, Query, status
 
 from app.api.deps import ProjectContext, WorkspaceContext, WorkspaceServiceDep
-from app.core.db.unit_of_work import get_write_session
+from app.core.db.unit_of_work import WriteSession
 from app.core.ids import IdPrefix, encode
 from app.modules.execution.api import schemas
 from app.modules.execution.application.services import public_id
@@ -60,7 +59,7 @@ def _out(workspace: Workspace) -> schemas.WorkspaceOut:
 async def create_workspace(
     ctx: ProjectContext,
     service: WorkspaceServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     idempotency_key: IdempotencyKey,
     body: schemas.CreateWorkspaceIn | None = None,
 ) -> schemas.WorkspaceOut:

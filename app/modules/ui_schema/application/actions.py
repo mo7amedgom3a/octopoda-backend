@@ -19,6 +19,7 @@ from typing import Any
 from uuid import UUID
 
 from app.core.errors import ConflictError, NotFoundError, OctopodaError
+from app.core.ids import IdPrefix, encode
 from app.modules.ui_schema.application import policy
 from app.modules.ui_schema.application.controllers import Action, AddAction, ConnectAction, temp_id, translate
 from app.modules.ui_schema.application.form_schema import build_form_schema
@@ -227,10 +228,16 @@ class ActionService:
         placements: list[tuple[str, Placement, int]],
         temp_ids: dict[str, UUID],
     ) -> tuple[int, list[UUID | str]]:
+        # The shared layout is keyed by public component ids (`cmp_…`): that is what the view's
+        # auto-layout reads (auto_layout._stored) and what `PUT …/layout` writes.
         resolved: dict[str, Placement] = {}
+        placed: list[UUID] = []
         for reference, placement, _index in placements:
-            node_id = str(temp_ids.get(reference, reference))
-            resolved[node_id] = placement
+            node = temp_ids.get(reference, reference)
+            node_id = node if isinstance(node, UUID) else UUID(str(node))
+            resolved[encode(IdPrefix.COMPONENT, node_id)] = placement
+            if node_id not in placed:
+                placed.append(node_id)
         revision = await self._layouts.place(
             actor,
             org_id=scope.org_id,
@@ -239,7 +246,7 @@ class ActionService:
             view_id=view_id,
             placements=resolved,
         )
-        return revision, [UUID(node_id) for node_id in resolved]
+        return revision, list(placed)
 
     # -- component record -------------------------------------------------------------------------
 

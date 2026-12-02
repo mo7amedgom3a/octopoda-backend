@@ -30,6 +30,19 @@ def _orders() -> FakeBackends:
     )
 
 
+def _imported() -> FakeBackends:
+    """A Terraform import with resources the catalog did not know at the time (``generic``)."""
+    base = _orders()
+    return FakeBackends(
+        components=[
+            *base.components,
+            {**component("invoices", "generic", bucket="orders-invoices"), "terraformType": "aws_s3_bucket"},
+            {**component("cdn", "generic"), "terraformType": "aws_cloudfront_distribution"},
+        ],
+        estimate=base.estimate,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Scenario:
     agent: str
@@ -45,6 +58,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario("cost", "How can we reduce cost?", expects_proposal=True),
     Scenario("advisor", "Check reliability", expects_proposal=True),
     Scenario("security", "Review security findings", expects_proposal=False),
+    Scenario("classifier", "Classify the imported components", expects_proposal=True, world=_imported),
 )
 
 

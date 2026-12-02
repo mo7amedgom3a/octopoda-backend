@@ -7,8 +7,8 @@ The importer may only *propose*: ``propose`` is the single write, and the wareho
 from typing import Any
 from uuid import UUID
 
-from app.modules.terraform.ports.outbound import ProposalRefDTO
-from app.modules.warehouse.ports.inbound import ProposalDraft, ProposalRef, WarehousePort
+from app.modules.terraform.ports.outbound import ProposalRefDTO, RevisionDocument, VersionSnapshot
+from app.modules.warehouse.ports.inbound import GraphDTO, ProposalDraft, ProposalRef, WarehousePort
 from app.shared.authz import ActorContext
 
 TERRAFORM_SOURCE = "terraform-import"
@@ -61,4 +61,67 @@ def _reference(reference: ProposalRef | None) -> ProposalRefDTO | None:
     )
 
 
-__all__ = ["TERRAFORM_SOURCE", "WarehouseAdapter"]
+class WarehouseDraftGraphs:
+    """``DraftGraphs`` over the warehouse port: the live head or a proposal preview as a snapshot."""
+
+    def __init__(self, warehouse: WarehousePort) -> None:
+        self._warehouse = warehouse
+
+    async def head(self, org_id: UUID, architecture_id: UUID) -> VersionSnapshot | None:
+        graph = await self._warehouse.get_graph(org_id, architecture_id)
+        return _snapshot(graph, architecture_id) if graph is not None else None
+
+    async def proposal(self, org_id: UUID, proposal_id: UUID) -> VersionSnapshot | None:
+        preview = await self._warehouse.proposal_preview(org_id, proposal_id)
+        return _snapshot(preview.graph, proposal_id) if preview is not None else None
+
+
+def _snapshot(graph: GraphDTO, version_id: UUID) -> VersionSnapshot:
+    live = [item for item in graph.components.values() if item.lifecycle != "deleted"]
+    return VersionSnapshot(
+        version_id=version_id,
+        architecture_id=graph.architecture_id,
+        seq=0,
+        label="draft",
+        graph_revision=graph.revision,
+        graph_hash="",
+        status="draft",
+        parent_version_id=None,
+        components=[
+            RevisionDocument(
+                revision_id=item.revision or item.id,
+                subject_id=item.id,
+                subject_type="component",
+                document={
+                    "handle": item.handle,
+                    "kind": item.kind,
+                    "overrides": dict(item.overrides),
+                    "tags": dict(item.tags),
+                    "parentId": str(item.parent_id) if item.parent_id else None,
+                    "ownedById": str(item.owned_by_id) if item.owned_by_id else None,
+                    "extensions": dict(item.extensions),
+                },
+            )
+            for item in live
+        ],
+        connections=[
+            RevisionDocument(
+                revision_id=edge.revision or edge.id,
+                subject_id=edge.id,
+                subject_type="connection",
+                document={
+                    "fromId": str(edge.from_id),
+                    "toId": str(edge.to_id),
+                    "intent": edge.intent,
+                    "actions": list(edge.actions),
+                    "protocol": edge.protocol,
+                    "port": edge.port,
+                    "config": dict(edge.config),
+                },
+            )
+            for edge in graph.connections.values()
+        ],
+    )
+
+
+__all__ = ["TERRAFORM_SOURCE", "WarehouseAdapter", "WarehouseDraftGraphs"]

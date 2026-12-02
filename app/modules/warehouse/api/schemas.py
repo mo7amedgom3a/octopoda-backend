@@ -25,6 +25,7 @@ from app.modules.warehouse.domain.change_set.ops import (
     ComponentAdd,
     ComponentRemove,
     ComponentReparent,
+    ComponentRetype,
     ComponentUpdate,
     EdgeAdd,
     EdgeRemove,
@@ -123,6 +124,13 @@ class ComponentReparentIn(ApiInput):
     parent_id: str | None = Field(default=None, max_length=64)
 
 
+class ComponentRetypeIn(ApiInput):
+    op: Literal["component.retype"] = "component.retype"
+    target_id: str
+    kind: str = Field(min_length=1, max_length=128)
+    previous: str | None = Field(default=None, max_length=128)
+
+
 class ComponentRemoveIn(ApiInput):
     op: Literal["component.remove"] = "component.remove"
     target_id: str
@@ -188,6 +196,7 @@ OpIn = Annotated[
     ComponentAddIn
     | ComponentUpdateIn
     | ComponentReparentIn
+    | ComponentRetypeIn
     | ComponentRemoveIn
     | EdgeAddIn
     | EdgeUpdateIn
@@ -475,6 +484,10 @@ def _op_to_domain(op: OpIn) -> ChangeOp:  # noqa: PLR0911 - one branch per op ty
         return ComponentReparent(
             target_id=_target(op.target_id, IdPrefix.COMPONENT),
             parent_id=_component_ref(op.parent_id),
+        )
+    if isinstance(op, ComponentRetypeIn):
+        return ComponentRetype(
+            target_id=_target(op.target_id, IdPrefix.COMPONENT), kind=op.kind, previous=op.previous
         )
     if isinstance(op, ComponentRemoveIn):
         return ComponentRemove(target_id=_target(op.target_id, IdPrefix.COMPONENT), cascade=op.cascade)

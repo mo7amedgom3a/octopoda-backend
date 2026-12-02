@@ -196,6 +196,27 @@ def test_position_only_never_bumps_the_revision(client: TestClient) -> None:
     assert moved.json()["revision"] == 1 and moved.json()["layoutRevision"] == body["layoutRevision"] + 1
 
 
+def test_positions_are_honoured_by_the_view(client: TestClient) -> None:
+    """Regression: placements were stored under raw UUIDs, which the view never read."""
+    tenant = _tenant(client)
+    body = _seed(client, tenant)
+    moved = _act(
+        client,
+        tenant,
+        1,
+        [{"type": "position", "componentId": body["idMap"]["b"], "x": 300, "y": 10}],
+        no_key=True,
+    )
+    assert moved.status_code == 200, moved.text
+    layout = client.get(f"/v1/architectures/{tenant['arc']}/layout", headers=tenant["headers"]).json()
+    assert body["idMap"]["b"] in layout["nodes"] and body["idMap"]["f"] in layout["nodes"]
+    view = client.get(f"/v1/architectures/{tenant['arc']}/view", headers=tenant["headers"]).json()
+    by_id = {component["id"]: component["ui"] for component in view["components"]}
+    assert by_id[body["idMap"]["b"]]["position"] == {"x": 300.0, "y": 10.0}
+    assert by_id[body["idMap"]["b"]]["pinned"] is True
+    assert by_id[body["idMap"]["f"]]["position"] == {"x": 40.0, "y": 60.0}
+
+
 def test_dry_run_validates_without_writing(client: TestClient) -> None:
     tenant = _tenant(client)
     body = _seed(client, tenant)

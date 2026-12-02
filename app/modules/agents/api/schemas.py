@@ -18,6 +18,7 @@ STREAM_EVENTS = [
     "agent.tool_call",
     "agent.tool_result",
     "agent.proposal",
+    "agent.interrupt",
     "agent.done",
     "agent.error",
 ]
@@ -90,9 +91,17 @@ class AgentStartSessionIn(ApiModel):
 class AgentSendMessageIn(ApiModel):
     text: str = Field(min_length=1, max_length=8000)
     agent: str | None = Field(
-        default=None, description="planner | chat (default) | iac | security | cost | reviewer | advisor"
+        default=None,
+        description="planner | chat (default) | iac | security | cost | reviewer | advisor | classifier",
     )
     context: dict[str, Any] | None = Field(default=None, description="e.g. {proposalId} for the reviewer")
+
+
+class AgentResumeIn(ApiModel):
+    answer: str | None = Field(
+        default=None, max_length=8000, description="the answer to the agent's question"
+    )
+    approve: bool | None = Field(default=None, description="for an approval interrupt: go ahead or not")
 
 
 class AgentSessionOut(ApiModel):
@@ -190,6 +199,8 @@ class AgentRunOut(ApiModel):
     error: dict[str, Any] | None
     input_tokens: int
     output_tokens: int
+    cost_micros: int = 0
+    workflow_id: str | None = None
     started_at: datetime
     finished_at: datetime | None
     tool_calls: list[AgentToolCallOut] = Field(default_factory=list)
@@ -207,6 +218,8 @@ class AgentRunOut(ApiModel):
             error=run.error,
             input_tokens=run.input_tokens,
             output_tokens=run.output_tokens,
+            cost_micros=run.cost_micros,
+            workflow_id=run.workflow_id,
             started_at=run.started_at,
             finished_at=run.finished_at,
             tool_calls=[AgentToolCallOut.of(call) for call in calls if call.run_id == run.id],

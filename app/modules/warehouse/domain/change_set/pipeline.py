@@ -25,6 +25,7 @@ from app.modules.warehouse.domain.change_set.ops import (
     ComponentAdd,
     ComponentRemove,
     ComponentReparent,
+    ComponentRetype,
     ComponentUpdate,
     EdgeAdd,
     EdgeRemove,
@@ -210,6 +211,9 @@ def build_plan(  # noqa: PLR0912 - a six-pass pipeline is branchy by constructio
     for index, op in indexed:
         if isinstance(op, ComponentReparent):
             _reparent(index, op, components, component_temp, touched)
+            dirty_components.add(op.target_id)
+        elif isinstance(op, ComponentRetype):
+            _retype(index, op, components, touched)
             dirty_components.add(op.target_id)
 
     for index, op in indexed:
@@ -416,6 +420,25 @@ def _reparent(
     updated.parent_id = parent_id
     components[op.target_id] = updated
     touched.append(TouchedPath(GraphSubject.COMPONENT, op.target_id, "/parentId", index))
+
+
+def _retype(
+    index: int,
+    op: ComponentRetype,
+    components: dict[UUID, Component],
+    touched: list[TouchedPath],
+) -> None:
+    component = _live_component(index, op.target_id, components)
+    if op.previous is not None and component.resource_type_key != op.previous:
+        raise PlanError(
+            f"Expected kind {op.previous!r}, found {component.resource_type_key!r}",
+            path=f"/ops/{index}/previous",
+        )
+    updated = component.model_copy(deep=True)
+    updated.resource_type_key = op.kind
+    updated.canonical_kind_id = None  # validation re-derives it from the catalog
+    components[op.target_id] = updated
+    touched.append(TouchedPath(GraphSubject.COMPONENT, op.target_id, "/kind", index))
 
 
 def _add_connection(

@@ -7,8 +7,7 @@ schema. The import row is committed **before** the job is enqueued so the runner
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, File, Form, Header, Query, Response, UploadFile, status
 
 from app.api.deps import (
     ExportContext,
@@ -20,7 +19,7 @@ from app.api.deps import (
     ProjectsServiceDep,
     resolve_architecture_access,
 )
-from app.core.db.unit_of_work import get_write_session
+from app.core.db.unit_of_work import WriteSession
 from app.core.errors import NotFoundError
 from app.core.ids import IdPrefix, decode, encode
 from app.modules.terraform.api import schemas
@@ -53,7 +52,7 @@ async def start_import(  # noqa: PLR0917 - one parameter per HTTP input
     identity: IdentityServiceDep,
     projects: ProjectsServiceDep,
     service: ImportServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     idempotency_key: IdempotencyKey,
     architecture: Annotated[str, Form(min_length=1, max_length=64)],
     file: Annotated[UploadFile, File(description="`terraform show -json` output")],
@@ -152,7 +151,7 @@ async def start_export(  # noqa: PLR0917 - one parameter per HTTP input
     identity: IdentityServiceDep,
     projects: ProjectsServiceDep,
     service: ExportServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     idempotency_key: IdempotencyKey,
 ) -> schemas.ExportJobOut:
     resolved = await resolve_architecture_access(principal, identity, projects, architecture)

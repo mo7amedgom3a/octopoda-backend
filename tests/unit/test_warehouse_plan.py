@@ -304,6 +304,35 @@ def test_reparent_into_a_component_added_in_the_same_change_set() -> None:
     assert plan.components[subnet.id].parent_id == added.id
 
 
+def test_retype_classifies_a_generic_component_in_place() -> None:
+    """A7: a `generic` import becomes a catalog kind; id, handle, overrides and edges stay."""
+    imported = component("orders-bucket", type_key="generic", overrides={"bucket": "orders"})
+    plan = _plan(
+        ops({"op": "component.retype", "targetId": str(imported.id), "kind": BUCKET, "previous": "generic"}),
+        live([imported]),
+    )
+    retyped = plan.components[imported.id]
+    assert retyped.resource_type_key == BUCKET
+    assert retyped.handle == "orders-bucket" and retyped.overrides == imported.overrides
+    assert plan.touched_paths[0].path == "/kind"
+
+
+def test_retype_checks_the_previous_kind() -> None:
+    imported = component("orders-bucket", type_key=BUCKET)
+    with pytest.raises(PlanError):
+        _plan(
+            ops(
+                {
+                    "op": "component.retype",
+                    "targetId": str(imported.id),
+                    "kind": LAMBDA,
+                    "previous": "generic",
+                }
+            ),
+            live([imported]),
+        )
+
+
 # --- content addressing ------------------------------------------------------------------------
 
 

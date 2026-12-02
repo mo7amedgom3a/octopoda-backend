@@ -113,6 +113,14 @@ class VersionSnapshot:
     connections: Sequence[RevisionDocument]
 
 
+class DraftGraphs(Protocol):
+    """Graphs that are not versions yet: the live head, or what a proposal would produce."""
+
+    async def head(self, org_id: UUID, architecture_id: UUID) -> VersionSnapshot | None: ...
+
+    async def proposal(self, org_id: UUID, proposal_id: UUID) -> VersionSnapshot | None: ...
+
+
 class VersionSnapshots(Protocol):
     async def snapshot(
         self, org_id: UUID, architecture_id: UUID, version_id: UUID

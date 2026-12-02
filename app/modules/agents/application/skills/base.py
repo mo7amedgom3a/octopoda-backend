@@ -1,8 +1,9 @@
-"""Shared plumbing of the mock agents: context, drafts, streaming text, the finalize step.
+"""Shared plumbing of the agent skills: run context, drafts, streamed text.
 
-A specialist returns a ``Draft`` (ops + notes); only ``finalize`` proposes, after the reviewer
-gate (A6). That is how the planner merges several specialists into **one** proposal, and it is
-the same shape the LangGraph supervisor will use.
+A specialist returns a ``Draft`` (ops + notes); only ``reviewer.finalize`` proposes, after the
+A6 gate. That is how the planner merges several specialists into **one** proposal, in both
+runtimes: ``mock`` runs the skills alone, ``langgraph`` runs them as the deterministic half of each
+agent (candidates, validation, fallbacks) around the model.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ class Draft:
 
 
 @dataclass(slots=True)
-class MockContext:
+class SkillContext:
     request: AgentRequest
     tools: AgentTools
     emit: RunEmitter
@@ -84,4 +85,4 @@ def bullet_list(items: list[str]) -> str:
     return "\n".join(f"- {item}" for item in items)
 
 
-__all__ = ["Draft", "MockContext", "bullet_list", "money", "update_op"]
+__all__ = ["Draft", "SkillContext", "bullet_list", "money", "update_op"]

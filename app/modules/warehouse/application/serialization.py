@@ -16,6 +16,7 @@ from app.modules.warehouse.domain.change_set.ops import (
     ComponentAdd,
     ComponentRemove,
     ComponentReparent,
+    ComponentRetype,
     ComponentUpdate,
     EdgeAdd,
     EdgeRemove,
@@ -40,7 +41,7 @@ def _public_op(op: ChangeOp) -> dict[str, Any]:
         data["edge"]["id"] = _encode(data["edge"].get("id"), IdPrefix.EDGE)
         data["edge"]["fromId"] = _encode(data["edge"].get("fromId"), IdPrefix.COMPONENT)
         data["edge"]["toId"] = _encode(data["edge"].get("toId"), IdPrefix.COMPONENT)
-    elif isinstance(op, ComponentUpdate | ComponentReparent | ComponentRemove):
+    elif isinstance(op, ComponentUpdate | ComponentReparent | ComponentRetype | ComponentRemove):
         data["targetId"] = _encode(data["targetId"], IdPrefix.COMPONENT)
     elif isinstance(op, EdgeUpdate | EdgeRemove):
         data["targetId"] = _encode(data["targetId"], IdPrefix.EDGE)

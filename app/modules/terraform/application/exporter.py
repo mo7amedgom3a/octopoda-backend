@@ -25,6 +25,7 @@ from app.modules.terraform.application.policy import ERROR_NOT_FOUND
 from app.modules.terraform.ports.inbound import HclDiagnosticDTO, HclModuleDTO
 from app.modules.terraform.ports.outbound import (
     CatalogKinds,
+    DraftGraphs,
     EdgeRuleDTO,
     KindRule,
     VersionSnapshot,
@@ -111,11 +112,14 @@ class _Rendered:
 
 
 class TerraformExporter:
-    """``TerraformPort``: render one version, with no side effects."""
+    """``TerraformPort`` (+ ``DraftRenderPort``): render a version or a draft, no side effects."""
 
-    def __init__(self, snapshots: VersionSnapshots, kinds: CatalogKinds) -> None:
+    def __init__(
+        self, snapshots: VersionSnapshots, kinds: CatalogKinds, drafts: DraftGraphs | None = None
+    ) -> None:
         self._snapshots = snapshots
         self._kinds = kinds
+        self._drafts = drafts
 
     async def render(
         self,
@@ -130,6 +134,23 @@ class TerraformExporter:
         snapshot = await self._snapshots.snapshot(org_id, architecture_id, version_id)
         if snapshot is None:
             raise NotFoundError("Version not found", code=ERROR_NOT_FOUND)
+        return await self._render_snapshot(org_id, snapshot)
+
+    async def render_draft(
+        self, org_id: UUID, architecture_id: UUID, proposal_id: UUID | None = None
+    ) -> HclModuleDTO | None:
+        """``DraftRenderPort``: the live head or a proposal's resulting graph (no ``moved``)."""
+        if self._drafts is None:
+            return None
+        if proposal_id is None:
+            snapshot = await self._drafts.head(org_id, architecture_id)
+        else:
+            snapshot = await self._drafts.proposal(org_id, proposal_id)
+        if snapshot is None or snapshot.architecture_id != architecture_id:
+            return None
+        return await self._render_snapshot(org_id, snapshot)
+
+    async def _render_snapshot(self, org_id: UUID, snapshot: VersionSnapshot) -> HclModuleDTO:
         components, edges = _graph(snapshot)
         rules = await self._kinds.many({component.kind for component in components.values()})
         rendered = _render(components, edges, rules)

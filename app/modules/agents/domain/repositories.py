@@ -4,7 +4,8 @@ from collections.abc import Sequence
 from typing import Protocol
 from uuid import UUID
 
-from app.modules.agents.domain.entities import AgentMessage, AgentRun, AgentSession, ToolCall
+from app.modules.agents.domain.entities import AgentMessage, AgentRun, AgentSession, LlmCall, ToolCall
+from app.modules.agents.domain.value_objects import AgentRunStatus
 
 
 class AgentSessionRepository(Protocol):
@@ -35,6 +36,18 @@ class AgentRunRepository(Protocol):
     async def active_for_session(self, session_id: UUID) -> AgentRun | None: ...
 
     async def list_for_session(self, session_id: UUID, *, limit: int) -> list[AgentRun]: ...
+
+    async def status_of(self, run_id: UUID) -> AgentRunStatus | None:
+        """The committed status, read fresh (a cancel may come from another process)."""
+        ...
+
+    async def set_seq(self, run_id: UUID, seq: int) -> None: ...
+
+
+class LlmCallRepository(Protocol):
+    async def insert_many(self, calls: Sequence[LlmCall]) -> None: ...
+
+    async def list_for_run(self, run_id: UUID) -> list[LlmCall]: ...
 
 
 class ToolCallRepository(Protocol):

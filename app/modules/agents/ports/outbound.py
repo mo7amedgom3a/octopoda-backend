@@ -31,8 +31,9 @@ JsonDict = dict[str, Any]
 
 class GraphBackend(Protocol):
     async def graph(self, org_id: UUID, architecture_id: UUID) -> JsonDict | None:
-        """``{revision, components: [{id, handle, name, kind, parentId, ownedById, overrides}],
-        connections: [{id, fromId, toId, intent, actions}]}``."""
+        """``{revision, components: [{id, handle, name, kind, parentId, ownedById, overrides,
+        terraformType?}], connections: [{id, fromId, toId, intent, actions}]}``. ``terraformType``
+        is set on imported ``generic`` components (the resource type the catalog did not know)."""
         ...
 
     async def validate(self, org_id: UUID, architecture_id: UUID, ops: Sequence[JsonDict]) -> JsonDict:
@@ -54,8 +55,10 @@ class GraphBackend(Protocol):
         rationale: str,
         ops: Sequence[JsonDict],
         source: str = "agent",
+        idempotency_key: str | None = None,
     ) -> JsonDict:
         """``{proposalId, changeSetId, status}`` or ``{error: {code, message, details}}``.
+        With ``idempotency_key`` a retried run gets its existing proposal back.
         ``source`` is ``agent`` (Octopoda's agents) or ``mcp`` (external agents): it sets the
         proposal's origin and the Sync Health adapter it is reported under."""
         ...
@@ -96,9 +99,33 @@ class SyncBackend(Protocol):
 
 
 class KnowledgeBackend(Protocol):
-    """``search_knowledge`` (RAG). Mocked by a small static corpus until the embeddings exist."""
+    """``search_knowledge`` (RAG): pgvector hybrid search, or a static corpus without embeddings.
+    Returns ``[{title, url, snippet, score}]``."""
 
     async def search(self, query: str, *, limit: int) -> list[JsonDict]: ...
+
+
+class SandboxBackend(Protocol):
+    """Render a draft (the head, or the graph a proposal would produce) and verify it in the
+    sandbox: ``tofu fmt/init/validate`` and optionally Checkov. Read-only: nothing is stored."""
+
+    async def render(self, org_id: UUID, architecture_id: UUID, proposal_id: UUID | None) -> JsonDict:
+        """``{files: [{path, bytes, sha256}], content: {path: text}, bundleHash, components,
+        diagnostics, addresses}`` or ``{error}``."""
+        ...
+
+    async def verify(
+        self,
+        actor: ActorContext,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        proposal_id: UUID | None,
+        *,
+        scan: bool,
+    ) -> JsonDict:
+        """``{ok, steps, diagnostics, findings: [{ruleId, severity, title, componentId, handle}]}``."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +136,7 @@ class ToolBackends:
     evidence: EvidenceBackend
     knowledge: KnowledgeBackend
     sync: SyncBackend | None = None
+    sandbox: SandboxBackend | None = None
 
 
 # --- the runtime seam ------------------------------------------------------------------------------
@@ -141,6 +169,9 @@ class AgentRequest:
     architecture: str  # slug, for headers and titles
     history: tuple[JsonDict, ...] = ()  # earlier turns: {role, text, agent}
     context: JsonDict = field(default_factory=dict)  # e.g. {"proposalId": "<uuid>"} for the reviewer
+    #: Durable runs: the checkpoint thread (the run id) and, after an interrupt, the person's answer.
+    run_id: str | None = None
+    resume: JsonDict | None = None
 
 
 @dataclass(slots=True)
@@ -151,6 +182,13 @@ class AgentOutcome:
     report: JsonDict = field(default_factory=dict)
     input_tokens: int = 0
     output_tokens: int = 0
+    cost_micros: int = 0
+    #: One record per model call: ``{agent, node, model, inputTokens, outputTokens, latencyMs,
+    #: costMicros}`` (stored in ``agents.llm_calls``).
+    llm_calls: list[JsonDict] = field(default_factory=list)
+    #: Set when the run stopped to ask the person (``{kind: 'question'|'approval', prompt,
+    #: options}``); the run is ``interrupted`` and resumes with their answer.
+    interrupt: JsonDict | None = None
 
 
 class AgentTools(Protocol):
@@ -199,6 +237,7 @@ __all__ = [
     "JsonDict",
     "KnowledgeBackend",
     "RunEmitter",
+    "SandboxBackend",
     "SyncBackend",
     "ToolBackends",
     "ToolSpec",

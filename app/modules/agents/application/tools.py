@@ -27,6 +27,8 @@ from app.shared.ids import new_id
 ERROR_DENIED = "OCTO_AGENT_403_TOOL_DENIED"
 ERROR_ARGUMENTS = "OCTO_AGENT_422_TOOL_ARGUMENTS"
 ERROR_TOOL = "OCTO_AGENT_500_TOOL"
+ERROR_SANDBOX_QUOTA = "OCTO_AGENT_429_SANDBOX_QUOTA"
+SANDBOX_TOOLS = frozenset({"sandbox_validate", "sandbox_scan"})
 MAX_STORED_BYTES = 8_000
 MAX_OPS = 200
 
@@ -111,6 +113,22 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         _schema({"kind": {"type": "string"}}),
     ),
     ToolSpec(
+        "render_terraform",
+        "Render deterministic Terraform for the head, or for the graph a proposal would produce.",
+        _schema({"proposalId": {"type": "string"}}),
+    ),
+    ToolSpec(
+        "sandbox_validate",
+        "Run `tofu fmt -check`, `init -backend=false` and `validate` on the rendered Terraform of "
+        "the head or a proposal in an isolated sandbox (no credentials). Nothing is stored.",
+        _schema({"proposalId": {"type": "string"}}),
+    ),
+    ToolSpec(
+        "sandbox_scan",
+        "sandbox_validate plus a Checkov scan; findings are pinned to components. Nothing is stored.",
+        _schema({"proposalId": {"type": "string"}}),
+    ),
+    ToolSpec(
         "search_knowledge",
         "Search AWS / Well-Architected guidance (returns passages with sources).",
         _schema({"query": {"type": "string"}, "limit": {"type": "integer"}}, ("query",)),
@@ -131,6 +149,10 @@ class ToolScope:
     agent_actor: ActorContext
     project_id: UUID | None = None
     origin: str = "agent"  # 'agent' (Octopoda's agents) | 'mcp' (external agents)
+    #: Sandbox runs (validate/scan) one call may start; they cost real compute.
+    sandbox_quota: int = 2
+    #: Durable agent runs: proposing again after a retry returns the same proposal.
+    proposal_key: str | None = None
 
 
 class ToolChannel(Protocol):
@@ -176,8 +198,12 @@ class ToolBox:
             "search_knowledge": self._search_knowledge,
             "get_sync_health": self._get_sync_health,
             "request_proof": self._request_proof,
+            "render_terraform": self._render_terraform,
+            "sandbox_validate": self._sandbox_validate,
+            "sandbox_scan": self._sandbox_scan,
         }
         self.calls = 0
+        self.sandbox_runs = 0
         self.result_bytes = 0
 
     async def call(self, name: str, **arguments: Any) -> JsonDict:
@@ -278,6 +304,7 @@ class ToolBox:
             rationale=rationale,
             ops=ops,
             source=self._scope.origin,
+            idempotency_key=self._scope.proposal_key,
         )
 
     async def _get_findings(self, severity: str | None = None) -> JsonDict:
@@ -308,6 +335,46 @@ class ToolBox:
             "OCTO_AGENT_501_NOT_AVAILABLE", "Measured proofs arrive in Phase 3; nothing was reserved"
         )
 
+    def _proposal(self, value: str | None) -> UUID | JsonDict | None:
+        if value is None:
+            return None
+        try:
+            return UUID(value)
+        except ValueError:
+            return _error(ERROR_ARGUMENTS, "proposalId must be a proposal id")
+
+    async def _render_terraform(self, proposalId: str | None = None) -> JsonDict:  # noqa: N803
+        if self._b.sandbox is None:
+            return _error("OCTO_AGENT_503_SANDBOX", "Terraform rendering is not available here")
+        proposal = self._proposal(proposalId)
+        if isinstance(proposal, dict):
+            return proposal
+        return await self._b.sandbox.render(self._scope.org_id, self._scope.architecture_id, proposal)
+
+    async def _sandbox_validate(self, proposalId: str | None = None) -> JsonDict:  # noqa: N803
+        return await self._verify(proposalId, scan=False)
+
+    async def _sandbox_scan(self, proposalId: str | None = None) -> JsonDict:  # noqa: N803
+        return await self._verify(proposalId, scan=True)
+
+    async def _verify(self, proposal_id: str | None, *, scan: bool) -> JsonDict:
+        if self._b.sandbox is None or self._scope.project_id is None:
+            return _error("OCTO_AGENT_503_SANDBOX", "The sandbox is not available here")
+        proposal = self._proposal(proposal_id)
+        if isinstance(proposal, dict):
+            return proposal
+        if self.sandbox_runs >= self._scope.sandbox_quota:
+            return _error(ERROR_SANDBOX_QUOTA, f"At most {self._scope.sandbox_quota} sandbox runs per run")
+        self.sandbox_runs += 1
+        return await self._b.sandbox.verify(
+            self._scope.agent_actor,
+            self._scope.org_id,
+            self._scope.project_id,
+            self._scope.architecture_id,
+            proposal,
+            scan=scan,
+        )
+
     async def _search_knowledge(self, query: str, limit: int = 3) -> JsonDict:
         return {"passages": await self._b.knowledge.search(query, limit=max(1, min(limit, 8)))}
 
@@ -318,6 +385,7 @@ def _error(code: str, message: str) -> JsonDict:
 
 __all__ = [
     "ERROR_DENIED",
+    "SANDBOX_TOOLS",
     "TOOL_NAMES",
     "TOOL_SPECS",
     "RunCancelledError",

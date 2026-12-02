@@ -8,9 +8,8 @@ an ``Idempotency-Key`` and returns ``202`` before the runner starts.
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Path, Query, Response, status
+from fastapi import APIRouter, Header, Path, Query, Response, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
     AppSettings,
@@ -24,12 +23,13 @@ from app.api.deps import (
     RunContext,
     RunServiceDep,
     ScanPolicyServiceDep,
+    ScanTerminalTicketServiceDep,
 )
-from app.core.db.unit_of_work import get_write_session
+from app.core.db.unit_of_work import WriteSession
 from app.core.errors import NotFoundError
 from app.core.ids import IdPrefix, decode, encode
 from app.modules.evidence.api import schemas
-from app.modules.evidence.application.policy import ERROR_NOT_FOUND
+from app.modules.evidence.application.policy import ERROR_NOT_FOUND, require_run
 from app.shared.vocabulary import Severity
 
 router = APIRouter(tags=["evidence"])
@@ -56,7 +56,7 @@ async def start_run(  # noqa: PLR0917 - one parameter per HTTP input
     ctx: ArchitectureContext,
     service: RunServiceDep,
     read: ReadServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     idempotency_key: IdempotencyKey,
     version: str,
 ) -> schemas.RunOut:
@@ -81,6 +81,22 @@ async def start_run(  # noqa: PLR0917 - one parameter per HTTP input
 )
 async def get_run(context: RunContext, read: ReadServiceDep) -> schemas.RunOut:
     return schemas.RunOut.of(await read.run_view(context.actor, context.run))
+
+
+@router.post(
+    "/runs/{run}/terminal-ticket",
+    response_model=schemas.ScanTerminalTicketOut,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+    summary="Mint a single-use terminal ticket for a live scan sandbox (engineer+)",
+)
+async def create_run_terminal_ticket(
+    context: RunContext,
+    service: ScanTerminalTicketServiceDep,
+) -> schemas.ScanTerminalTicketOut:
+    """The browser opens the returned path with `ticket.<jwt>` as a WebSocket subprotocol."""
+    require_run(context.actor)
+    return schemas.ScanTerminalTicketOut.of(service.issue(actor=context.actor, run=context.run))
 
 
 @router.get(
@@ -215,7 +231,7 @@ async def get_finding(context: FindingContext) -> schemas.FindingOut:
 async def waive_finding(
     context: FindingContext,
     service: FindingServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     body: schemas.WaiveFindingIn,
 ) -> schemas.FindingOut:
     waiver = await service.waive(
@@ -237,7 +253,7 @@ async def waive_finding(
 async def revoke_waiver(
     context: FindingContext,
     service: FindingServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
 ) -> schemas.FindingOut:
     finding = await service.revoke_waiver(context.actor, context.finding)
     await session.commit()
@@ -254,7 +270,7 @@ async def revoke_waiver(
 async def fix_finding(
     context: FindingContext,
     service: FindingServiceDep,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     idempotency_key: IdempotencyKey,
     body: schemas.FixFindingIn,
 ) -> schemas.ProposalRefOut:
@@ -297,7 +313,7 @@ async def put_scan_policy(
     ctx: ProjectContext,
     service: ScanPolicyServiceDep,
     settings: AppSettings,
-    session: Annotated[AsyncSession, Depends(get_write_session)],
+    session: WriteSession,
     body: schemas.ScanPolicyIn,
 ) -> schemas.ScanPolicyOut:
     policy = await service.update(ctx.actor, ctx.project.id, auto_scan=body.auto_scan)

@@ -1,14 +1,14 @@
-"""A4 security agent (mock): explain open findings, propose fixes for the rule types it knows.
+"""A4 security skill: explain open findings, fix candidates for the rule types it knows.
 
-Findings, components and validation are real (evidence + warehouse). The rule → fix table is the
-mock part: each entry is a set of override changes on the finding's component.
+Findings, components and validation are real (evidence + warehouse). ``FIXES`` maps a rule to a set
+of override changes on the finding's component; unknown rules are explained, not fixed.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from app.modules.agents.mock.base import Draft, MockContext, update_op
+from app.modules.agents.application.skills.base import Draft, SkillContext, update_op
 
 AGENT = "security"
 SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
@@ -43,7 +43,7 @@ FIXES: dict[str, tuple[str, dict[str, Any], str]] = {
 }
 
 
-async def analyze(ctx: MockContext) -> Draft:
+async def analyze(ctx: SkillContext) -> Draft:
     found = await ctx.call("get_findings")
     findings = [item for item in found.get("findings", []) if not item.get("orphaned")]
     await ctx.step("plan", AGENT, findings=len(findings))

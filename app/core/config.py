@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_json: bool = False
     api_prefix: str = "/v1"
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    cors_origins: list[str] = Field(default_factory=lambda: ["*"])
 
     # Postgres
     database_url: str = "postgresql+asyncpg://octopoda:octopoda@localhost:5432/octopoda"
@@ -77,7 +77,13 @@ class Settings(BaseSettings):
     # development and tests; `execution` runs it in an execution-engine sandbox. The run service
     # refuses `local` in staging/production (a scan is the only place that would use it).
     evidence_temporal_enabled: bool = False
-    evidence_sandbox_backend: Literal["local", "execution"] = "local"
+    #: `local`: subprocess on this host (dev/tests). `execution`: Temporal + execution node.
+    #: `http`: POST the scan to the execution node's scan API (separate hosts, no Temporal).
+    evidence_sandbox_backend: Literal["local", "execution", "http"] = "local"
+    #: The node's scan API (`EXEC_SCAN_LISTEN` behind Caddy) and its service token.
+    execution_scan_url: str | None = None
+    execution_scan_token: SecretStr | None = None
+    execution_scan_timeout_seconds: float = 900.0
     evidence_scan_timeout_seconds: int = 300
     evidence_scan_ttl_seconds: int = 900
     evidence_max_tool_output_bytes: int = 1_000_000
@@ -136,7 +142,6 @@ class Settings(BaseSettings):
     openai_api_base: str | None = None
     openai_model: str | None = None
     anthropic_api_key: str | None = None
-    aws_region: str | None = None
     bedrock_agent_id: str | None = None
     bedrock_agent_alias_id: str | None = None
     bedrock_agent_role_arn: str | None = None
@@ -152,6 +157,34 @@ class Settings(BaseSettings):
     #: Pause between streamed steps of a mock run (makes the studio stream watchable in demos).
     agents_step_delay_ms: int = 0
     agents_run_timeout_seconds: float = 120.0
+    #: Gateway model per tier ("{provider}/{model}"); empty falls back to `openai_model`/`llm_model`.
+    #: `strong` thinks for planner/iac/security/reviewer, `fast` for chat/cost/advisor/classifier.
+    agents_model_strong: str | None = None
+    agents_model_fast: str | None = None
+    #: Per-agent override, e.g. {"iac": "anthropic/claude-sonnet-5-5"}.
+    agents_models: dict[str, str] = {}
+    #: Price per 1k tokens in micro-dollars, keyed by model: {"model": [input, output]}.
+    agents_model_prices: dict[str, list[int]] = {}
+    #: Token budget of one run (model input + output); past it the agents finish deterministically.
+    agents_run_token_budget: int = 60_000
+    agents_max_repairs: int = 3
+    #: Model ↔ tool round trips of one tool loop (chat and specialists).
+    agents_max_tool_steps: int = 6
+    #: Run agents as a Temporal `AgentRunWorkflow` (checkpointed, resumable, human-in-the-loop).
+    agents_durable: bool = False
+    #: Postgres DSN for the LangGraph checkpointer (psycopg form); defaults to `database_url`.
+    agents_checkpoint_dsn: str | None = None
+    #: How long an interrupted run waits for the person before the session closes.
+    agents_interrupt_timeout_seconds: int = 86_400
+    #: Let A3/A6 verify a draft in the sandbox (render + `tofu validate`) before proposing.
+    agents_sandbox_verify: bool = False
+    agents_sandbox_calls_per_run: int = 2
+    #: RAG embeddings through the gateway (OpenAI-compatible, 1536 dimensions), e.g.
+    #: "openai/text-embedding-3-small". Without it `search_knowledge` is keyword-only.
+    agents_embedding_model: str | None = None
+    #: Weekly Temporal Schedule that re-ingests the knowledge corpus (`make agents-ingest` by hand).
+    agents_knowledge_ingest_enabled: bool = False
+    agents_knowledge_schedule_cron: str = "30 3 * * 1"  # Mondays 03:30 UTC
     #: MCP server (POST /v1/mcp): tools switched off for every client, and a per-caller limit.
     mcp_disabled_tools: list[str] = []
     mcp_calls_per_minute: int = 120
@@ -162,6 +195,38 @@ class Settings(BaseSettings):
     def _require_secret_outside_local(self) -> "Settings":
         if self.environment in {"staging", "production"} and self.auth_jwt_secret is None:
             raise ValueError("AUTH_JWT_SECRET must be set when ENVIRONMENT is staging/production")
+        return self
+
+    @model_validator(mode="after")
+    def _require_llm_for_langgraph(self) -> "Settings":
+        """Outside local/test, `langgraph` must not silently fall back to the mock runtime."""
+        if self.agents_runtime != "langgraph" or self.environment not in {"staging", "production"}:
+            return self
+        openai = bool(self.openai_api_key or self.openai_api_base)
+        gateway = bool(
+            self.cloudflare_account_id and self.cloudflare_gateway_id and self.cloudflare_api_token
+        )
+        if not (openai or gateway):
+            raise ValueError(
+                "AGENTS_RUNTIME=langgraph needs OPENAI_API_BASE/OPENAI_API_KEY or "
+                "ACCOUNT_ID + CLOUDFLARE_GATEWAY_ID + CLOUDFLARE_API_TOKEN"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _require_scan_api_for_http(self) -> "Settings":
+        if self.evidence_sandbox_backend == "http":
+            if not self.execution_scan_url or self.execution_scan_token is None:
+                raise ValueError(
+                    "EXECUTION_SCAN_URL and EXECUTION_SCAN_TOKEN are required when "
+                    "EVIDENCE_SANDBOX_BACKEND=http"
+                )
+            if self.execution_scan_timeout_seconds <= 0:
+                raise ValueError("EXECUTION_SCAN_TIMEOUT_SECONDS must be positive")
+            if self.environment in {"staging", "production"} and not (
+                self.execution_scan_url or ""
+            ).startswith("https://"):
+                raise ValueError("EXECUTION_SCAN_URL must use HTTPS outside local/test")
         return self
 
     def jwt_secret(self) -> str:

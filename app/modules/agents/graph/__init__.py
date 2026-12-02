@@ -1,1 +1,1 @@
-"""LangGraph agent graph."""
+"""LangGraph agents: the production ``AgentRuntime`` (see ``runtime.LangGraphRuntime``)."""

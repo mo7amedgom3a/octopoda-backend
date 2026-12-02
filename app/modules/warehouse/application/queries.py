@@ -248,6 +248,7 @@ class WarehouseQueries:
             request,
             title=draft.title,
             rationale=draft.rationale,
+            idempotency_key=draft.idempotency_key,
         )
         return ProposalRef(
             proposal_id=view.proposal.id,

@@ -78,8 +78,27 @@ class AgentRunRow(IdMixin, TenantMixin, Base):
     cost_micros: Mapped[int] = mapped_column(sa.BigInteger())
     proposal_id: Mapped[UUID | None] = mapped_column(sa.Uuid())
     error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    last_seq: Mapped[int] = mapped_column(sa.Integer())
     started_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+
+class LlmCallRow(IdMixin, TenantMixin, CreatedAtMixin, Base):
+    __tablename__ = "llm_calls"
+    __table_args__ = (
+        index("llm_calls", "run_id"),
+        index("llm_calls", "org_id", "created_at"),
+        {"schema": SCHEMA},
+    )
+
+    run_id: Mapped[UUID] = mapped_column(sa.Uuid())
+    agent: Mapped[str] = mapped_column(sa.String(32))
+    node: Mapped[str] = mapped_column(sa.String(64))
+    model: Mapped[str] = mapped_column(sa.String(128))
+    input_tokens: Mapped[int] = mapped_column(sa.Integer())
+    output_tokens: Mapped[int] = mapped_column(sa.Integer())
+    latency_ms: Mapped[int] = mapped_column(sa.Integer())
+    cost_micros: Mapped[int] = mapped_column(sa.BigInteger())
 
 
 class ToolCallRow(IdMixin, TenantMixin, CreatedAtMixin, Base):
@@ -115,6 +134,15 @@ class KnowledgeChunkRow(IdMixin, CreatedAtMixin, Base):
             postgresql_using="hnsw",
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
+        index(
+            "knowledge_chunks",
+            "org_id",
+            "corpus",
+            "source_uri",
+            "content_hash",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
         {"schema": SCHEMA},
     )
 
@@ -123,6 +151,11 @@ class KnowledgeChunkRow(IdMixin, CreatedAtMixin, Base):
     source_uri: Mapped[str] = mapped_column(sa.Text())
     service: Mapped[str | None] = mapped_column(sa.String(64))
     region: Mapped[str | None] = mapped_column(sa.String(32))
+    title: Mapped[str] = mapped_column(sa.Text())
     content: Mapped[str] = mapped_column(sa.Text())
+    content_hash: Mapped[str] = mapped_column(sa.String(64))
     metadata_: Mapped[dict[str, Any]] = mapped_column("metadata", JSONB)
-    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    #: Null until an embeddings model is configured (keyword search still works).
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    # Keyword search: an expression GIN index over title (A) + content (B), created by migration
+    # 0012 (``infrastructure.knowledge.TSV``); there is no stored tsvector column.

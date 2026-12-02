@@ -7,12 +7,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.mapping import to_entity, to_row, to_values
-from app.modules.agents.domain.entities import AgentMessage, AgentRun, AgentSession, ToolCall
+from app.modules.agents.domain.entities import AgentMessage, AgentRun, AgentSession, LlmCall, ToolCall
 from app.modules.agents.domain.value_objects import AgentRunStatus
 from app.modules.agents.infrastructure.models import (
     AgentMessageRow,
     AgentRunRow,
     AgentSessionRow,
+    LlmCallRow,
     ToolCallRow,
 )
 
@@ -98,6 +99,19 @@ class SqlAgentRunRepository:
         )
         return [to_entity(AgentRun, row) for row in rows.all()]
 
+    async def status_of(self, run_id: UUID) -> AgentRunStatus | None:
+        value = await self._session.scalar(
+            sa.select(AgentRunRow.status)
+            .where(AgentRunRow.id == run_id)
+            .execution_options(populate_existing=True)
+        )
+        return AgentRunStatus(value) if value is not None else None
+
+    async def set_seq(self, run_id: UUID, seq: int) -> None:
+        await self._session.execute(
+            sa.update(AgentRunRow).where(AgentRunRow.id == run_id).values(last_seq=seq)
+        )
+
 
 class SqlToolCallRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -116,3 +130,20 @@ class SqlToolCallRepository:
             .order_by(ToolCallRow.created_at, ToolCallRow.id)
         )
         return [to_entity(ToolCall, row) for row in rows.all()]
+
+
+class SqlLlmCallRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def insert_many(self, calls: Sequence[LlmCall]) -> None:
+        if not calls:
+            return
+        self._session.add_all([to_row(call, LlmCallRow) for call in calls])
+        await self._session.flush()
+
+    async def list_for_run(self, run_id: UUID) -> list[LlmCall]:
+        rows = await self._session.scalars(
+            sa.select(LlmCallRow).where(LlmCallRow.run_id == run_id).order_by(LlmCallRow.created_at)
+        )
+        return [to_entity(LlmCall, row) for row in rows.all()]

@@ -95,6 +95,8 @@ class ProposalDraft:
     ops: list[dict[str, Any]]
     source: str = "agent"
     rationale: str | None = None
+    #: A retried caller (a durable agent run) gets the proposal it already created back.
+    idempotency_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

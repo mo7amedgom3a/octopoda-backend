@@ -16,6 +16,7 @@ from app.modules.evidence.ports.outbound import SandboxCommand, ScanPlan
 def plan(files: dict[str, str], commands: tuple[SandboxCommand, ...]) -> ScanPlan:
     return ScanPlan(
         run_id=str(uuid4()),
+        workspace_id="ws_00000000000000000000000000",
         org_id=str(uuid4()),
         architecture_id=str(uuid4()),
         project_id=str(uuid4()),

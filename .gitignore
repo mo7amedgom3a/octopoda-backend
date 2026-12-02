@@ -25,3 +25,5 @@ openapi.json
 # Local caches (provider schema, docs, terraform scratch root)
 .cache/
 var/
+
+secrets/
