@@ -4,14 +4,20 @@ Octopoda's own agents (A1–A8) and the tool layer they share with external agen
 reads the architecture, its evidence and AWS guidance, and **proposes** changes. A person accepts
 every proposal in the studio. There is no apply tool, no cloud credential and no self-approval.
 
-**Status (2 Dec 2026):** complete end to end. Two runtimes sit behind one seam: `langgraph`
-(production, model-backed) and `mock` (deterministic, local).
+**Status (2 Dec 2026):** **released and evaluated.** Two runtimes sit behind one seam: `langgraph`
+(production, model-backed) and `mock` (deterministic, local). The local release runs `langgraph` +
+`AGENTS_DURABLE=true` on Temporal, with the Postgres checkpointer tables created at worker start.
 
-- **Durable runs:** Temporal, with a Postgres checkpointer and human-in-the-loop interrupts.
-- **Sandbox verification:** drafts are checked with `tofu validate` and Checkov.
-- **RAG:** pgvector + full-text search over a curated corpus.
+- **Durable runs:** Temporal, with a Postgres checkpointer and human-in-the-loop interrupts
+  (approval and clarifying question); `scripts/agents_smoke.py` proves the loop.
+- **Sandbox verification:** drafts are rendered and checked in the evidence sandbox. The scan image
+  has no provider cache, so `tofu init/validate` are reported as **skipped** (fmt + Checkov still
+  run) rather than failing the draft.
+- **RAG:** pgvector + full-text search over a curated corpus; `workers-ai/@cf/baai/bge-m3`
+  (1024 dims, migration `0013`), 66/66 chunks embedded.
 - **Safety:** fixtures for prompt injection and redaction.
-- **Evals:** a harness with 10 cases.
+- **Evals:** a harness with 10 cases; the live run is [docs/agents-eval.md](../../../../docs/agents-eval.md)
+  (100% valid-proposal rate on Workers AI llama 3.3 70B).
 
 ## The agents
 
@@ -19,7 +25,7 @@ every proposal in the studio. There is no apply tool, no cloud credential and no
 | --- | --- | --- | --- |
 | A1 | `planner` | Routes a request to specialists, merges their drafts into **one** proposal, explains it | strong |
 | A2 | `chat` | Answers questions with a tool loop (graph, cost, findings, sync, RAG); hands change requests to A1 | fast |
-| A3 | `iac` | Designs `.octo` declarations → patch → `compile_dsl` → model-assisted repair (≤3) → ops | strong |
+| A3 | `iac` | Designs `.octo` declarations → patch → `compile_dsl` → model-assisted repair (≤3) → ops; explicit removals go through `skills/removal.py` | strong |
 | A4 | `security` | Turns open findings into fixes (rule table → candidates the model curates) | strong |
 | A5 | `cost` | Cost drivers and savings (Graviton, log retention, NAT advice) with the proposal's delta | fast |
 | A6 | `reviewer` | The gate every proposal passes: dry-run validation, unrequested removals, op cap, blast radius; reviews a proposal on request | strong |
@@ -40,13 +46,17 @@ AgentRuntime.run(request, tools, emit) ─► LangGraphRuntime (graph/) or MockR
 - **One seam.** `ports/outbound.AgentRuntime` has `name`, `model`, `agents()` and `run()`. The API, persistence,
   streaming, audit and MCP do not change when the runtime changes (`AGENTS_RUNTIME`).
 - **Skills.** `application/skills/` holds the deterministic half of every agent:
-  - candidates: the IaC recipe book and the security/cost/advisor rule tables;
+  - candidates: the IaC recipe book, explicit removals (`removal.py`) and the
+    security/cost/advisor rule tables;
   - validation: the A6 gate in `reviewer.gate`, with a single write in `reviewer.submit`;
   - answers when no model is available.
 
   `mock` runs the skills on their own. `langgraph` lets a model design and curate around them, and
   falls back to them when the model is not configured, fails, returns invalid JSON or the run runs
   out of budget. A run therefore always finishes.
+- **Removals.** The IaC model only adds. An explicit "remove `<handle>`" becomes a destructive
+  `component.remove` draft (one unambiguous target, no container with live children); the gate
+  allows it and a durable run interrupts for approval before proposing.
 - **Graph.** `graph/runtime.py` builds one `StateGraph` for all agents (`graph/nodes.py`):
 
   ```
@@ -191,7 +201,8 @@ chunks are embedded, and chunks removed from a source are deleted. It runs from
   `test_agents_checkpoint.py` (Postgres checkpointer), `test_agents_knowledge.py` (RAG recall),
   `test_mcp_api.py`.
 - **Live eval:** `make agents-eval` runs the 10 cases against the configured models and writes
-  `docs/agents-eval.md`. The gate is a valid-proposal rate ≥ 70%.
+  `docs/agents-eval.md`. The gate is a valid-proposal rate ≥ 70%. **2 Dec 2026:** 10/10 cases, 100%
+  valid-proposal rate on `workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast` (1 chat fallback).
 
 ## Related
 
