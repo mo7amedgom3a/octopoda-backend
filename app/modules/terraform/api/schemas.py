@@ -106,3 +106,32 @@ class ExportJobOut(ApiModel):
     download_url: str | None = None
     created_at: datetime
     finished_at: datetime | None = None
+
+
+class HclFileOut(ApiModel):
+    """One rendered module file. Paths may contain folders (`modules/network/main.tf`)."""
+
+    path: str
+    content: str
+    language: str = "hcl"
+
+
+class HclDiagnosticOut(ApiModel):
+    level: str
+    code: str
+    message: str
+    address: str | None = None
+    file: str | None = None
+    line: int | None = None
+
+
+class HclModuleOut(ApiModel):
+    """The deterministic module for one version, rendered live for the editor preview (no job)."""
+
+    version_id: str
+    seq: int
+    target: str
+    files: list[HclFileOut]
+    diagnostics: list[HclDiagnosticOut]
+    bundle_hash: str
+    components: int

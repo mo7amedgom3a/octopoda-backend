@@ -4,6 +4,7 @@ Handlers stay thin: resolve the caller's architecture, call one service method, 
 schema. The import row is committed **before** the job is enqueued so the runner can load it.
 """
 
+from dataclasses import asdict
 from typing import Annotated
 from uuid import UUID
 
@@ -17,6 +18,7 @@ from app.api.deps import (
     ImportServiceDep,
     PrincipalDep,
     ProjectsServiceDep,
+    TerraformPortDep,
     resolve_architecture_access,
 )
 from app.core.db.unit_of_work import WriteSession
@@ -24,7 +26,7 @@ from app.core.errors import NotFoundError
 from app.core.ids import IdPrefix, decode, encode
 from app.modules.terraform.api import schemas
 from app.modules.terraform.application.dto import ExportJobView, ImportJobView
-from app.modules.terraform.application.policy import ERROR_NOT_FOUND
+from app.modules.terraform.application.policy import ERROR_NOT_FOUND, require_read
 
 router = APIRouter(tags=["terraform"])
 
@@ -168,6 +170,44 @@ async def start_export(  # noqa: PLR0917 - one parameter per HTTP input
     await service.enqueue(created)
     view = await service.get(resolved.actor, created.job.id)
     return _export_out(view)
+
+
+@router.get(
+    "/architectures/{architecture}/versions/{version}/terraform",
+    response_model=schemas.HclModuleOut,
+    response_model_by_alias=True,
+    summary="Render the Terraform module of a version for preview (read-only, no job)",
+)
+async def preview_terraform(  # noqa: PLR0917 - one parameter per HTTP input
+    architecture: str,
+    version: str,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    projects: ProjectsServiceDep,
+    render: TerraformPortDep,
+) -> schemas.HclModuleOut:
+    resolved = await resolve_architecture_access(principal, identity, projects, architecture)
+    require_read(resolved.actor)
+    try:
+        version_id = decode(version, IdPrefix.VERSION)
+    except ValueError as exc:
+        raise NotFoundError("Version not found", code=ERROR_NOT_FOUND) from exc
+    module = await render.render(
+        resolved.actor.org_id, resolved.architecture.id, version_id, target="terraform"
+    )
+    if module is None:
+        raise NotFoundError("Version not found", code=ERROR_NOT_FOUND)
+    return schemas.HclModuleOut(
+        version_id=encode(IdPrefix.VERSION, module.version_id),
+        seq=module.seq,
+        target="terraform",
+        files=[
+            schemas.HclFileOut(path=path, content=content) for path, content in sorted(module.files.items())
+        ],
+        diagnostics=[schemas.HclDiagnosticOut(**asdict(diagnostic)) for diagnostic in module.diagnostics],
+        bundle_hash=module.bundle_hash,
+        components=module.components,
+    )
 
 
 @router.get(

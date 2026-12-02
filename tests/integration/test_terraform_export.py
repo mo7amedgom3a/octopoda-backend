@@ -262,3 +262,32 @@ def test_another_tenant_cannot_read_the_export(client: TestClient, tenant: dict[
     other = client.post("/v1/auth/dev-token", json={"email": email}).json()
     res = client.get(f"/v1/exports/{export_id}", headers={"Authorization": f"Bearer {other['accessToken']}"})
     assert res.status_code == 404
+
+
+def test_preview_returns_the_module_files(client: TestClient, tenant: dict[str, Any]) -> None:
+    fixture = _imported(client, tenant)
+    res = client.get(
+        f"/v1/architectures/{fixture['arc']}/versions/{fixture['version']}/terraform",
+        headers=tenant["headers"],
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["versionId"] == fixture["version"]
+    assert body["target"] == "terraform" and body["bundleHash"]
+    paths = {item["path"] for item in body["files"]}
+    assert {"versions.tf", "vpc.tf", "lambda_function.tf"} <= paths
+    assert all(item["language"] == "hcl" and item["content"] for item in body["files"])
+    assert isinstance(body["diagnostics"], list)
+
+
+def test_preview_is_tenant_scoped(client: TestClient, tenant: dict[str, Any]) -> None:
+    fixture = _imported(client, tenant)
+    other = client.post(
+        "/v1/auth/dev-token",
+        json={"email": f"dev+other{uuid.uuid4().hex[:8]}@octopoda.local"},
+    ).json()
+    res = client.get(
+        f"/v1/architectures/{fixture['arc']}/versions/{fixture['version']}/terraform",
+        headers={"Authorization": f"Bearer {other['accessToken']}"},
+    )
+    assert res.status_code == 404
