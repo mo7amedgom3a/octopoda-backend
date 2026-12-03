@@ -24,6 +24,32 @@ from app.modules.terraform.ports.outbound import KindRule
 
 GENERIC_KIND = "generic"
 
+#: Terraform resources that are compiler glue, not graph components: fold them into the owner
+#: (the first referenced candidate kind) and use their references to infer the owner's edge.
+_SUPPORT_TYPES: dict[str, tuple[str, ...]] = {
+    "aws_apigatewayv2_integration": ("aws_apigatewayv2_api",),
+    "aws_apigatewayv2_route": ("aws_apigatewayv2_api",),
+    "aws_apigatewayv2_stage": ("aws_apigatewayv2_api",),
+    "aws_lambda_permission": (
+        "aws_apigatewayv2_api",
+        "aws_sns_topic",
+        "aws_cloudwatch_event_rule",
+        "aws_lambda_function",
+    ),
+    "aws_sns_topic_subscription": ("aws_sns_topic",),
+    "aws_sqs_queue_policy": ("aws_sqs_queue",),
+    "aws_cloudwatch_event_target": ("aws_cloudwatch_event_rule",),
+    "aws_cloudfront_origin_access_control": ("aws_cloudfront_distribution",),
+    "aws_s3_bucket_policy": ("aws_s3_bucket",),
+    "aws_s3_bucket_versioning": ("aws_s3_bucket",),
+    "aws_s3_bucket_server_side_encryption_configuration": ("aws_s3_bucket",),
+    "aws_s3_bucket_public_access_block": ("aws_s3_bucket",),
+    "aws_acm_certificate_validation": ("aws_acm_certificate",),
+    "aws_bedrockagent_agent_knowledge_base_association": ("aws_bedrockagent_agent",),
+    "aws_iam_role_policy": ("aws_iam_role",),
+    "aws_iam_role_policy_attachment": ("aws_iam_role",),
+}
+
 #: When several intents are allowed for a pair, prefer the most specific flow.
 _INTENT_PRIORITY: tuple[str, ...] = (
     "reads_writes",
@@ -98,7 +124,7 @@ def build_import(
         overrides, tags, dropped = _overrides(
             resource, rule, redacted_by_address.get(resource.address, set())
         )
-        if rule is None:
+        if rule is None and resource.type not in _SUPPORT_TYPES:
             unmapped.append(
                 UnmappedResource(
                     address=resource.address,
@@ -129,6 +155,7 @@ def build_import(
             )
         )
 
+    components, unmapped = _fold_support(components, unmapped, references)
     owners = _ownership(components, parents, references, kinds)
     components = [replace(component, owner_address=owners.get(component.address)) for component in components]
 
@@ -427,6 +454,62 @@ def _target(reference: str, index: _Index) -> str | None:
         candidate = ".".join(parts[:cut])
         if candidate in index.by_address:
             return candidate
+    return None
+
+
+def _fold_support(
+    components: list[MappedComponent],
+    unmapped: list[UnmappedResource],
+    references: dict[str, set[str]],
+) -> tuple[list[MappedComponent], list[UnmappedResource]]:
+    """Fold compiler-glue resources into their owning component.
+
+    The glue still carries the references that prove the owner→target edge (API Gateway
+    integration → Lambda, SNS subscription → queue, EventBridge target → Lambda). Its Terraform
+    address is preserved on the owner's ``sourceRefs``.
+    """
+    support = {
+        component.address: component for component in components if component.type_key in _SUPPORT_TYPES
+    }
+    if not support:
+        return components, unmapped
+    by_address = {component.address: component for component in components}
+    folded: set[str] = set()
+    for address, item in sorted(support.items()):
+        owner_address = _support_owner(item, references, by_address)
+        if owner_address is None:
+            unmapped.append(
+                UnmappedResource(
+                    address=address,
+                    type=item.type_key,
+                    reason="compiler-glue resource has no owning catalog component",
+                )
+            )
+            continue
+        folded.add(address)
+        for target in references.get(address, set()):
+            if target != owner_address and target not in support:
+                references.setdefault(owner_address, set()).add(target)
+        owner = by_address[owner_address]
+        by_address[owner_address] = replace(owner, source_refs=[*owner.source_refs, *item.source_refs])
+    kept = [
+        by_address.get(component.address, component)
+        for component in components
+        if component.address not in folded
+    ]
+    return kept, unmapped
+
+
+def _support_owner(
+    item: MappedComponent,
+    references: Mapping[str, set[str]],
+    by_address: Mapping[str, MappedComponent],
+) -> str | None:
+    for owner_kind in _SUPPORT_TYPES[item.type_key]:
+        for target in sorted(references.get(item.address, set())):
+            component = by_address.get(target)
+            if component is not None and component.type_key == owner_kind:
+                return target
     return None
 
 

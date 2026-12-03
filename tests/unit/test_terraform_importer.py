@@ -360,6 +360,51 @@ def test_mapping_is_deterministic(catalog_rules: dict[str, KindRule]) -> None:
     assert first.coverage == second.coverage
 
 
+def test_api_gateway_glue_folds_into_the_api_and_links_lambda(
+    catalog_rules: dict[str, KindRule],
+) -> None:
+    document = factory.plan(
+        [
+            _resource("aws_apigatewayv2_api.api", "aws_apigatewayv2_api", after={"name": "api"}),
+            _resource(
+                "aws_lambda_function.fn",
+                "aws_lambda_function",
+                after={"function_name": "fn"},
+            ),
+            _resource("aws_apigatewayv2_integration.integration", "aws_apigatewayv2_integration"),
+            _resource("aws_lambda_permission.permission", "aws_lambda_permission"),
+        ],
+        expressions={
+            "aws_apigatewayv2_integration.integration": {
+                "api_id": _refs("aws_apigatewayv2_api.api"),
+                "integration_uri": _refs("aws_lambda_function.fn"),
+            },
+            "aws_lambda_permission.permission": {
+                "function_name": _refs("aws_lambda_function.fn"),
+                "source_arn": _refs("aws_apigatewayv2_api.api"),
+            },
+        },
+    )
+
+    result = build_import(document, catalog_rules)
+
+    assert {component.type_key for component in result.components} == {
+        "aws_apigatewayv2_api",
+        "aws_lambda_function",
+    }
+    api = next(component for component in result.components if component.type_key == "aws_apigatewayv2_api")
+    addresses = {ref["address"] for ref in api.source_refs}
+    assert "aws_apigatewayv2_integration.integration" in addresses
+    assert "aws_lambda_permission.permission" in addresses
+    assert any(
+        edge.from_address == "aws_apigatewayv2_api.api"
+        and edge.to_address == "aws_lambda_function.fn"
+        and edge.intent == "routes_to"
+        for edge in result.edges
+    )
+    assert result.unmapped == []
+
+
 def test_the_orders_infra_fixture_maps_through_the_real_catalog(
     catalog_rules: dict[str, KindRule],
 ) -> None:
@@ -367,13 +412,10 @@ def test_the_orders_infra_fixture_maps_through_the_real_catalog(
 
     result = build_import(sanitized.document, catalog_rules, redacted=sanitized.redacted)
 
-    assert result.coverage.total == 25
-    assert result.coverage.supported >= 22
-    assert result.coverage.generic == 2
-    assert {entry.type for entry in result.unmapped} == {
-        "aws_cloudwatch_dashboard",
-        "aws_lambda_permission",
-    }
+    assert result.coverage.total == 24
+    assert result.coverage.supported == 23
+    assert result.coverage.generic == 1
+    assert {entry.type for entry in result.unmapped} == {"aws_cloudwatch_dashboard"}
     components = {component.address: component for component in result.components}
     assert components["aws_lambda_function.orders"].parent_address == "aws_subnet.private_a"
     assert components["aws_db_instance.orders"].parent_address == "aws_db_subnet_group.orders"
