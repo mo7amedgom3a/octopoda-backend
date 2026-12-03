@@ -617,6 +617,79 @@ async def test_eventbridge_rule_triggers_lambda(catalog_rules: dict[str, KindRul
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
+async def test_cloudfront_serves_an_s3_origin(catalog_rules: dict[str, KindRule], tmp_path) -> None:
+    distribution_id = uuid.uuid5(NAMESPACE, "distribution")
+    bucket_id = uuid.uuid5(NAMESPACE, "bucket")
+
+    def component(subject, handle, kind, overrides):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": None,
+                "ownedById": None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    components = [
+        component(distribution_id, "assets-cdn", "aws_cloudfront_distribution", {"comment": "assets"}),
+        component(bucket_id, "assets", "aws_s3_bucket", {"bucket": "octopoda-assets"}),
+    ]
+    connections = [
+        RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(distribution_id),
+                "toId": str(bucket_id),
+                "intent": "routes_to",
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        )
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    text = "\n".join(module.files.values())
+    assert 'resource "aws_cloudfront_origin_access_control"' in text
+    assert 'resource "aws_s3_bucket_policy"' in text
+    assert "bucket_regional_domain_name" in text
+    assert "cloudfront_default_certificate" in text
+    assert not [d for d in module.diagnostics if d.code == exporter_module.UNCOMPILED]
+    result = await validate_module(module.files, workdir=tmp_path / "cloudfront")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:

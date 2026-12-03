@@ -11,6 +11,12 @@
       "file": "aws_apigatewayv2_api.attributes.json",
       "sha256": "0dcaedbb21eba0090e1ae9bade17eb823a32247641e59c4e50727ca7c090fe48"
     },
+    "aws_cloudfront_distribution": {
+      "role": "primary",
+      "providerSchemaVersion": 1,
+      "file": "aws_cloudfront_distribution.attributes.json",
+      "sha256": "5cfb8dc50542bf68d1089b5c3586269dd54e6d28000001cc2179c127f66aff4e"
+    },
     "aws_cloudwatch_event_bus": {
       "role": "primary",
       "providerSchemaVersion": 0,

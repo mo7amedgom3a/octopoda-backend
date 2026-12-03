@@ -33,6 +33,7 @@ KIND_ALIASES: dict[str, str] = {
     "aws_lb_target_group": "target-group",
     "aws_lambda_function": "lambda",
     "aws_apigatewayv2_api": "http-api",
+    "aws_cloudfront_distribution": "cloudfront",
     "aws_iam_role": "iam-role",
     "aws_cloudwatch_log_group": "log-group",
     "aws_db_instance": "rds",

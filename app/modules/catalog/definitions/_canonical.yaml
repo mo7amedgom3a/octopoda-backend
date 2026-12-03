@@ -49,6 +49,11 @@ canonicalKinds:
     name: HTTP API
     description: Managed HTTP endpoint that routes requests to compute.
     iconKey: aws/service/networking-content-delivery/amazon-api-gateway
+  - id: cdn_distribution
+    category: networking
+    name: CDN distribution
+    description: Cached edge distribution in front of storage or a load balancer.
+    iconKey: aws/service/networking-content-delivery/amazon-cloudfront
   - id: load_balancer_listener
     category: networking
     name: Load balancer listener

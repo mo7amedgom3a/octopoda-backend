@@ -1,0 +1,46 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_cloudfront_distribution
+  provider: aws
+  service: cloudfront
+  canonicalKind: cdn_distribution
+  displayName: CloudFront distribution
+  description: Edge distribution. Origins and cache behaviour are compiled from edges.
+  icon: aws/service/networking-content-delivery/amazon-cloudfront
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 76}
+  fieldOrder: [comment, enabled, is_ipv6_enabled, price_class, default_root_object]
+  fields:
+    comment: {label: Comment}
+    enabled: {label: Enabled}
+    is_ipv6_enabled: {label: IPv6}
+    price_class: {label: Price class, widget: select}
+    default_root_object: {label: Default root object, placeholder: "index.html"}
+
+schema:
+  defaults: {enabled: true, is_ipv6_enabled: true, price_class: PriceClass_100}
+  enums: {price_class: [PriceClass_100, PriceClass_200, PriceClass_All]}
+
+connections:
+  outbound:
+    - to: aws_s3_bucket
+      intents: [routes_to]
+      compiles: [cdn_origin]
+    - to: aws_lb
+      intents: [routes_to]
+      compiles: [cdn_origin]
+
+terraform:
+  resource: aws_cloudfront_distribution
+  importFrom: [aws_cloudfront_distribution]
+
+replaceOn: []

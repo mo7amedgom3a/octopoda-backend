@@ -67,6 +67,7 @@ _COMPILED = frozenset(
         "sns_subscription",
         "dynamodb_stream",
         "event_target",
+        "cdn_origin",
     }
 )
 
@@ -351,6 +352,10 @@ def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it r
     if component.kind == "aws_cloudwatch_event_rule":
         config.setdefault("name", component.handle)
         config.setdefault("event_pattern", '{"source": ["octopoda"]}')
+    if component.kind == "aws_cloudfront_distribution":
+        config.setdefault("enabled", True)
+        config.setdefault("is_ipv6_enabled", True)
+        config.setdefault("price_class", "PriceClass_100")
     _apply_parent(component, components, rule, properties, config, rendered)
     _apply_companions(component, components, properties, config, rendered)
     if component.kind == "aws_lambda_function" and _role_of(component, components) is None:
@@ -506,6 +511,9 @@ def _apply_edges(  # noqa: PLR0917, PLR0912, PLR0915 - one branch per compile ki
             applied = True
         if "event_target" in compiles:
             _compile_event_target(component, target, rendered)
+            applied = True
+        if "cdn_origin" in compiles:
+            _compile_cdn_origin(component, target, config, rendered)
             applied = True
         if "iam_statement" in compiles:
             role = _role_of(component, components)
@@ -926,6 +934,83 @@ def _event_queue_policy(rule: _Component, queue: _Component) -> str:
         '    Effect    = "Allow"\n'
         '    Principal = { Service = "events.amazonaws.com" }\n'
         f"    Resource  = {queue.address}.arn\n"
+        "  }]\n"
+        '  Version = "2012-10-17"\n'
+        "})"
+    )
+
+
+def _compile_cdn_origin(
+    source: _Component, target: _Component, config: dict[str, Any], rendered: _Rendered
+) -> None:
+    """CloudFront origin for an S3 bucket (OAC + bucket policy) or an ALB."""
+    origin: dict[str, Any] = {"origin_id": target.handle}
+    if target.kind == "aws_s3_bucket":
+        oac = f"{_slug(source.handle)}-{_slug(target.handle)}-oac"
+        rendered.extras.append(
+            _Extra(
+                "aws_cloudfront_origin_access_control",
+                oac,
+                Body()
+                .attribute("name", oac)
+                .attribute("origin_access_control_origin_type", "s3")
+                .attribute("signing_behavior", "always")
+                .attribute("signing_protocol", "sigv4"),
+            )
+        )
+        origin["domain_name"] = Raw(f"{target.address}.bucket_regional_domain_name")
+        origin["origin_access_control_id"] = Raw(f"aws_cloudfront_origin_access_control.{oac}.id")
+        rendered.extras.append(
+            _Extra(
+                "aws_s3_bucket_policy",
+                f"{_slug(source.handle)}-{_slug(target.handle)}-policy",
+                Body()
+                .attribute("bucket", Raw(f"{target.address}.id"))
+                .attribute("policy", Raw(_cloudfront_bucket_policy(source, target))),
+            )
+        )
+    else:
+        origin["domain_name"] = Raw(f"{target.address}.dns_name")
+        origin["custom_origin_config"] = [
+            {
+                "http_port": 80,
+                "https_port": 443,
+                "origin_protocol_policy": "https-only",
+                "origin_ssl_protocols": ["TLSv1.2"],
+            }
+        ]
+    origins = config.setdefault("origin", [])
+    if isinstance(origins, list):
+        origins.append(origin)
+    config.setdefault(
+        "default_cache_behavior",
+        [
+            {
+                "target_origin_id": target.handle,
+                "viewer_protocol_policy": "redirect-to-https",
+                "allowed_methods": ["GET", "HEAD", "OPTIONS"],
+                "cached_methods": ["GET", "HEAD"],
+                "forwarded_values": [{"query_string": False, "cookies": [{"forward": "none"}]}],
+                "min_ttl": 0,
+                "default_ttl": 3600,
+                "max_ttl": 86400,
+                "compress": True,
+            }
+        ],
+    )
+    config.setdefault("restrictions", [{"geo_restriction": [{"restriction_type": "none"}]}])
+    config.setdefault("viewer_certificate", [{"cloudfront_default_certificate": True}])
+
+
+def _cloudfront_bucket_policy(distribution: _Component, bucket: _Component) -> str:
+    return (
+        "jsonencode({\n"
+        "  Statement = [{\n"
+        '    Action    = "s3:GetObject"\n'
+        f'    Condition = {{ StringEquals = {{ "AWS:SourceArn" = {distribution.address}.arn }} }}\n'
+        '    Effect    = "Allow"\n'
+        '    Principal = { Service = "cloudfront.amazonaws.com" }\n'
+        f'    Resource  = "${{{bucket.address}.arn}}/*"\n'
         "  }]\n"
         '  Version = "2012-10-17"\n'
         "})"
