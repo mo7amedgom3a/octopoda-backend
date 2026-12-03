@@ -215,7 +215,7 @@ def test_import_reports_coverage_and_is_degraded_by_generic_types(
 
     adapter = _adapter(_health(client, tenant), "terraform-import")
     assert adapter["status"] == "degraded"
-    assert adapter["coverage"] == {"supported": 23, "generic": 2, "total": 25}
+    assert adapter["coverage"] == {"supported": 23, "generic": 1, "total": 24}
     assert any("generic" in reason for reason in adapter["reasons"])
     assert adapter["lastAttempt"]["status"] == "succeeded"
 

@@ -321,13 +321,13 @@ def test_sync_scans_plans_and_imports_a_proposal(client: TestClient) -> None:
     report = body["report"]
     assert report["repository"]["fullName"] == REPO and len(body["commitSha"]) == 40
     assert report["plan"]["summary"] == {"add": 25, "change": 0, "destroy": 0}
-    assert report["import"]["coverage"] == {"supported": 23, "generic": 2, "total": 25}
+    assert report["import"]["coverage"] == {"supported": 23, "generic": 1, "total": 24}
     assert report["import"]["proposalId"].startswith("prp_")
     assert report["findings"]["summary"]["high"] == 1
     assert len(report["diff"]["added"]) > 10 and report["diff"]["removed"] == []
     assert "cost" in report, report.get("notes")
     assert report["cost"]["proposedCents"] >= report["cost"]["currentCents"]
-    assert body["verdict"] == "warn"  # a high finding and two generic types
+    assert body["verdict"] == "warn"  # a high finding and a generic type
 
     # The sandbox got the repo files, not the override; the plan runs after the scanners.
     plan = SANDBOX.seen[-1]
@@ -341,7 +341,7 @@ def test_sync_scans_plans_and_imports_a_proposal(client: TestClient) -> None:
     comment = client.get(
         f"/v1/orgs/{tenant['org']['slug']}/git/syncs/{sync_id}/comment", headers=tenant["headers"]
     ).json()["markdown"]
-    assert "Octopoda" in comment and "23/25 mapped" in comment and "CKV_AWS_145" in comment
+    assert "Octopoda" in comment and "23/24 mapped" in comment and "CKV_AWS_145" in comment
     assert report["import"]["proposalId"] in comment
     assert "000000000000" not in comment
 

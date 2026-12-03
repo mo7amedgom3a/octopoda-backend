@@ -1,7 +1,6 @@
 architecture orders-infra
 
 log-group aws-lambda-orders name=/aws/lambda/orders retention_in_days=14
-generic lambda-permission-orders action=lambda:InvokeFunction function_name=orders principal=elasticloadbalancing.amazonaws.com statement_id=AllowALB
 s3 orders-invoices-demo bucket=orders-invoices-demo force_destroy
 iam-role orders-lambda-role of orders assume_role_policy="{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}" name=orders-lambda-role
 generic orders-ops dashboard_body="{\"widgets\":[{\"height\":6,\"properties\":{\"metrics\":[[\"AWS/SQS\",\"ApproximateNumberOfMessagesVisible\",\"QueueName\",\"orders-queue\"]],\"region\":\"me-central-1\",\"title\":\"Orders queue depth\"},\"type\":\"metric\",\"width\":12}]}" dashboard_name=orders-ops

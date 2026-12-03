@@ -1054,7 +1054,7 @@ async def test_unrenderable_kinds_become_warnings(catalog_rules: dict[str, KindR
     module = await _render(catalog_rules)
 
     codes = [diagnostic.code for diagnostic in module.diagnostics]
-    assert codes.count(exporter_module.UNRENDERABLE) == 2
+    assert codes.count(exporter_module.UNRENDERABLE) == 1
     assert all(diagnostic.level == "warning" for diagnostic in module.diagnostics)
 
 
