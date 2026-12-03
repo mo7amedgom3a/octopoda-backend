@@ -84,6 +84,11 @@ canonicalKinds:
     name: Message queue
     description: Durable queue with at-least-once delivery.
     iconKey: aws/resource/amazon-simple-queue-service/queue
+  - id: notification_topic
+    category: integration
+    name: Notification topic
+    description: Publish/subscribe fan-out topic.
+    iconKey: aws/service/application-integration/amazon-simple-notification-service
   - id: relational_database
     category: database
     name: Relational database

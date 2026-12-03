@@ -1,0 +1,11 @@
+{
+  "typeKey": "aws_sns_topic",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "fifo_topic": false
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

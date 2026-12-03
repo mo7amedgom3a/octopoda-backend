@@ -37,6 +37,7 @@ KIND_ALIASES: dict[str, str] = {
     "aws_db_subnet_group": "db-subnet-group",
     "aws_s3_bucket": "s3",
     "aws_sqs_queue": "sqs",
+    "aws_sns_topic": "sns",
     "generic": "generic",
 }
 

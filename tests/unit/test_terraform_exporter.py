@@ -125,6 +125,50 @@ async def test_render_emits_one_file_per_kind(catalog_rules: dict[str, KindRule]
     assert module.components == 23
 
 
+async def test_sns_topic_renders_and_validates(
+    catalog_rules: dict[str, KindRule], tmp_path
+) -> None:
+    subject = uuid.uuid5(NAMESPACE, "aws_sns_topic.orders-events")
+    document = {
+        "handle": "orders-events",
+        "name": "orders-events",
+        "kind": "aws_sns_topic",
+        "canonicalKind": "notification_topic",
+        "parentId": None,
+        "ownedById": None,
+        "overrides": {"name": "orders-events", "fifo_topic": False},
+        "tags": {},
+        "ownership": None,
+        "sourceRefs": [],
+        "extensions": {},
+        "lifecycle": "active",
+    }
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=[RevisionDocument(uuid.uuid4(), subject, "component", document)],
+        connections=[],
+    )
+    exporter = TerraformExporter(
+        FakeSnapshots(snapshot), FakeKinds({"aws_sns_topic": catalog_rules["aws_sns_topic"]})
+    )
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    text = module.files["sns_topic.tf"]
+    assert 'resource "aws_sns_topic" "orders-events"' in text
+    assert 'name       = "orders-events"' in text
+    result = await validate_module(module.files, workdir=tmp_path / "sns")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:

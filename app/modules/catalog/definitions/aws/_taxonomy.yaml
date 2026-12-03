@@ -71,6 +71,7 @@ services:
   - {slug: lambda, name: AWS Lambda, category: compute, iconKey: aws/service/compute/aws-lambda}
   - {slug: s3, name: Amazon Simple Storage Service, category: storage, iconKey: aws/service/storage/amazon-simple-storage-service}
   - {slug: sqs, name: Amazon Simple Queue Service, category: application-integration, iconKey: aws/service/application-integration/amazon-simple-queue-service}
+  - {slug: sns, name: Amazon Simple Notification Service, category: application-integration, iconKey: aws/service/application-integration/amazon-simple-notification-service}
   - {slug: rds, name: Amazon RDS, category: databases, iconKey: aws/service/databases/amazon-rds}
   - {slug: elb, name: Elastic Load Balancing, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/elastic-load-balancing}
   - {slug: iam, name: AWS Identity and Access Management, category: security-identity, iconKey: aws/service/security-identity/aws-identity-and-access-management}

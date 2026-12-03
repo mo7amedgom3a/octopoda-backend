@@ -26,6 +26,8 @@ kinds:
     role: primary
   - typeKey: aws_sqs_queue
     role: primary
+  - typeKey: aws_sns_topic
+    role: primary
   - typeKey: aws_db_instance
     role: primary
 

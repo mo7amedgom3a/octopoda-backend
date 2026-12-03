@@ -1,0 +1,36 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_sns_topic
+  provider: aws
+  service: sns
+  canonicalKind: notification_topic
+  displayName: SNS topic
+  description: Publish/subscribe topic. Subscriptions are compiled from topic edges.
+  icon: aws/service/application-integration/amazon-simple-notification-service
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [name, fifo_topic, display_name, content_based_deduplication, kms_master_key_id]
+  fields:
+    name: {label: Name, placeholder: "orders-events"}
+    fifo_topic: {label: FIFO}
+    display_name: {label: Display name}
+    content_based_deduplication: {label: Content-based deduplication}
+    kms_master_key_id: {label: KMS key}
+
+schema:
+  defaults: {fifo_topic: false}
+
+terraform:
+  resource: aws_sns_topic
+  importFrom: [aws_sns_topic]
+
+replaceOn: [name, fifo_topic]

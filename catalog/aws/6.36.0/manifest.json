@@ -95,6 +95,12 @@
       "file": "aws_security_group_rule.attributes.json",
       "sha256": "7b0f1b3661ff2c41a68bce8a136a76f57986643898f02c60c7c289c4d05d75da"
     },
+    "aws_sns_topic": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_sns_topic.attributes.json",
+      "sha256": "84a22a808c0bb2a73afd39dbe2a17143a926bfb068d2111ccad9441d945825b9"
+    },
     "aws_sqs_queue": {
       "role": "primary",
       "providerSchemaVersion": 0,
