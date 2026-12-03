@@ -1,0 +1,60 @@
+architecture dar-al-oud
+
+# ---------------------------------------------------------------------------
+# Network: private Lambda + Aurora, public NAT for outbound AWS API calls.
+# ---------------------------------------------------------------------------
+eip dar-eip domain=vpc
+
+vpc dar-vpc cidr_block=10.50.0.0/16
+  igw dar-igw
+  route-table dar-public-rt
+    route dar-default destination_cidr_block=0.0.0.0/0
+    route-association dar-public-assoc
+  route-table dar-private-rt
+    route dar-private-default destination_cidr_block=0.0.0.0/0
+
+  subnet dar-public-a availability_zone=me-central-1a cidr_block=10.50.0.0/24 tier=public
+    nat dar-nat allocation_id=dar-eip connectivity_type=public
+  subnet dar-private-a availability_zone=me-central-1a cidr_block=10.50.10.0/24 tier=private
+    db-subnet-group dar-db-subnets name=dar-db-subnets
+      aurora db-host backup_retention_period=7 cluster_identifier=dar-al-oud database_name=store deletion_protection=true engine=aurora-mysql engine_version=8.0.mysql_aurora.3.08.0 final_snapshot_identifier=dar-al-oud-final kms_key_id=dar-key manage_master_user_password=true master_username=store port=3306 serverlessv2_scaling_configuration=[{"min_capacity":0.5,"max_capacity":4}] skip_final_snapshot=false storage_encrypted=true
+        aurora-instance dar-aurora-1 cluster_identifier=db-host engine=aurora-mysql identifier=dar-aurora-1 instance_class=db.serverless publicly_accessible=false
+    lambda dar-backend environment=[{"variables":{"DB_NAME":"store","DB_USER":"store","IMAGE_BASE_URL":"https://dar-al-oud-images.s3.amazonaws.com"}}] function_name=dar-al-oud-backend handler=app.handler memory_size=512 runtime=python3.13 timeout=30
+  subnet dar-private-b availability_zone=me-central-1b cidr_block=10.50.11.0/24 tier=private
+
+  sg dar-db-sg of db-host description="Aurora MySQL from the store Lambda" name=dar-db
+    sg-rule dar-db-mysql cidr_blocks=["10.50.0.0/16"] description="MySQL from the store Lambda" from_port=3306 protocol=tcp to_port=3306 type=ingress
+  sg dar-lambda-sg description="Store Lambda: outbound only" name=dar-lambda
+
+# ---------------------------------------------------------------------------
+# Public product images: an S3 website bucket with public GetObject.
+# ---------------------------------------------------------------------------
+s3 dar-images bucket=dar-al-oud-images force_destroy=true
+  s3-public-access dar-images-public-access block_public_acls=true block_public_policy=false ignore_public_acls=true restrict_public_buckets=false
+  s3-policy dar-images-policy policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::dar-al-oud-images/*\"}]}"
+
+# ---------------------------------------------------------------------------
+# Backend: Lambda behind HTTP API, with the Flask app wrapped for Lambda.
+# ---------------------------------------------------------------------------
+http-api dar-api name=dar-al-oud-api
+
+iam-role dar-backend-role of dar-backend assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=dar-al-oud-backend-role
+
+log-group dar-backend-logs of dar-backend name=/aws/lambda/dar-al-oud-backend retention_in_days=30
+
+kms dar-key description="Dar Al-Oud data key" enable_key_rotation=true
+  kms-alias dar-key-alias name=alias/dar-al-oud
+
+secret dar-db-secret description="Store database credentials and Flask secret key" kms_key_id=dar-key name=dar-al-oud/store
+
+# ---------------------------------------------------------------------------
+# Wiring.
+# ---------------------------------------------------------------------------
+dar-default -> dar-igw : routes_to
+dar-public-assoc -> dar-public-a : routes_to
+dar-private-default -> dar-nat : routes_to
+dar-db-subnets -> dar-private-b : egress_to
+
+dar-backend -> dar-lambda-sg : secured_by
+dar-backend -> db-host : reads_writes
+dar-api -> dar-backend : routes_to

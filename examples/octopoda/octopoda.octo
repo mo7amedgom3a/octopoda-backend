@@ -1,0 +1,123 @@
+architecture octopoda
+
+# ---------------------------------------------------------------------------
+# Network: public edge for NAT, private subnets for RDS and the EC2 sandbox.
+# ---------------------------------------------------------------------------
+eip octopoda-eip domain=vpc
+
+vpc octopoda-vpc cidr_block=10.40.0.0/16
+  igw octopoda-igw
+
+  route-table octopoda-public-rt
+    route octopoda-default destination_cidr_block=0.0.0.0/0
+    route-association octopoda-public-assoc
+  route-table octopoda-private-rt
+    route octopoda-private-default destination_cidr_block=0.0.0.0/0
+
+  subnet octopoda-public-a availability_zone=us-east-1a cidr_block=10.40.0.0/24 tier=public
+    nat octopoda-nat allocation_id=octopoda-eip connectivity_type=public
+  subnet octopoda-private-a availability_zone=us-east-1a cidr_block=10.40.10.0/24 tier=private
+    db-subnet-group octopoda-db-subnets of octopoda-db name=octopoda-db-subnets
+      rds octopoda-db allocated_storage=100 backup_retention_period=7 db_subnet_group_name=octopoda-db-subnets deletion_protection=true engine=postgres engine_version="16.4" identifier=octopoda-db instance_class=db.t3.medium manage_master_user_password=true multi_az=true parameter_group_name=octopoda-db-params skip_final_snapshot=false storage_encrypted=true username=octopoda
+    lambda octopoda-api-fn function_name=octopoda-api handler=app.api memory_size=512 runtime=python3.13 timeout=30
+    lambda octopoda-worker function_name=octopoda-worker handler=app.worker memory_size=512 runtime=python3.13 timeout=60
+    lambda octopoda-tools function_name=octopoda-tools handler=app.tools memory_size=512 runtime=python3.13 timeout=30
+  subnet octopoda-private-b availability_zone=us-east-1b cidr_block=10.40.11.0/24 tier=private
+    ec2 octopoda-sandbox ami=ami-0c55b159cbfafe1f0 associate_public_ip_address=false instance_type=t3.medium
+
+  sg octopoda-db-sg of octopoda-db description="Postgres from the platform" name=octopoda-db
+    sg-rule octopoda-db-postgres cidr_blocks=["10.40.0.0/16"] description="Postgres from the platform" from_port=5432 protocol=tcp to_port=5432 type=ingress
+  sg octopoda-sandbox-sg description="Sandbox runner: no inbound, egress through NAT" name=octopoda-sandbox
+
+db-parameter-group octopoda-db-params family=postgres16 name=octopoda-postgres16 parameter=[{"name":"log_statement","value":"all"}]
+
+# ---------------------------------------------------------------------------
+# Storage: RDS for the OAG/versions, S3 for artifacts, S3 Vectors for retrieval.
+# ---------------------------------------------------------------------------
+s3 octopoda-artifacts bucket=octopoda-artifacts-prod force_destroy=false
+s3 octopoda-docs-bucket bucket=octopoda-docs-prod force_destroy=false
+
+vector-bucket octopoda-vectors vector_bucket_name=octopoda-vectors
+  vector-index octopoda-vectors-index data_type=float32 dimension=1024 distance_metric=cosine index_name=octopoda-vectors
+
+kms octopoda-key description="Octopoda data key" enable_key_rotation=true
+  kms-alias octopoda-key-alias name=alias/octopoda
+
+secret octopoda-secret description="Platform integration credentials" kms_key_id=octopoda-key name=octopoda/credentials
+
+# ---------------------------------------------------------------------------
+# Control plane and agent tools: Lambda functions.
+# ---------------------------------------------------------------------------
+http-api octopoda-api name=octopoda-api
+
+iam-role octopoda-api-role of octopoda-api-fn assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-api-role
+iam-role octopoda-worker-role of octopoda-worker assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-worker-role
+iam-role octopoda-tools-role of octopoda-tools assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-tools-role
+
+sqs octopoda-run-queue name=octopoda-run-queue visibility_timeout_seconds=60
+event-bus octopoda-events name=octopoda-events
+  event-rule octopoda-run-requested event_pattern="{\"source\":[\"octopoda\"],\"detail-type\":[\"RunRequested\"]}" name=octopoda-run-requested
+
+log-group octopoda-api-logs of octopoda-api-fn name=/aws/lambda/octopoda-api retention_in_days=30
+log-group octopoda-worker-logs of octopoda-worker name=/aws/lambda/octopoda-worker retention_in_days=30
+log-group octopoda-tools-logs of octopoda-tools name=/aws/lambda/octopoda-tools retention_in_days=30
+
+ecr octopoda-agent-image name=octopoda/agent
+
+# ---------------------------------------------------------------------------
+# AgentCore: agentic hosting, gateway, memory, browser and code interpreter.
+# ---------------------------------------------------------------------------
+agentcore octopoda-agentcore
+  agentcore-runtime octopoda-runtime agent_runtime_name=octopoda_runtime description="Octopoda agents"
+    agentcore-endpoint octopoda-runtime-endpoint name=prod
+  agentcore-gateway octopoda-gateway authorizer_type=AWS_IAM name=octopoda-gateway protocol_type=MCP
+    agentcore-target octopoda-tools-target name=octopoda-tools
+  agentcore-memory octopoda-memory event_expiry_duration=30 name=octopoda_memory
+  agentcore-code octopoda-code name=octopoda_code
+  agentcore-browser octopoda-browser name=octopoda_browser
+
+iam-role octopoda-runtime-role of octopoda-runtime assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-runtime-role
+iam-role octopoda-gateway-role of octopoda-gateway assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-gateway-role
+
+# ---------------------------------------------------------------------------
+# Bedrock: agents, guardrails, retrieval and model routing.
+# ---------------------------------------------------------------------------
+bedrock octopoda-bedrock
+  bedrock-guardrail octopoda-guardrail blocked_input_messaging="I can't help with that request." blocked_outputs_messaging="I can't share that response." name=octopoda-guardrail
+    bedrock-guardrail-version octopoda-guardrail-v1 description="Production guardrail"
+  bedrock-kb octopoda-kb knowledge_base_configuration=[{"type":"VECTOR","vector_knowledge_base_configuration":[{"embedding_model_arn":"arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0"}]}] name=octopoda-kb
+    bedrock-datasource octopoda-docs name=octopoda-docs
+  bedrock-model octopoda-sonnet model_source=[{"copy_from":"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0"}] name=octopoda-sonnet
+
+iam-role octopoda-kb-role of octopoda-kb assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-kb-role
+
+# ---------------------------------------------------------------------------
+# Wiring.
+# ---------------------------------------------------------------------------
+octopoda-default -> octopoda-igw : routes_to
+octopoda-public-assoc -> octopoda-public-a : routes_to
+octopoda-private-default -> octopoda-nat : routes_to
+octopoda-db-subnets -> octopoda-private-b : egress_to
+
+octopoda-api -> octopoda-api-fn : routes_to
+octopoda-api-fn -> octopoda-db-sg : secured_by
+octopoda-api-fn -> octopoda-db : reads_writes
+octopoda-api-fn -> octopoda-artifacts : reads_writes
+octopoda-api-fn -> octopoda-run-queue : publishes_to
+octopoda-api-fn -> octopoda-events : publishes_to
+
+octopoda-run-queue -> octopoda-worker : triggers
+octopoda-run-requested -> octopoda-worker : triggers
+octopoda-worker -> octopoda-db-sg : secured_by
+octopoda-worker -> octopoda-db : reads_writes
+octopoda-worker -> octopoda-artifacts : writes_to
+
+octopoda-sandbox -> octopoda-sandbox-sg : secured_by
+
+octopoda-runtime -> octopoda-agent-image : reads_from
+octopoda-tools-target -> octopoda-tools : invokes
+octopoda-tools -> octopoda-db-sg : secured_by
+octopoda-tools -> octopoda-db : reads_writes
+octopoda-tools -> octopoda-artifacts : reads_writes
+octopoda-kb -> octopoda-vectors-index : reads_writes
+octopoda-docs -> octopoda-docs-bucket : reads_from

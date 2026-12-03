@@ -1,0 +1,15 @@
+{
+  "typeKey": "aws_rds_cluster_instance",
+  "sourceVersion": "6.36.0",
+  "defaults": {},
+  "enums": {
+    "performance_insights_retention_period": [
+      "7",
+      "731",
+      "31"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

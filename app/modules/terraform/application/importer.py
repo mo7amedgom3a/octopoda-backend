@@ -43,11 +43,16 @@ _SUPPORT_TYPES: dict[str, tuple[str, ...]] = {
     "aws_s3_bucket_policy": ("aws_s3_bucket",),
     "aws_s3_bucket_versioning": ("aws_s3_bucket",),
     "aws_s3_bucket_server_side_encryption_configuration": ("aws_s3_bucket",),
-    "aws_s3_bucket_public_access_block": ("aws_s3_bucket",),
     "aws_acm_certificate_validation": ("aws_acm_certificate",),
     "aws_bedrockagent_agent_knowledge_base_association": ("aws_bedrockagent_agent",),
     "aws_iam_role_policy": ("aws_iam_role",),
     "aws_iam_role_policy_attachment": ("aws_iam_role",),
+}
+
+#: Glue types that are also catalog kinds: they are glue only when they reference this kind
+#: (the exporter's CloudFront OAC bucket policy); otherwise they import as their own component.
+_GLUE_ONLY_WHEN_REFERENCING: dict[str, str] = {
+    "aws_s3_bucket_policy": "aws_cloudfront_distribution",
 }
 
 #: When several intents are allowed for a pair, prefer the most specific flow.
@@ -468,9 +473,17 @@ def _fold_support(
     integration → Lambda, SNS subscription → queue, EventBridge target → Lambda). Its Terraform
     address is preserved on the owner's ``sourceRefs``.
     """
-    support = {
-        component.address: component for component in components if component.type_key in _SUPPORT_TYPES
-    }
+    kinds_of = {component.address: component.type_key for component in components}
+
+    def is_glue(component: MappedComponent) -> bool:
+        if component.type_key not in _SUPPORT_TYPES:
+            return False
+        marker = _GLUE_ONLY_WHEN_REFERENCING.get(component.type_key)
+        return marker is None or any(
+            kinds_of.get(target) == marker for target in references.get(component.address, set())
+        )
+
+    support = {component.address: component for component in components if is_glue(component)}
     if not support:
         return components, unmapped
     by_address = {component.address: component for component in components}

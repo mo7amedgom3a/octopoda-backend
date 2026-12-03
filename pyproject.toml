@@ -114,6 +114,7 @@ modules = [
     "app.modules.ui_schema",
     "app.modules.audit",
     "app.modules.execution",
+    "app.modules.insights",
 ]
 ignore_imports = [
     "app.modules.*.adapters.** -> app.modules.*.ports.inbound",
@@ -148,6 +149,7 @@ containers = [
     "app.modules.ui_schema",
     "app.modules.audit",
     "app.modules.execution",
+    "app.modules.insights",
 ]
 layers = [
     "module",

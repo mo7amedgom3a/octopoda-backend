@@ -1,0 +1,31 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_s3_bucket_website_configuration
+  provider: aws
+  service: s3
+  canonicalKind: object_storage
+  displayName: S3 static website
+  description: Serves a bucket as a static website (index and error documents). Nest it under its bucket.
+  icon: aws/resource/amazon-simple-storage-service/bucket
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_s3_bucket, via: bucket, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+  fieldOrder: [index_document, error_document]
+  fields:
+    index_document: {label: Index document}
+    error_document: {label: Error document}
+
+terraform:
+  resource: aws_s3_bucket_website_configuration
+  importFrom: [aws_s3_bucket_website_configuration]
+
+replaceOn: [bucket]

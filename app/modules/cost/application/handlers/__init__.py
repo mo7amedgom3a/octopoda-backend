@@ -6,6 +6,7 @@ map is reported as *unpriced*, never silently counted as $0.
 
 from app.modules.cost.application import kinds
 from app.modules.cost.application.handlers.base import Handler
+from app.modules.cost.application.handlers.aurora import price_aurora_cluster, price_aurora_instance
 from app.modules.cost.application.handlers.compute import price_ebs_volume, price_instance
 from app.modules.cost.application.handlers.database import price_db_instance
 from app.modules.cost.application.handlers.network import (
@@ -14,6 +15,11 @@ from app.modules.cost.application.handlers.network import (
     price_vpc_endpoint,
 )
 from app.modules.cost.application.handlers.new_services import (
+    price_agentcore_browser,
+    price_agentcore_code,
+    price_agentcore_gateway,
+    price_agentcore_memory,
+    price_agentcore_runtime,
     price_apigateway,
     price_bedrock_agent,
     price_cloudfront,
@@ -23,6 +29,8 @@ from app.modules.cost.application.handlers.new_services import (
     price_eventbridge,
     price_kms,
     price_route53,
+    price_s3vectors_bucket,
+    price_s3vectors_index,
     price_secrets,
     price_sns,
 )
@@ -33,6 +41,8 @@ REGISTRY: dict[str, Handler] = {
     kinds.INSTANCE: price_instance,
     kinds.EBS_VOLUME: price_ebs_volume,
     kinds.DB_INSTANCE: price_db_instance,
+    "aws_rds_cluster": price_aurora_cluster,
+    "aws_rds_cluster_instance": price_aurora_instance,
     kinds.LAMBDA: price_lambda,
     kinds.SQS_QUEUE: price_sqs,
     kinds.S3_BUCKET: price_s3_bucket,
@@ -48,6 +58,13 @@ REGISTRY: dict[str, Handler] = {
     "aws_ecr_repository": price_ecr,
     "aws_ecs_task_definition": price_ecs_task,
     "aws_bedrockagent_agent": price_bedrock_agent,
+    "aws_bedrockagentcore_agent_runtime": price_agentcore_runtime,
+    "aws_bedrockagentcore_browser": price_agentcore_browser,
+    "aws_bedrockagentcore_code_interpreter": price_agentcore_code,
+    "aws_bedrockagentcore_gateway": price_agentcore_gateway,
+    "aws_bedrockagentcore_memory": price_agentcore_memory,
+    "aws_s3vectors_vector_bucket": price_s3vectors_bucket,
+    "aws_s3vectors_index": price_s3vectors_index,
     "aws_kms_key": price_kms,
     "aws_secretsmanager_secret": price_secrets,
 }
@@ -96,10 +113,17 @@ FREE: frozenset[str] = frozenset(
         "aws_acm_certificate_validation",
         "aws_sns_topic_subscription",
         "aws_ecs_cluster",
-        "aws_ecs_task_definition",
         "aws_kms_alias",
-        "aws_bedrock_guardrail_version",        "aws_bedrockagent_agent_alias",
+        "aws_agentcore",
+        "aws_bedrock",
+        "aws_bedrock_guardrail",
+        "aws_bedrock_guardrail_version",
+        "aws_bedrockagent_agent_alias",
+        "aws_bedrockagent_knowledge_base",
+        "aws_bedrockagent_data_source",
+        "aws_bedrock_inference_profile",
         "aws_bedrockagentcore_agent_runtime_endpoint",
+        "aws_bedrockagentcore_gateway_target",
         "aws_bedrockagentcore_memory_strategy",
         "aws_bedrockagentcore_workload_identity",
         "aws_bedrockagentcore_oauth2_credential_provider",

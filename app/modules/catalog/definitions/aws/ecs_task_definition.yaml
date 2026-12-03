@@ -39,6 +39,18 @@ schema:
 companions:
   - {kind: aws_iam_role, handle: "{{handle}}_exec", required: true, hidden: true}
 
+connections:
+  outbound:
+    - to: aws_ecr_repository
+      intents: [reads_from]
+      iam:
+        reads_from:
+          - ecr:GetAuthorizationToken
+          - ecr:BatchCheckLayerAvailability
+          - ecr:GetDownloadUrlForLayer
+          - ecr:BatchGetImage
+      compiles: [iam_statement]
+
 terraform:
   resource: aws_ecs_task_definition
   importFrom: [aws_ecs_task_definition]

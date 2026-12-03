@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
@@ -226,8 +227,14 @@ class FakeBackends:
         proposal_id: UUID | None,
         *,
         scan: bool,
+        run_id: UUID | None = None,
+        on_started: Callable[[], Awaitable[None]] | None = None,
     ) -> JsonDict:
-        self.verifications.append({"proposalId": str(proposal_id) if proposal_id else None, "scan": scan})
+        self.verifications.append(
+            {"proposalId": str(proposal_id) if proposal_id else None, "scan": scan, "runId": run_id}
+        )
+        if on_started is not None:
+            await on_started()
         return dict(self.verify_result)
 
     def backends(self) -> ToolBackends:
@@ -258,6 +265,8 @@ class RecordingEmitter:
     nodes: list[tuple[str, str]] = field(default_factory=list)
     tokens: list[str] = field(default_factory=list)
     tool_calls: list[JsonDict] = field(default_factory=list)
+    #: ``(kind, call id, data)`` in emission order: tool_call → tool_progress → tool_result.
+    events: list[tuple[str, UUID, JsonDict]] = field(default_factory=list)
     cancel: bool = False
 
     async def node(self, name: str, *, agent: str, detail: JsonDict | None = None) -> None:
@@ -267,10 +276,14 @@ class RecordingEmitter:
         self.tokens.append(text)
 
     async def tool_started(self, call_id: UUID, name: str, arguments: JsonDict) -> None:
-        return None
+        self.events.append(("tool_call", call_id, {"tool": name}))
+
+    async def tool_progress(self, call_id: UUID, data: JsonDict) -> None:
+        self.events.append(("tool_progress", call_id, data))
 
     async def tool_finished(self, call_id: UUID, name: str, **record: Any) -> None:
-        self.tool_calls.append({"tool": name, **record})
+        self.events.append(("tool_result", call_id, {"tool": name}))
+        self.tool_calls.append({"tool": name, "id": call_id, **record})
 
     async def cancelled(self) -> bool:
         return self.cancel

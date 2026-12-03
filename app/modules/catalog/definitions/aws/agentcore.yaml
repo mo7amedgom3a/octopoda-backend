@@ -1,0 +1,32 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+# Synthetic container: a logical boundary for the AgentCore services, not a Terraform resource.
+synthetic: true
+role: helper
+
+metadata:
+  name: aws_agentcore
+  provider: aws
+  service: bedrock-agentcore
+  canonicalKind: ai_platform
+  displayName: AgentCore
+  description: Logical grouping for AgentCore runtime, gateway, memory, browser and code interpreter.
+  icon: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  scopeLevel: region
+
+placement:
+  container: true
+  allowedParents: []
+
+ui:
+  shape: container
+  defaultSize: {width: 560, height: 360}
+  color: {background: "#EEF9F6", border: "#01A88D"}
+
+schema:
+  defaults: {}
+
+terraform:
+  resource: aws_agentcore
+  importFrom: []

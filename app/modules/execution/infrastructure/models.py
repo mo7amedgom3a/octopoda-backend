@@ -21,10 +21,12 @@ class WorkspaceRow(IdMixin, TenantMixin, TimestampsMixin, Base):
         index("workspaces", "org_id", "idempotency_key", unique=True),
         index("workspaces", "org_id", "project_id", "created_at"),
         index("workspaces", "org_id", "status"),
+        index("workspaces", "org_id", "architecture_id", "created_at"),
         {"schema": SCHEMA},
     )
 
     project_id: Mapped[UUID] = mapped_column(sa.Uuid())
+    architecture_id: Mapped[UUID | None] = mapped_column(sa.Uuid())
     created_by: Mapped[dict[str, Any]] = mapped_column(JSONB)
     profile: Mapped[Profile] = mapped_column(str_enum(Profile))
     image_key: Mapped[ImageKey] = mapped_column(str_enum(ImageKey))

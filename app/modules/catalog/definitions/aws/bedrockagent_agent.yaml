@@ -11,7 +11,8 @@ metadata:
   scopeLevel: region
 placement:
   container: false
-  allowedParents: []
+  allowedParents:
+    - {kind: aws_bedrock}
 ui:
   shape: node
   defaultSize:
@@ -38,7 +39,11 @@ companions:
   handle: '{{handle}}_role'
   required: true
   hidden: true
-connections: {}
+connections:
+  outbound:
+    - to: aws_bedrock_guardrail_version
+      intents: [secured_by]
+      compiles: [agent_guardrail]
 terraform:
   resource: aws_bedrockagent_agent
   importFrom:

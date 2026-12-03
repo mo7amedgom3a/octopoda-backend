@@ -1,0 +1,37 @@
+# Amazon Bedrock AgentCore consumption pricing (us-east-1, on-demand, x86 runtime v2).
+provider: aws
+serviceCode: AmazonBedrockAgentCore
+sourceUrl: https://aws.amazon.com/bedrock/agentcore/pricing/
+effectiveDate: 2026-12-03
+regions: [us-east-1, us-west-2]
+skus:
+  - code: runtime.vcpu.hours
+    unit: vCPU-Hours
+    rate: 0.1505
+  - code: runtime.gb.hours
+    unit: GB-Hours
+    rate: 0.0199
+  - code: browser.vcpu.hours
+    unit: vCPU-Hours
+    rate: 0.0895
+  - code: browser.gb.hours
+    unit: GB-Hours
+    rate: 0.00945
+  - code: code.vcpu.hours
+    unit: vCPU-Hours
+    rate: 0.0895
+  - code: code.gb.hours
+    unit: GB-Hours
+    rate: 0.00945
+  - code: gateway.invocations
+    unit: Invocations
+    rate: 0.000005
+  - code: memory.storage.gb.month
+    unit: GB-Month
+    rate: 0.1
+  - code: memory.ingest.gb
+    unit: GigaBytes
+    rate: 1.0
+  - code: memory.retrieve.gb
+    unit: GigaBytes
+    rate: 0.2

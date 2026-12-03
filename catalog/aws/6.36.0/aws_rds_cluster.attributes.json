@@ -1,0 +1,931 @@
+{
+  "typeKey": "aws_rds_cluster",
+  "provider": "aws",
+  "role": "primary",
+  "terraformSource": "hashicorp/aws",
+  "sourceVersion": "6.36.0",
+  "providerSchemaVersion": 1,
+  "description": null,
+  "attributes": {
+    "allocated_storage": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "allow_major_version_upgrade": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "apply_immediately": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "arn": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "availability_zones": {
+      "tfType": [
+        "set",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "backtrack_window": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "backup_retention_period": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "ca_certificate_identifier": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "ca_certificate_valid_till": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "cluster_identifier": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "cluster_identifier_prefix": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "cluster_members": {
+      "tfType": [
+        "set",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "cluster_resource_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "cluster_scalability_type": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "copy_tags_to_snapshot": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "database_insights_mode": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "database_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "db_cluster_instance_class": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "db_cluster_parameter_group_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "db_instance_parameter_group_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "db_subnet_group_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "db_system_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "delete_automated_backups": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "deletion_protection": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "domain": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "domain_iam_role_name": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enable_global_write_forwarding": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enable_http_endpoint": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enable_local_write_forwarding": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "enabled_cloudwatch_logs_exports": {
+      "tfType": [
+        "set",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "endpoint": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "engine": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "engine_lifecycle_support": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "engine_mode": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "engine_version": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "engine_version_actual": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "final_snapshot_identifier": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "global_cluster_identifier": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "hosted_zone_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "iam_database_authentication_enabled": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "iam_roles": {
+      "tfType": [
+        "set",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "id": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "iops": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "kms_key_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "manage_master_user_password": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "master_password": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": true,
+      "deprecated": false,
+      "description": null
+    },
+    "master_password_wo": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": true,
+      "deprecated": false,
+      "description": null
+    },
+    "master_password_wo_version": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "master_user_secret": {
+      "tfType": [
+        "list",
+        [
+          "object",
+          {
+            "kms_key_id": "string",
+            "secret_arn": "string",
+            "secret_status": "string"
+          }
+        ]
+      ],
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "master_user_secret_kms_key_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "master_username": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "monitoring_interval": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "monitoring_role_arn": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "network_type": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "performance_insights_enabled": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "performance_insights_kms_key_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "performance_insights_retention_period": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "port": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "preferred_backup_window": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "preferred_maintenance_window": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "reader_endpoint": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "region": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": "Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider…"
+    },
+    "replication_source_identifier": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "skip_final_snapshot": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "snapshot_identifier": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "source_region": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "storage_encrypted": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "storage_type": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags_all": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "upgrade_rollout_order": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "vpc_security_group_ids": {
+      "tfType": [
+        "set",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    }
+  },
+  "blocks": {
+    "restore_to_point_in_time": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "restore_to_time": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "restore_type": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "source_cluster_identifier": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "source_cluster_resource_id": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "use_latest_restorable_time": {
+          "tfType": "bool",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "s3_import": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "bucket_name": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "bucket_prefix": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "ingestion_role": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "source_engine": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "source_engine_version": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "scaling_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "auto_pause": {
+          "tfType": "bool",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "max_capacity": {
+          "tfType": "number",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "min_capacity": {
+          "tfType": "number",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "seconds_before_timeout": {
+          "tfType": "number",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "seconds_until_auto_pause": {
+          "tfType": "number",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "timeout_action": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "serverlessv2_scaling_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "max_capacity": {
+          "tfType": "number",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "min_capacity": {
+          "tfType": "number",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "seconds_until_auto_pause": {
+          "tfType": "number",
+          "required": false,
+          "optional": true,
+          "computed": true,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "timeouts": {
+      "nesting": "single",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "create": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "delete": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "update": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    }
+  },
+  "sourceSha256": "725fae42b25cddd4624e47674c539d918519060dca7990f5b75c60a612999952"
+}

@@ -1,0 +1,32 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+# Synthetic container: a logical boundary for the Bedrock services, not a Terraform resource.
+synthetic: true
+role: helper
+
+metadata:
+  name: aws_bedrock
+  provider: aws
+  service: bedrock
+  canonicalKind: ai_platform
+  displayName: Bedrock
+  description: Logical grouping for Bedrock agents, guardrails, knowledge bases and model routing.
+  icon: aws/service/artificial-intelligence/amazon-bedrock
+  scopeLevel: region
+
+placement:
+  container: true
+  allowedParents: []
+
+ui:
+  shape: container
+  defaultSize: {width: 520, height: 320}
+  color: {background: "#F4F9EC", border: "#7AA116"}
+
+schema:
+  defaults: {}
+
+terraform:
+  resource: aws_bedrock
+  importFrom: []

@@ -197,6 +197,30 @@ class AgentToolCallOut(ApiModel):
         )
 
 
+class AgentTerminalTicketOut(ApiModel):
+    """Same shape as a scan's terminal ticket; the ticket is read-only (``mode: view``)."""
+
+    ticket: str
+    workspace_id: str
+    path: str
+    url: str | None
+    protocol: str
+    expires_at: datetime
+    ttl_seconds: int
+
+    @classmethod
+    def of(cls, data: dict[str, Any]) -> AgentTerminalTicketOut:
+        return cls(
+            ticket=data["ticket"],
+            workspace_id=data["workspaceId"],
+            path=data["path"],
+            url=data["url"],
+            protocol=data["protocol"],
+            expires_at=data["expiresAt"],
+            ttl_seconds=data["ttlSeconds"],
+        )
+
+
 class AgentRunOut(ApiModel):
     id: str
     session_id: str

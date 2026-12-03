@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.core.ids import IdPrefix, encode
+from app.modules.evidence.application.artifacts import TERMINAL_STREAM_MAX_CHARS, terminal_log
 from app.modules.evidence.application.normalizers import checkov
 from app.modules.evidence.application.normalizers.base import MalformedToolOutputError, RunContext
 from app.modules.evidence.application.scan import _CHECKOV_FILTER
@@ -25,6 +26,8 @@ from app.shared.clock import utcnow
 MAX_DIAGNOSTICS = 30
 MAX_FINDINGS = 50
 BLOCKING_SEVERITIES = frozenset({"critical", "high"})
+#: A draft stores nothing: its tool documents become the check's diagnostics and findings.
+DRAFT_DOCUMENT_NOTE = "parsed into the check's result"
 
 
 def verify_commands(
@@ -81,7 +84,7 @@ class DraftVerifier:
             return DraftVerifyOutcome(ok=False, error={"code": "OCTO_EV_422_FILES", "message": str(exc)})
         remote = self._backend in {"execution", "http"}
         iac = "tofu" if remote or shutil.which("tofu") is not None else "terraform"
-        run_id = uuid4()
+        run_id = request.run_id or uuid4()
         plan = ScanPlan(
             run_id=str(run_id),
             workspace_id=encode(IdPrefix.WORKSPACE, run_id),
@@ -102,13 +105,17 @@ class DraftVerifier:
         try:
             result = await self._sandbox.run(plan)
         except Exception as exc:  # noqa: BLE001 - the sandbox being down is data for the agent
+            message = f"{type(exc).__name__}: {exc}"[:300]
             return DraftVerifyOutcome(
                 ok=False,
-                error={"code": "OCTO_EV_503_SANDBOX", "message": f"{type(exc).__name__}: {exc}"[:300]},
+                error={"code": "OCTO_EV_503_SANDBOX", "message": message},
+                log=_log(plan.commands, (), error=message),
             )
         if result.error:
             return DraftVerifyOutcome(
-                ok=False, error={"code": "OCTO_EV_503_SANDBOX", "message": result.error[:300]}
+                ok=False,
+                error={"code": "OCTO_EV_503_SANDBOX", "message": result.error[:300]},
+                log=_log(plan.commands, result.commands, error=result.error),
             )
         steps = tuple(_step(command) for command in result.commands if command.id != "checkov_filter")
         diagnostics = _diagnostics(result.command("validate"), result.command("init"), result.command("fmt"))
@@ -139,9 +146,27 @@ class DraftVerifier:
             )
         passed = all(step["ok"] for step in steps if step["id"] in {"fmt", "init", "validate"})
         blocking = any(item["severity"] in BLOCKING_SEVERITIES for item in findings)
+        notes = {"checkov_filter": f"{len(findings)} finding(s)"} if request.scan else None
         return DraftVerifyOutcome(
-            ok=passed and not blocking, steps=steps, diagnostics=diagnostics, findings=findings
+            ok=passed and not blocking,
+            steps=steps,
+            diagnostics=diagnostics,
+            findings=findings,
+            log=_log(plan.commands, result.commands, notes=notes),
         )
+
+
+def _log(
+    commands: tuple[SandboxCommand, ...],
+    results: Any,
+    *,
+    notes: dict[str, str] | None = None,
+    error: str | None = None,
+) -> str:
+    """The redacted session, its last ``TERMINAL_STREAM_MAX_CHARS`` (the end holds the verdict)."""
+    log = terminal_log(commands, tuple(results), notes=notes, error=error, kept=DRAFT_DOCUMENT_NOTE)
+    text = log.decode("utf-8", "replace")
+    return text[-TERMINAL_STREAM_MAX_CHARS:]
 
 
 _PROVIDER_FAILURES = (

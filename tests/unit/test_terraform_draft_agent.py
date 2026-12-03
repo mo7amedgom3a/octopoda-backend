@@ -126,12 +126,30 @@ def test_build_chat_model_targets_gateway_compat() -> None:
         ACCOUNT_ID="acc123",
         cloudflare_gateway_id="gw",
         cloudflare_api_token=SecretStr("token"),
+        openai_api_key=None,
+        openai_api_base=None,
+        openrouter_api_key=None,
         llm_model="dynamic/route",
     )
     chat = build_chat_model(settings)
     assert chat.openai_api_base == "https://gateway.ai.cloudflare.com/v1/acc123/gw/compat"
     assert chat.model_name == "dynamic/route"
     assert build_chat_model(settings, model="openai/gpt-4.1").model_name == "openai/gpt-4.1"
+
+
+def test_build_chat_model_prefers_openrouter_over_gateway() -> None:
+    settings = Settings(
+        environment="test",
+        _env_file=None,
+        ACCOUNT_ID="acc123",
+        cloudflare_gateway_id="gw",
+        cloudflare_api_token=SecretStr("token"),
+        openrouter_api_key=SecretStr("or-key"),
+    )
+    chat = build_chat_model(settings)
+    assert chat.openai_api_base == "https://openrouter.ai/api/v1"
+    assert chat.model_name == "deepseek/deepseek-v4.1-flash-1017"
+    assert chat.openai_api_key is not None and chat.openai_api_key.get_secret_value() == "or-key"
 
 
 def test_build_chat_model_requires_configuration() -> None:

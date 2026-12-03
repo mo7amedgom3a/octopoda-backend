@@ -422,3 +422,44 @@ def test_the_orders_infra_fixture_maps_through_the_real_catalog(
     assert components["aws_iam_role.lambda"].owner_address == "aws_lambda_function.orders"
     assert components["aws_db_instance.orders"].redacted == ("password",)
     assert {edge.intent for edge in result.edges} >= {"secured_by", "publishes_to"}
+
+
+def test_a_bucket_policy_folds_only_when_it_is_the_cloudfront_glue(
+    catalog_rules: dict[str, KindRule],
+) -> None:
+    """The exporter's OAC policy is glue; a person's own bucket policy is an s3-policy component."""
+    document = factory.plan(
+        [
+            _resource("aws_s3_bucket.site", "aws_s3_bucket", after={"bucket": "site"}),
+            _resource("aws_s3_bucket.assets", "aws_s3_bucket", after={"bucket": "assets"}),
+            _resource("aws_cloudfront_distribution.cdn", "aws_cloudfront_distribution", after={}),
+            _resource("aws_s3_bucket_policy.public", "aws_s3_bucket_policy", after={"policy": "{}"}),
+            _resource("aws_s3_bucket_policy.oac", "aws_s3_bucket_policy", after={"policy": "{}"}),
+            _resource(
+                "aws_s3_bucket_public_access_block.site",
+                "aws_s3_bucket_public_access_block",
+                after={"block_public_policy": False},
+            ),
+        ],
+        expressions={
+            "aws_s3_bucket_policy.public": {"bucket": _refs("aws_s3_bucket.site")},
+            "aws_s3_bucket_policy.oac": {
+                "bucket": _refs("aws_s3_bucket.assets"),
+                "policy": {
+                    "references": ["aws_cloudfront_distribution.cdn.arn", "aws_cloudfront_distribution.cdn"]
+                },
+            },
+            "aws_s3_bucket_public_access_block.site": {"bucket": _refs("aws_s3_bucket.site")},
+        },
+    )
+
+    result = build_import(document, catalog_rules)
+
+    by_address = {component.address: component for component in result.components}
+    assert "aws_s3_bucket_policy.oac" not in by_address
+    assert "aws_s3_bucket_policy.oac" in {
+        ref["address"] for ref in by_address["aws_s3_bucket.assets"].source_refs
+    }
+    assert by_address["aws_s3_bucket_policy.public"].kind == "aws_s3_bucket_policy"
+    assert by_address["aws_s3_bucket_policy.public"].parent_address == "aws_s3_bucket.site"
+    assert by_address["aws_s3_bucket_public_access_block.site"].parent_address == "aws_s3_bucket.site"

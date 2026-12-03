@@ -32,7 +32,7 @@ from app.core.temporal.client import get_temporal_client
 from app.modules.agents.adapters.catalog_adapter import CatalogKindsBackend
 from app.modules.agents.adapters.dsl_adapter import DslToolBackend
 from app.modules.agents.adapters.evidence_adapter import EvidenceToolBackend
-from app.modules.agents.adapters.sandbox_adapter import SandboxVerifyBackend
+from app.modules.agents.adapters.sandbox_adapter import SandboxTerminalAdapter, SandboxVerifyBackend
 from app.modules.agents.adapters.sync_adapter import SyncHealthBackend
 from app.modules.agents.adapters.warehouse_adapter import WarehouseGraphBackend
 from app.modules.agents.application.budget import parse_prices
@@ -61,6 +61,7 @@ from app.modules.agents.mock.runtime import MockRuntime
 from app.modules.agents.ports.inbound import AgentToolsPort
 from app.modules.agents.ports.outbound import AgentRuntime, ToolBackends
 from app.modules.audit.application.services import AuditService
+from app.modules.audit.infrastructure.recent import SqlRecentActivity
 from app.modules.audit.infrastructure.repositories import SqlAuditRepository
 from app.modules.catalog.application.queries import KindQueries
 from app.modules.catalog.infrastructure.repositories import SqlKindRepository
@@ -113,8 +114,10 @@ from app.modules.evidence.infrastructure.repositories import (
 from app.modules.evidence.infrastructure.sandbox.http import HttpSandbox
 from app.modules.evidence.infrastructure.sandbox.local import LocalSandbox
 from app.modules.evidence.infrastructure.sandbox.temporal import TemporalSandbox
+from app.modules.evidence.infrastructure.stats import SqlEvidenceStats
 from app.modules.evidence.ports.inbound import EvidencePort, SourceScanPort
 from app.modules.evidence.ports.outbound import SandboxRunner, VersionGraphSource
+from app.modules.execution.adapters.terraform_adapter import TerraformSourceAdapter
 from app.modules.execution.application.dto import StatusUpdate
 from app.modules.execution.application.policy import ERROR_NOT_FOUND as EXECUTION_NOT_FOUND
 from app.modules.execution.application.sandbox import ScanWorkspaceService
@@ -150,6 +153,14 @@ from app.modules.identity.infrastructure.repositories import (
     SqlTokenRepository,
     SqlUserRepository,
 )
+from app.modules.insights.adapters.audit_adapter import RecentActivityAdapter
+from app.modules.insights.adapters.cost_adapter import PricedRegionsAdapter
+from app.modules.insights.adapters.evidence_adapter import EvidenceStatsAdapter
+from app.modules.insights.adapters.projects_adapter import ProjectsDirectoryAdapter
+from app.modules.insights.adapters.sync_adapter import SyncHealthAdapter
+from app.modules.insights.adapters.versions_adapter import VersionStatsAdapter
+from app.modules.insights.adapters.warehouse_adapter import ProposalStatsAdapter
+from app.modules.insights.application.services import InsightsService
 from app.modules.layout.application.services import LayoutService
 from app.modules.layout.infrastructure.repositories import SqlLayoutRepository
 from app.modules.layout.ports.inbound import LayoutPort
@@ -162,6 +173,7 @@ from app.modules.projects.application.policy import (
 )
 from app.modules.projects.application.services import ProjectsService
 from app.modules.projects.domain.entities import Architecture, Project
+from app.modules.projects.infrastructure.directory import SqlProjectsDirectory
 from app.modules.projects.infrastructure.repositories import (
     SqlArchitectureRepository,
     SqlProjectRepository,
@@ -197,6 +209,7 @@ from app.modules.ui_schema.application.services import ViewService
 from app.modules.versions.adapters.warehouse_adapter import WarehouseReaderAdapter
 from app.modules.versions.application.services import VersionRecorder, VersionsService
 from app.modules.versions.infrastructure.repositories import SqlVersionRepository
+from app.modules.versions.infrastructure.stats import SqlVersionStats
 from app.modules.versions.ports.inbound import (
     VersionSnapshots as VersionsSnapshotPort,
 )
@@ -212,6 +225,7 @@ from app.modules.warehouse.application.services import ChangeSetService
 from app.modules.warehouse.application.validation import ChangeSetValidator
 from app.modules.warehouse.domain.change_set.codes import ERROR_NOT_FOUND as WAREHOUSE_NOT_FOUND
 from app.modules.warehouse.domain.entities import ChangeSet, Proposal
+from app.modules.warehouse.infrastructure.proposal_stats import SqlProposalStats
 from app.modules.warehouse.infrastructure.repositories import (
     SqlChangeSetRepository,
     SqlConflictRepository,
@@ -985,9 +999,18 @@ def get_scan_terminal_ticket_service(settings: AppSettings) -> ScanTerminalTicke
 ScanTerminalTicketServiceDep = Annotated[ScanTerminalTicketService, Depends(get_scan_terminal_ticket_service)]
 
 
+def get_agent_sandbox_terminal(settings: AppSettings) -> SandboxTerminalAdapter:
+    """Read-only tickets for the sandbox of an agent's check (same signer as scan terminals)."""
+    return SandboxTerminalAdapter(get_scan_terminal_ticket_service(settings))
+
+
+AgentSandboxTerminalDep = Annotated[SandboxTerminalAdapter, Depends(get_agent_sandbox_terminal)]
+
+
 def get_workspace_service(
     session: WriteSession,
     settings: AppSettings,
+    audit: AuditServiceDep,
 ) -> WorkspaceService:
     client = get_temporal_client()
     return WorkspaceService(
@@ -996,7 +1019,19 @@ def get_workspace_service(
         orchestrator=TemporalWorkspaceOrchestrator(client, settings) if client is not None else None,
         signer=_get_ticket_signer(settings),
         settings=settings,
+        terraform=build_workspace_terraform_source(session, settings),
+        audit=audit,
     )
+
+
+def build_workspace_terraform_source(session: AsyncSession, settings: Settings) -> TerraformSourceAdapter:
+    """Load Terraform into a sandbox: versions and drafts (head or proposal) through one exporter."""
+    exporter = TerraformExporter(
+        VersionsSnapshotAdapter(build_version_snapshots(session, settings)),
+        CatalogKindAdapter(build_catalog_port(session, settings)),
+        drafts=WarehouseDraftGraphs(build_warehouse_port(session, settings)),
+    )
+    return TerraformSourceAdapter(exporter, exporter)
 
 
 WorkspaceServiceDep = Annotated[WorkspaceService, Depends(get_workspace_service)]
@@ -1719,3 +1754,23 @@ def get_mcp_service(
 
 
 McpServiceDep = Annotated[McpService, Depends(get_mcp_service)]
+
+
+# --- insights (org dashboards) ----------------------------------------------------------------
+
+
+def get_insights_service(session: WriteSession) -> InsightsService:
+    """Read models over every module's batched stats port. Shares the write session because the
+    evidence read evaluates waiver expiry first, as the findings API does."""
+    return InsightsService(
+        directory=ProjectsDirectoryAdapter(SqlProjectsDirectory(session)),
+        versions=VersionStatsAdapter(SqlVersionStats(session)),
+        evidence=EvidenceStatsAdapter(SqlEvidenceStats(session)),
+        proposals=ProposalStatsAdapter(SqlProposalStats(session)),
+        sync=SyncHealthAdapter(build_sync_service(session)),
+        pricing=PricedRegionsAdapter(CostService(SqlSkuRepository(session))),
+        activity=RecentActivityAdapter(SqlRecentActivity(session)),
+    )
+
+
+InsightsServiceDep = Annotated[InsightsService, Depends(get_insights_service)]

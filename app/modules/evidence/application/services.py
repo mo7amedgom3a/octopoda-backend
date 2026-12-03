@@ -467,7 +467,9 @@ class ReadService:
         )
         return [_finding_dto(row) for row in rows]
 
-    async def artifact(self, actor: ActorContext, run: Run, name: str) -> tuple[bytes | None, str | None]:
+    async def artifact(
+        self, actor: ActorContext, run: Run, name: str, *, redirect: bool = True
+    ) -> tuple[bytes | None, str | None]:
         require_read(actor)
         scope = await self._architectures.scope(run.org_id, run.architecture_id)
         if scope is None:
@@ -484,7 +486,7 @@ class ReadService:
             sha256=stored.sha256 or "",
             size_bytes=stored.size_bytes or 0,
         )
-        url = await self._artifacts.signed_url(reference, ttl_seconds=600)
+        url = await self._artifacts.signed_url(reference, ttl_seconds=600) if redirect else None
         if url is not None:
             return None, url
         data = await self._artifacts.read(reference)

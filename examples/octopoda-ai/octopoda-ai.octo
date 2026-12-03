@@ -1,0 +1,69 @@
+architecture octopoda-ai
+
+# ---------------------------------------------------------------------------
+# Keys, secret and source data.
+# ---------------------------------------------------------------------------
+kms octopoda-ai-key description="Octopoda AI data key" enable_key_rotation=true
+  kms-alias octopoda-ai-key-alias name=alias/octopoda-ai
+
+secret octopoda-ai-secret description="Model gateway and tool credentials" kms_key_id=octopoda-ai-key name=octopoda/ai
+
+s3 octopoda-ai-docs bucket=octopoda-ai-docs-prod force_destroy=false
+
+# ---------------------------------------------------------------------------
+# Vector store and retrieval corpus.
+# ---------------------------------------------------------------------------
+vector-bucket octopoda-vectors vector_bucket_name=octopoda-vectors
+  vector-index octopoda-vectors-index data_type=float32 dimension=1024 distance_metric=cosine index_name=octopoda-vectors
+
+bedrock-kb octopoda-kb knowledge_base_configuration=[{"type":"VECTOR","vector_knowledge_base_configuration":[{"embedding_model_arn":"arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0"}]}] name=octopoda-kb
+  bedrock-datasource octopoda-docs name=octopoda-docs
+
+iam-role octopoda-kb-role of octopoda-kb assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-kb-role
+
+# ---------------------------------------------------------------------------
+# AgentCore: runtime, endpoint, memory, gateway, browser and code interpreter.
+# ---------------------------------------------------------------------------
+ecr octopoda-agent-image name=octopoda/agent
+
+agentcore-runtime octopoda-runtime agent_runtime_name=octopoda_runtime description="Octopoda platform agent"
+  agentcore-endpoint octopoda-runtime-endpoint name=prod
+
+iam-role octopoda-runtime-role of octopoda-runtime assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-runtime-role
+
+agentcore-memory octopoda-memory event_expiry_duration=30 name=octopoda_memory
+agentcore-browser octopoda-browser name=octopoda_browser
+agentcore-code octopoda-code name=octopoda_code
+
+agentcore-gateway octopoda-gateway authorizer_type=AWS_IAM name=octopoda-gateway protocol_type=MCP
+  agentcore-target octopoda-tools-target name=octopoda-tools
+
+iam-role octopoda-gateway-role of octopoda-gateway assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-gateway-role
+
+# ---------------------------------------------------------------------------
+# The Lambda behind the MCP gateway target.
+# ---------------------------------------------------------------------------
+lambda octopoda-tools function_name=octopoda-tools handler=app.handler runtime=python3.13 timeout=30
+iam-role octopoda-tools-role of octopoda-tools assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-tools-role
+
+# ---------------------------------------------------------------------------
+# Bedrock agent, alias, guardrail and inference profile.
+# ---------------------------------------------------------------------------
+bedrock-agent octopoda-agent agent_name=octopoda-agent customer_encryption_key_arn=octopoda-ai-key foundation_model=anthropic.claude-3-5-sonnet-20240620-v1:0 instruction="Answer platform questions with the approved tools."
+  bedrock-agent-alias octopoda-agent-prod agent_alias_name=prod
+
+iam-role octopoda-agent-role of octopoda-agent assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-agent-role
+
+bedrock-guardrail octopoda-guardrail blocked_input_messaging="I can't help with that request." blocked_outputs_messaging="I can't share that response." name=octopoda-guardrail
+  bedrock-guardrail-version octopoda-guardrail-v1 description="Production guardrail"
+
+bedrock-model octopoda-sonnet model_source=[{"copy_from":"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0"}] name=octopoda-sonnet
+
+# ---------------------------------------------------------------------------
+# Wiring.
+# ---------------------------------------------------------------------------
+octopoda-runtime -> octopoda-agent-image : reads_from
+octopoda-kb -> octopoda-vectors-index : reads_writes
+octopoda-docs -> octopoda-ai-docs : reads_from
+octopoda-tools-target -> octopoda-tools : invokes
+octopoda-agent -> octopoda-guardrail-v1 : secured_by

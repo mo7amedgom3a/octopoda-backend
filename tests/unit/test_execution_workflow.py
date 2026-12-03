@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from temporalio import activity
-from temporalio.client import WorkflowHandle
+from temporalio.client import WorkflowHandle, WorkflowUpdateFailedError
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -62,12 +62,22 @@ class Recorder:
             self.calls.append(("StartWorkspace", ref))
             return info(ref, "running")
 
+        @activity.defn(name="WriteWorkspaceFiles")
+        async def write_files(req: dict[str, Any]) -> dict[str, Any]:
+            self.calls.append(("WriteWorkspaceFiles", req))
+            files = req["files"]
+            return {
+                "workspace_id": req["workspace_id"],
+                "files_written": len(files),
+                "bytes_written": sum(len(f["content"]) for f in files),
+            }
+
         @activity.defn(name="DestroyWorkspace")
         async def destroy(ref: dict[str, Any]) -> dict[str, Any]:
             self.calls.append(("DestroyWorkspace", ref))
             return {"workspace_id": ref["workspace_id"], "container_removed": True, "storage_removed": True}
 
-        return [record], [provision, stop, start, destroy]
+        return [record], [provision, stop, start, write_files, destroy]
 
 
 def _params(ttl_seconds: int = 3600) -> dict[str, Any]:
@@ -180,3 +190,29 @@ async def test_provision_request_matches_go_contract(env: WorkflowEnvironment) -
     assert set(sent) == set(golden)
     destroy_ref = rec.calls[-1][1]
     assert set(destroy_ref) == {"workspace_id"}
+
+
+async def test_write_files_update_reaches_the_node_only_when_ready(env: WorkflowEnvironment) -> None:
+    """Load Terraform: an Update writes files through the Go activity; a stopped sandbox refuses."""
+    rec = Recorder()
+
+    async def body(handle: WorkflowHandle[Any, Any]) -> Any:
+        await _wait_status(handle, "ready")
+        result = await handle.execute_update("write_files", {"files": {"b/main.tf": "x", "a.tf": "yz"}})
+        assert result == {"files_written": 2, "bytes_written": 3}
+        await handle.signal("stop")
+        await _wait_status(handle, "stopped")
+        with pytest.raises(WorkflowUpdateFailedError) as failed:
+            await handle.execute_update("write_files", {"files": {"a.tf": "x"}})
+        assert getattr(failed.value.cause, "type", None) == "OCTO_EXEC_NOT_RUNNING"
+        await handle.signal("delete")
+        return await handle.result()
+
+    params = _params()
+    await _run(env, rec, params, body)
+    writes = [req for name, req in rec.calls if name == "WriteWorkspaceFiles"]
+    assert len(writes) == 1
+    assert writes[0] == {
+        "workspace_id": params["workspace_id"],
+        "files": [{"path": "a.tf", "content": "yz"}, {"path": "b/main.tf", "content": "x"}],
+    }

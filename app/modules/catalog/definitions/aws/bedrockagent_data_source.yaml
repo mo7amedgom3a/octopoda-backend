@@ -33,7 +33,11 @@ schema:
   - name
   - knowledge_base_id
 companions: []
-connections: {}
+connections:
+  outbound:
+    - to: aws_s3_bucket
+      intents: [reads_from]
+      compiles: [kb_data_source]
 terraform:
   resource: aws_bedrockagent_data_source
   importFrom:

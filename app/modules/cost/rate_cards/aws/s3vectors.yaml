@@ -1,0 +1,16 @@
+# Amazon S3 Vectors storage and query pricing (us-east-1, Tier 1).
+provider: aws
+serviceCode: AmazonS3
+sourceUrl: https://aws.amazon.com/s3/pricing/
+effectiveDate: 2026-12-03
+regions: [us-east-1, us-west-2]
+skus:
+  - code: vectors.storage
+    unit: GB-Month
+    rate: 0.06
+  - code: vectors.requests
+    unit: Requests
+    rate: 0.000055
+  - code: vectors.put.gb
+    unit: GigaBytes
+    rate: 0.2

@@ -191,6 +191,7 @@ async def build(
     await ctx.step("propose", AGENT, octo="\n".join(sorted(added)))
 
     result: dict[str, Any] = {}
+    asked: frozenset[tuple[str, str]] | None = None  # the diagnostics the model last answered
     for attempt in range(1, MAX_REPAIRS + 2):
         result = await ctx.call("compile_dsl", text=patched)
         if result.get("ok"):
@@ -201,9 +202,19 @@ async def build(
         await ctx.step(
             "repair", AGENT, attempt=attempt, diagnostics=[item.get("code") for item in errors][:10]
         )
-        revised = await revise(errors, decls, edges) if revise is not None else None
-        if revised is not None and (revised[0] or revised[1]):
-            decls, edges = revised
+        signature = frozenset((str(item.get("code")), str(item.get("message"))) for item in errors)
+        # The model gets one try per distinct set of diagnostics: when its revision reproduces
+        # them, asking again repeats the mistake, so the deterministic repair takes over.
+        if revise is not None and signature != asked:
+            asked = signature
+            revised = await revise(errors, decls, edges)
+            if revised is not None and (revised[0] or revised[1]):
+                decls, edges = revised
+                patched, added = patch(text, decls, edges, lines_of)
+                continue
+        stripped = strip_unknown_keys(patched, errors, decls)
+        if stripped:
+            skipped += stripped
             patched, added = patch(text, decls, edges, lines_of)
             continue
         patched, removed = repair(patched, errors, added)
@@ -382,6 +393,40 @@ def patch(text: str, decls: list[Decl], edges: list[Edge], lines_of: dict[str, i
     return "\n".join(lines) + "\n", added
 
 
+_UNKNOWN_ATTRIBUTE = re.compile(r"has no attribute '([^']+)'")
+_UNKNOWN_FIELD = re.compile(r"'([^']+)' has no field '([^']+)'")
+UNKNOWN_KEY = "OCTO_DSL_SEM_UNKNOWN_KEY"
+
+
+def strip_unknown_keys(text: str, errors: list[dict[str, Any]], decls: list[Decl]) -> list[str]:
+    """Remove the attributes the compiler does not know from the declarations, in place.
+
+    Narrower than :func:`repair`: the resource stays and only the invented key goes (``acl`` on an
+    s3 bucket). Returns one advice line per removed key; empty when nothing applied.
+    """
+    lines = text.split("\n")
+    by_line = {decl.line().strip(): decl for decl in decls}
+    notes: list[str] = []
+    for item in errors:
+        if item.get("code") != UNKNOWN_KEY:
+            continue
+        number = int(item.get("line") or 0)
+        decl = by_line.get(lines[number - 1].strip()) if 0 < number <= len(lines) else None
+        if decl is None:
+            continue
+        message = str(item.get("message") or "")
+        if field := _UNKNOWN_FIELD.search(message):
+            prefix = f"{field.group(1)}.{field.group(2)}"
+        elif attribute := _UNKNOWN_ATTRIBUTE.search(message):
+            prefix = attribute.group(1)
+        else:
+            continue
+        for key in [key for key in decl.attrs if key == prefix or key.startswith(prefix + ".")]:
+            del decl.attrs[key]
+            notes.append(f"Dropped `{key}` from `{decl.handle}`: {decl.alias} has no such attribute.")
+    return notes
+
+
 def repair(text: str, errors: list[dict[str, Any]], added: set[str]) -> tuple[str, set[str]]:
     """Drop the added lines the compiler rejected (never a line the person wrote)."""
     lines = text.split("\n")
@@ -420,4 +465,16 @@ def _indent_step(lines: list[str]) -> int:
     return indents[0] if indents else 2
 
 
-__all__ = ["AGENT", "Decl", "Edge", "Revise", "build", "fmt_attr", "generate", "patch", "plan", "repair"]
+__all__ = [
+    "AGENT",
+    "Decl",
+    "Edge",
+    "Revise",
+    "build",
+    "fmt_attr",
+    "generate",
+    "patch",
+    "plan",
+    "repair",
+    "strip_unknown_keys",
+]

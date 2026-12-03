@@ -98,6 +98,10 @@ kinds:
     role: primary
   - typeKey: aws_db_instance
     role: primary
+  - typeKey: aws_rds_cluster
+    role: primary
+  - typeKey: aws_rds_cluster_instance
+    role: primary
   - typeKey: aws_dynamodb_table
     role: primary
   - typeKey: aws_cloudwatch_event_bus
@@ -128,5 +132,13 @@ kinds:
     role: attachment
   - typeKey: aws_nat_gateway
     role: attachment
+  - typeKey: aws_eip
+    role: attachment
   - typeKey: aws_security_group_rule
     role: attachment
+  - typeKey: aws_s3_bucket_website_configuration
+    role: helper
+  - typeKey: aws_s3_bucket_public_access_block
+    role: helper
+  - typeKey: aws_s3_bucket_policy
+    role: helper

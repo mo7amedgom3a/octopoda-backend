@@ -1,0 +1,30 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_s3_bucket_policy
+  provider: aws
+  service: s3
+  canonicalKind: object_storage
+  displayName: S3 bucket policy
+  description: Resource policy on its bucket (JSON), e.g. public s3:GetObject for a static website. Nest it under its bucket.
+  icon: aws/resource/amazon-simple-storage-service/bucket
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_s3_bucket, via: bucket, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+  fieldOrder: [policy]
+  fields:
+    policy: {label: Policy (JSON), widget: textarea}
+
+terraform:
+  resource: aws_s3_bucket_policy
+  importFrom: [aws_s3_bucket_policy]
+
+replaceOn: [bucket]

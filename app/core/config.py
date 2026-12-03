@@ -141,6 +141,10 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_api_base: str | None = None
     openai_model: str | None = None
+    #: OpenRouter (OpenAI-compatible). Takes precedence over the Cloudflare AI Gateway for chat.
+    openrouter_api_key: SecretStr | None = None
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_model: str = "deepseek/deepseek-v4.1-flash-1017"
     anthropic_api_key: str | None = None
     bedrock_agent_id: str | None = None
     bedrock_agent_alias_id: str | None = None
@@ -202,13 +206,13 @@ class Settings(BaseSettings):
         """Outside local/test, `langgraph` must not silently fall back to the mock runtime."""
         if self.agents_runtime != "langgraph" or self.environment not in {"staging", "production"}:
             return self
-        openai = bool(self.openai_api_key or self.openai_api_base)
+        openai = bool(self.openai_api_key or self.openai_api_base or self.openrouter_api_key)
         gateway = bool(
             self.cloudflare_account_id and self.cloudflare_gateway_id and self.cloudflare_api_token
         )
         if not (openai or gateway):
             raise ValueError(
-                "AGENTS_RUNTIME=langgraph needs OPENAI_API_BASE/OPENAI_API_KEY or "
+                "AGENTS_RUNTIME=langgraph needs OPENAI_API_BASE/OPENAI_API_KEY, OPENROUTER_API_KEY or "
                 "ACCOUNT_ID + CLOUDFLARE_GATEWAY_ID + CLOUDFLARE_API_TOKEN"
             )
         return self

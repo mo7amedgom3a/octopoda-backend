@@ -484,3 +484,86 @@ def test_idempotency_busy_session_cancel_and_tenancy(client: TestClient) -> None
         json={"architectureId": tenant["arc"]},
     )
     assert foreign.status_code == 404
+
+
+class FakeTerminals:
+    """Stands in for the evidence ticket signer: records which sandbox was asked for."""
+
+    def __init__(self) -> None:
+        self.asked: list[uuid.UUID] = []
+
+    def view_ticket(self, actor: Any, org_id: uuid.UUID, run_id: uuid.UUID) -> dict[str, Any]:
+        self.asked.append(run_id)
+        return {
+            "ticket": "view-ticket",
+            "workspaceId": f"ws_{run_id.hex[:26]}",
+            "path": "/exec/v1/scans/ws_x/terminal",
+            "url": None,
+            "protocol": "octopoda.terminal.v1",
+            "expiresAt": "2030-01-01T00:00:00Z",
+            "ttlSeconds": 30,
+        }
+
+
+def _record_call(run: str, tool: str, status: str) -> str:
+    """A tool call row of an existing run, as the runner writes it (a sandbox check in flight)."""
+
+    async def insert() -> uuid.UUID:
+        call_id = uuid.uuid4()
+        engine = create_async_engine(get_settings().database_url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(
+                    sa.text(
+                        "INSERT INTO agents.tool_calls (id, org_id, session_id, run_id, actor, tool, args, "
+                        "status, policy_decision, created_at) SELECT :id, org_id, session_id, id, "
+                        "CAST(:actor AS jsonb), :tool, '{}'::jsonb, :status, 'allow', now() FROM agents.runs "
+                        "WHERE id = :run"
+                    ),
+                    {
+                        "id": call_id,
+                        "tool": tool,
+                        "status": status,
+                        "run": decode(run, IdPrefix.AGENT_RUN),
+                        "actor": json.dumps({"type": "agent", "id": "octopoda-iac"}),
+                    },
+                )
+        finally:
+            await engine.dispose()
+        return call_id
+
+    from app.core.ids import encode  # noqa: PLC0415 - local to this helper
+
+    return encode(IdPrefix.TOOL_CALL, asyncio.run(insert()))
+
+
+def test_a_running_sandbox_check_gets_a_view_ticket(client: TestClient) -> None:
+    from app.api.deps import get_agent_sandbox_terminal  # noqa: PLC0415
+
+    terminals = FakeTerminals()
+    client.app.dependency_overrides[get_agent_sandbox_terminal] = lambda: terminals  # type: ignore[attr-defined]
+    try:
+        tenant = _tenant(client)
+        run = _ask(client, tenant, _session(client, tenant), "What does this architecture cost?")
+        running = _record_call(run["id"], "sandbox_validate", "running")
+
+        def ticket(call: str, token: str = tenant["token"]) -> Any:
+            return client.post(
+                f"/v1/agent/runs/{run['id']}/tool-calls/{call}/terminal-ticket", headers=_auth(token)
+            )
+
+        issued = ticket(running)
+        assert issued.status_code == 201, issued.text
+        assert issued.json()["ticket"] == "view-ticket"
+        assert terminals.asked == [decode(running, IdPrefix.TOOL_CALL)]  # the sandbox is the call's
+
+        assert ticket(_record_call(run["id"], "sandbox_scan", "ok")).status_code == 409  # finished
+        assert ticket(_record_call(run["id"], "get_architecture", "running")).status_code == 409  # no sandbox
+        assert ticket("tcl_" + "0" * 26).status_code == 404
+        assert ticket("nonsense").status_code == 404
+
+        other = _tenant(client)
+        assert ticket(running, other["token"]).status_code == 404  # another org never learns it exists
+        assert len(terminals.asked) == 1
+    finally:
+        client.app.dependency_overrides.pop(get_agent_sandbox_terminal, None)  # type: ignore[attr-defined]

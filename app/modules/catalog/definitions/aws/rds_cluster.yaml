@@ -1,0 +1,45 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_rds_cluster
+  provider: aws
+  service: rds
+  canonicalKind: relational_database
+  displayName: Aurora cluster
+  description: Aurora MySQL/PostgreSQL cluster. Instances attach through the cluster identifier.
+  icon: aws/service/databases/amazon-aurora
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_db_subnet_group, via: db_subnet_group_name}
+
+ui:
+  shape: node
+  defaultSize: {width: 240, height: 76}
+  fieldOrder: [cluster_identifier, engine, engine_version, database_name, engine_mode, serverlessv2_scaling_configuration]
+  fields:
+    cluster_identifier: {label: Cluster identifier}
+    engine: {label: Engine, widget: select}
+    engine_version: {label: Engine version}
+    database_name: {label: Database name}
+    engine_mode: {label: Engine mode, widget: select}
+    serverlessv2_scaling_configuration: {label: Serverless v2 scaling}
+
+schema:
+  defaults: {engine: aurora-mysql, engine_mode: provisioned, port: 3306}
+  enums:
+    engine: [aurora-mysql, aurora-postgresql]
+    engine_mode: [provisioned, serverless]
+  require: [engine, database_name, master_username]
+
+companions:
+  - {kind: aws_security_group, handle: "{{handle}}_sg", hidden: true}
+
+terraform:
+  resource: aws_rds_cluster
+  importFrom: [aws_rds_cluster]
+
+replaceOn: [cluster_identifier, engine]

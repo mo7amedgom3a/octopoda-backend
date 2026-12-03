@@ -573,6 +573,14 @@ def test_waiver_fix_impact_and_artifact_download(client: TestClient) -> None:
     assert artifact.status_code == 200, artifact.text
     assert b"CKV_AWS_145" in artifact.content
 
+    # The shell session, kept for replay once the sandbox is gone.
+    assert "terminal.log" in {item["name"] for item in run["artifacts"]}
+    log = client.get(f"/v1/runs/{run['id']}/artifacts/terminal.log", headers=_auth(tenant["token"]))
+    assert log.status_code == 200, log.text
+    assert log.headers["content-type"].startswith("text/plain")
+    assert "$ checkov -d ." in log.text
+    assert "kept as a sanitized artifact" in log.text
+
 
 def _apply(client: TestClient, tenant: dict[str, Any], handle: str) -> str:
     graph = client.get(f"/v1/architectures/{tenant['arc']}/graph", headers=_auth(tenant["token"]))
@@ -689,6 +697,8 @@ class _OrgHeads:
         self._inner, self._org_id = inner, org_id
 
     async def quiet_heads(self, **kwargs: Any) -> list[Any]:
+        # The tick's cap applies across orgs: a busy dev database can push this org past it.
+        kwargs["limit"] = 1_000_000
         return [head for head in await self._inner.quiet_heads(**kwargs) if head.org_id == self._org_id]
 
 

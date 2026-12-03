@@ -69,6 +69,9 @@ class ImageKey(StrEnum):
     TERRAFORM = "terraform"
     #: Ephemeral scan image (OpenTofu + Checkov); used by ``SandboxRunWorkflow`` only.
     SCANNER = "scanner"
+    #: Interactive Terraform workbench: OpenTofu, Checkov, TFLint and an offline provider mirror,
+    #: so ``tofu init -backend=false`` and ``validate`` work in a sandbox with no network.
+    WORKBENCH = "workbench"
 
 
 class WorkspaceSignal(StrEnum):

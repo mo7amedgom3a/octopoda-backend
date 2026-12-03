@@ -29,7 +29,13 @@ from app.core.events import outbox
 from app.core.events.models import OutboxEvent
 from app.core.ids import IdPrefix, encode
 from app.core.logging import get_logger
-from app.modules.agents.application.tools import RunCancelledError, ToolBox, ToolScope
+from app.modules.agents.application.tools import (
+    LOG_TAIL_KEY,
+    SANDBOX_TOOLS,
+    RunCancelledError,
+    ToolBox,
+    ToolScope,
+)
 from app.modules.agents.domain.entities import AgentMessage, AgentRun, LlmCall, ToolCall
 from app.modules.agents.domain.redaction import redact, redact_text
 from app.modules.agents.domain.repositories import (
@@ -197,9 +203,40 @@ class _Channel:
         await self._pace()
 
     async def tool_started(self, call_id: UUID, name: str, arguments: JsonDict) -> None:
+        if name in SANDBOX_TOOLS:
+            # Recorded while it runs: a terminal ticket for its sandbox is checked against this row.
+            await self.stores.tool_calls.insert(self._record(call_id, name, arguments))
         await self._event(
             "agent.tool_call",
             {"toolCallId": encode(IdPrefix.TOOL_CALL, call_id), "tool": name, "arguments": _brief(arguments)},
+        )
+
+    async def tool_progress(self, call_id: UUID, data: JsonDict) -> None:
+        await self._event("agent.tool_progress", {"toolCallId": encode(IdPrefix.TOOL_CALL, call_id), **data})
+
+    def _record(
+        self,
+        call_id: UUID,
+        name: str,
+        arguments: JsonDict,
+        *,
+        result: JsonDict | None = None,
+        status: ToolCallStatus = ToolCallStatus.RUNNING,
+        denied: bool = False,
+        latency_ms: int | None = None,
+    ) -> ToolCall:
+        return ToolCall(
+            id=call_id,
+            org_id=self.run.org_id,
+            session_id=self.run.session_id,
+            run_id=self.run.id,
+            actor=self.tool_actor,
+            tool=name,
+            args=arguments,
+            result=result,
+            status=status,
+            policy_decision=PolicyDecision.DENY if denied else PolicyDecision.ALLOW,
+            latency_ms=latency_ms,
         )
 
     async def tool_finished(
@@ -213,34 +250,31 @@ class _Channel:
         denied: bool,
         latency_ms: int,
     ) -> None:
-        await self.stores.tool_calls.insert(
-            ToolCall(
-                id=call_id,
-                org_id=self.run.org_id,
-                session_id=self.run.session_id,
-                run_id=self.run.id,
-                actor=self.tool_actor,
-                tool=name,
-                args=arguments,
-                result=result,
-                status=ToolCallStatus.DENIED
-                if denied
-                else (ToolCallStatus.OK if ok else ToolCallStatus.ERROR),
-                policy_decision=PolicyDecision.DENY if denied else PolicyDecision.ALLOW,
-                latency_ms=latency_ms,
-            )
+        record = self._record(
+            call_id,
+            name,
+            arguments,
+            result=result,
+            status=ToolCallStatus.DENIED if denied else (ToolCallStatus.OK if ok else ToolCallStatus.ERROR),
+            denied=denied,
+            latency_ms=latency_ms,
         )
-        await self._event(
-            "agent.tool_result",
-            {
-                "toolCallId": encode(IdPrefix.TOOL_CALL, call_id),
-                "tool": name,
-                "ok": ok,
-                "denied": denied,
-                "latencyMs": latency_ms,
-                "summary": _brief(result),
-            },
-        )
+        if name in SANDBOX_TOOLS and not denied:
+            await self.stores.tool_calls.save(record)
+        else:
+            await self.stores.tool_calls.insert(record)
+        log_tail = result.get(LOG_TAIL_KEY)
+        payload: JsonDict = {
+            "toolCallId": encode(IdPrefix.TOOL_CALL, call_id),
+            "tool": name,
+            "ok": ok,
+            "denied": denied,
+            "latencyMs": latency_ms,
+            "summary": _brief({key: value for key, value in result.items() if key != LOG_TAIL_KEY}),
+        }
+        if isinstance(log_tail, str) and log_tail:
+            payload[LOG_TAIL_KEY] = log_tail
+        await self._event("agent.tool_result", payload)
         await self._pace()
 
     async def cancelled(self) -> bool:

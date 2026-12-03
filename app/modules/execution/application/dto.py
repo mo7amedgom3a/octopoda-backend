@@ -25,3 +25,13 @@ class StatusUpdate:
     container_id: str | None = None
     runtime: str | None = None
     error: dict[str, str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FilesWritten:
+    """What Load Terraform copied into a sandbox."""
+
+    path: str  # absolute path inside the sandbox (/workspace/<folder>)
+    files: int
+    bytes: int
+    label: str  # what was rendered ("version 12", "the live head", "proposal prp_…")

@@ -239,3 +239,11 @@ class ChangeSetPort(Protocol):
         architecture_id: UUID,
         component_id: UUID,
     ) -> list[ProvenanceDTO]: ...
+
+
+class ProposalStats(Protocol):
+    """Batched read for callers that already resolved the org (the insights module)."""
+
+    async def open_counts(self, org_id: UUID, architecture_ids: Sequence[UUID]) -> dict[UUID, int]:
+        """Open proposals per architecture (architectures with none are absent)."""
+        ...

@@ -25,6 +25,9 @@ vpc orders-vpc cidr_block=10.0.0.0/16 enable_dns_hostnames
       listener https of orders-api certificate_arn=arn:aws:acm:me-central-1:000000000000:certificate/11111111-2222-3333-4444-555555555555 default_action=[{"type":"forward"}] port=443 protocol=HTTPS ssl_policy=ELBSecurityPolicy-TLS13-1-2-2021-06
   subnet orders-public-b availability_zone=me-central-1b cidr_block=10.0.2.0/24 map_public_ip_on_launch
 
+https -> orders-tg : routes_to
 orders -> orders-app : secured_by
 orders -> orders-invoices-demo : reads_writes [s3:GetObject, s3:PutObject]
 orders -> orders-queue : publishes_to [sqs:SendMessage]
+orders-api -> orders-public-b : egress_to
+orders-db-subnets -> orders-private-b : egress_to

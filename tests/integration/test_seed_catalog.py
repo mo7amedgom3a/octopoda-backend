@@ -58,8 +58,8 @@ async def test_seed_is_idempotent(engine: AsyncEngine, catalog: CatalogSet) -> N
     first = await seed_catalog(engine, catalog)
     second = await seed_catalog(engine, catalog)
     assert first.counts == second.counts
-    assert first.counts["resource_types"] == 59
-    assert first.counts["resource_schema_versions"] == 59
+    assert first.counts["resource_types"] == 67
+    assert first.counts["resource_schema_versions"] == 67
     assert first.counts["resource_attributes"] > 500
     assert first.counts["connection_rules"] >= 8
     assert first.counts["containment_rules"] >= 8

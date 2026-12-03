@@ -1,0 +1,83 @@
+architecture octopoda-cloud
+
+eip octopoda-nat-eip domain=vpc
+
+# ---------------------------------------------------------------------------
+# Network: one VPC, two public subnets for the ALB, two private for ECS/RDS.
+# ---------------------------------------------------------------------------
+vpc octopoda-vpc cidr_block=10.20.0.0/16
+  igw octopoda-igw
+
+  route-table octopoda-public-rt
+    route octopoda-public-default destination_cidr_block=0.0.0.0/0
+    route-association octopoda-public-a-assoc
+
+  route-table octopoda-private-rt
+    route octopoda-private-default destination_cidr_block=0.0.0.0/0
+
+  subnet octopoda-public-a availability_zone=us-east-1a cidr_block=10.20.0.0/24 tier=public
+    nat octopoda-nat allocation_id=octopoda-nat-eip connectivity_type=public
+    lb octopoda-alb internal=false load_balancer_type=application name=octopoda-alb
+      listener octopoda-http port=80 protocol=HTTP
+  subnet octopoda-public-b availability_zone=us-east-1b cidr_block=10.20.1.0/24 tier=public
+
+  subnet octopoda-private-a availability_zone=us-east-1a cidr_block=10.20.10.0/24 tier=private
+    db-subnet-group octopoda-db-subnets of octopoda-db name=octopoda-db-subnets
+      rds octopoda-db allocated_storage=20 backup_retention_period=7 db_subnet_group_name=octopoda-db-subnets deletion_protection=false engine=postgres engine_version="16.4" identifier=octopoda-db instance_class=db.t3.medium multi_az=false parameter_group_name=octopoda-db-params skip_final_snapshot storage_encrypted username=octopoda manage_master_user_password=true
+  subnet octopoda-private-b availability_zone=us-east-1b cidr_block=10.20.11.0/24 tier=private
+
+  sg octopoda-alb-sg of octopoda-alb description="Public HTTP entry point" name=octopoda-alb
+    sg-rule alb-http cidr_blocks=["0.0.0.0/0"] description="Public HTTP" from_port=80 protocol=tcp to_port=80 type=ingress
+  sg octopoda-app-sg description="ECS tasks: ALB traffic and outbound" name=octopoda-app
+    sg-rule app-http cidr_blocks=["10.20.0.0/16"] description="ALB to tasks" from_port=8080 protocol=tcp to_port=8080 type=ingress
+  sg octopoda-db-sg of octopoda-db description="Postgres from the app tier" name=octopoda-db
+    sg-rule db-postgres cidr_blocks=["10.20.0.0/16"] description="Postgres from the app tier" from_port=5432 protocol=tcp to_port=5432 type=ingress
+
+  target-group octopoda-tg of octopoda-alb name=octopoda-tg port=8080 protocol=HTTP target_type=ip
+
+
+db-parameter-group octopoda-db-params family=postgres16 name=octopoda-postgres16 parameter=[{"name":"log_statement","value":"all"}]
+
+# ---------------------------------------------------------------------------
+# Container platform: ECR image, ECS cluster/task/service behind one ALB.
+# ---------------------------------------------------------------------------
+ecr octopoda-images name=octopoda/orders
+
+ecs-cluster octopoda-cluster name=octopoda-cluster
+
+ecs-task octopoda-task family=octopoda-orders cpu="512" memory="1024" container_definitions="[{\"name\":\"orders\",\"image\":\"nginx:stable\",\"essential\":true,\"portMappings\":[{\"containerPort\":8080,\"protocol\":\"tcp\"}],\"logConfiguration\":{\"logDriver\":\"awslogs\",\"options\":{\"awslogs-group\":\"/octopoda/orders\",\"awslogs-region\":\"us-east-1\",\"awslogs-stream-prefix\":\"orders\"}}}]"
+
+iam-role octopoda-task-exec of octopoda-task assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"ecs-tasks.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=octopoda-task-exec inline_policy=[{"name":"ecr-logs","policy":"{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"ecr:GetAuthorizationToken\",\"ecr:BatchCheckLayerAvailability\",\"ecr:GetDownloadUrlForLayer\",\"ecr:BatchGetImage\",\"logs:CreateLogStream\",\"logs:PutLogEvents\"],\"Resource\":\"*\"}]}"}]
+
+ecs-service octopoda-service container_name=orders container_port=8080 desired_count=2 name=octopoda-orders task_definition=octopoda-task
+
+log-group octopoda-orders-logs name=/octopoda/orders retention_in_days=30
+
+# ---------------------------------------------------------------------------
+# Data and messaging.
+# ---------------------------------------------------------------------------
+s3 octopoda-uploads bucket=octopoda-uploads-prod force_destroy=false
+
+sqs octopoda-events name=octopoda-events message_retention_seconds=345600 visibility_timeout_seconds=60
+
+kms octopoda-data description="Octopoda data key" enable_key_rotation=true
+  kms-alias octopoda-data-alias name=alias/octopoda-data
+
+secret octopoda-db-password description="Postgres password for the orders database" name=octopoda/db-password
+
+# ---------------------------------------------------------------------------
+# Wiring.
+# ---------------------------------------------------------------------------
+octopoda-public-default -> octopoda-igw : routes_to
+octopoda-public-a-assoc -> octopoda-public-a : routes_to
+octopoda-private-default -> octopoda-nat : routes_to
+
+octopoda-service -> octopoda-private-a : egress_to
+octopoda-service -> octopoda-private-b : egress_to
+octopoda-service -> octopoda-app-sg : secured_by
+octopoda-service -> octopoda-tg : routes_to
+
+octopoda-http -> octopoda-tg : routes_to
+octopoda-alb -> octopoda-public-b : egress_to
+octopoda-db-subnets -> octopoda-private-b : egress_to
+octopoda-task -> octopoda-images : reads_from

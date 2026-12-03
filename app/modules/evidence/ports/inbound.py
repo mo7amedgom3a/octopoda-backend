@@ -5,11 +5,13 @@ domain, application or infrastructure. Callers pass ids they already resolved; t
 by the API or the consuming module.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Protocol
 from uuid import UUID
 
+from app.shared.authz import ActorContext
 from app.shared.vocabulary import ActorRef, Severity
 
 
@@ -190,6 +192,9 @@ class DraftVerifyRequest:
     #: Terraform address → component id (``HclModuleDTO.addresses``), to pin findings.
     addresses: dict[str, str] = field(default_factory=dict)
     scan: bool = False  # also run Checkov
+    #: Pre-allocated by the caller so the sandbox (``ws_`` of this id) is known before it starts:
+    #: an agent's tool call streams that sandbox into the chat while the check runs.
+    run_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,9 +204,112 @@ class DraftVerifyOutcome:
     diagnostics: tuple[dict[str, Any], ...] = ()  # {severity, summary, detail, file, line}
     findings: tuple[dict[str, Any], ...] = ()  # {ruleId, severity, title, componentId, file, line}
     error: dict[str, Any] | None = None
+    #: The tail of the sandbox session (commands, output, exit codes), redacted, for replay.
+    log: str = ""
 
 
 class DraftVerifyPort(Protocol):
     """``tofu fmt/init/validate`` (+ Checkov) on draft files in the sandbox; read-only."""
 
     async def verify(self, request: DraftVerifyRequest) -> DraftVerifyOutcome: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalTicketDTO:
+    """A single-use ticket to attach to one scan sandbox's shell over WebSocket."""
+
+    ticket: str
+    workspace_id: str
+    path: str
+    url: str | None
+    protocol: str
+    expires_at: datetime
+    ttl_seconds: int
+
+
+class SandboxViewPort(Protocol):
+    """Read-only tickets for a draft-verify sandbox (an agent's check): the node never forwards
+    input from them, and they do not keep the sandbox alive."""
+
+    def issue_view(self, actor: ActorContext, *, org_id: UUID, run_id: UUID) -> TerminalTicketDTO: ...
+
+
+# --- org dashboards (insights) -----------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class EstimateSummaryDTO:
+    """The newest saved estimate of one architecture, with line totals by cost category."""
+
+    architecture_id: UUID
+    version_id: UUID | None
+    total_cents: int
+    currency: str
+    price_date: date
+    created_at: datetime
+    by_category: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ScanSummaryDTO:
+    """The newest finished run of one architecture and the live findings of its version."""
+
+    architecture_id: UUID
+    run_id: UUID
+    version_id: UUID | None
+    status: str
+    finished_at: datetime | None
+    #: Open findings by severity (every ``Severity`` value is present).
+    open_by_severity: dict[str, int] = field(default_factory=dict)
+    waived: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class RuleCountDTO:
+    rule_id: str
+    tool: str
+    severity: Severity
+    title: str
+    count: int
+    architectures: int
+
+
+@dataclass(frozen=True, slots=True)
+class ExpiringWaiverDTO:
+    reason: str
+    expires_at: datetime
+    finding_id: UUID | None
+    architecture_id: UUID | None
+    rule_id: str | None
+    title: str | None
+    severity: Severity | None
+
+
+class EvidenceStats(Protocol):
+    """Batched reads for callers that already resolved the org (the insights module)."""
+
+    async def latest_estimates(
+        self, org_id: UUID, architecture_ids: Sequence[UUID]
+    ) -> dict[UUID, EstimateSummaryDTO]: ...
+
+    async def latest_scans(
+        self, org_id: UUID, architecture_ids: Sequence[UUID]
+    ) -> dict[UUID, ScanSummaryDTO]: ...
+
+    async def top_rules(
+        self, org_id: UUID, version_ids: Sequence[UUID], *, limit: int
+    ) -> list[RuleCountDTO]: ...
+
+    async def expiring_waivers(
+        self, org_id: UUID, *, until: datetime, architecture_ids: Sequence[UUID]
+    ) -> list[ExpiringWaiverDTO]: ...
+
+    async def version_totals(
+        self, org_id: UUID, architecture_id: UUID, version_ids: Sequence[UUID]
+    ) -> dict[UUID, int]:
+        """Newest saved estimate total per version (versions without one are absent)."""
+        ...
+
+    async def running_scans(self, org_id: UUID, architecture_ids: Sequence[UUID]) -> dict[UUID, UUID]:
+        """Architecture -> its newest scan run that is queued or running (recent ones only)."""
+        ...

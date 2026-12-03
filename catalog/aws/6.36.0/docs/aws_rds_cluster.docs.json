@@ -1,0 +1,24 @@
+{
+  "typeKey": "aws_rds_cluster",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "allow_major_version_upgrade": false,
+    "apply_immediately": false,
+    "backtrack_window": 0,
+    "delete_automated_backups": true,
+    "skip_final_snapshot": false
+  },
+  "enums": {
+    "engine_lifecycle_support": [
+      "open-source-rds-extended-support",
+      "open-source-rds-extended-support-disabled"
+    ],
+    "performance_insights_retention_period": [
+      "7",
+      "731"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

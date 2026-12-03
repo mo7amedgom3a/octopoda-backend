@@ -83,6 +83,16 @@ class MemoryWorkspaces:
             and (include_deleted or w.status != WorkspaceStatus.DELETED)
         ][:limit]
 
+    async def latest_for_architecture(
+        self, org_id: UUID, architecture_id: UUID, *, statuses
+    ) -> list[Workspace]:
+        found = [
+            w
+            for w in self.rows.values()
+            if w.org_id == org_id and w.architecture_id == architecture_id and w.status in statuses
+        ]
+        return sorted(found, key=lambda w: w.created_at, reverse=True)
+
     async def count_active(self, org_id: UUID, *, images=None, exclude_images=None) -> int:
         active = [w for w in self.rows.values() if w.org_id == org_id and w.status in ACTIVE_STATUSES]
         if images is not None:
@@ -105,6 +115,7 @@ class FakeOrchestrator:
     def __init__(self) -> None:
         self.started: list[tuple[UUID, str, int]] = []
         self.signals: list[tuple[str, WorkspaceSignal]] = []
+        self.written: list[tuple[str, dict[str, str]]] = []
 
     async def start_lifecycle(
         self, workspace: Workspace, *, workspace_public_id: str, ttl_seconds: int
@@ -114,6 +125,10 @@ class FakeOrchestrator:
 
     async def signal(self, workflow_id: str, signal: WorkspaceSignal) -> None:
         self.signals.append((workflow_id, signal))
+
+    async def write_files(self, workflow_id: str, files: dict[str, str]) -> dict[str, Any]:
+        self.written.append((workflow_id, files))
+        return {"files_written": len(files), "bytes_written": sum(len(c) for c in files.values())}
 
 
 @pytest.fixture(scope="module")

@@ -1,5 +1,6 @@
 """The renderer: schema-driven HCL, references, secrets as variables, determinism."""
 
+import re
 import uuid
 from typing import Any
 
@@ -1392,3 +1393,79 @@ async def test_edges_become_iam_policies_and_resolve_the_role(catalog_rules: dic
     assert "sqs:SendMessage" in files["iam.tf"]
     assert "role" in files["lambda_function.tf"]
     assert "aws_iam_role.orders-lambda-role.arn" in files["lambda_function.tf"]
+
+
+async def test_public_s3_website_renders_its_companions(catalog_rules: dict[str, KindRule], tmp_path) -> None:
+    """A public static site: website config, public access block and policy nested under the bucket."""
+    bucket_id = uuid.uuid5(NAMESPACE, "site")
+
+    def component(handle, kind, overrides, parent=None):
+        subject = uuid.uuid5(NAMESPACE, handle)
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": str(parent) if parent else None,
+                "ownedById": None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    policy = (
+        '{"Version":"2012-10-17","Statement":[{"Sid":"PublicRead","Effect":"Allow","Principal":"*",'
+        '"Action":"s3:GetObject","Resource":"arn:aws:s3:::octopoda-site/*"}]}'
+    )
+    components = [
+        component("site", "aws_s3_bucket", {"bucket": "octopoda-site"}),  # subject == bucket_id
+        component("site-web", "aws_s3_bucket_website_configuration", {}, bucket_id),
+        component(
+            "site-public-access",
+            "aws_s3_bucket_public_access_block",
+            {
+                "block_public_acls": True,
+                "block_public_policy": False,
+                "ignore_public_acls": True,
+                "restrict_public_buckets": False,
+            },
+            bucket_id,
+        ),
+        component("site-public-read", "aws_s3_bucket_policy", {"policy": policy}, bucket_id),
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=[],
+    )
+    module = await TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules)).render(
+        ORG, ARCH, VERSION
+    )
+
+    assert module is not None
+    text = "\n".join(module.files.values())
+    assert 'resource "aws_s3_bucket_website_configuration" "site-web"' in text
+    assert 'suffix = "index.html"' in text
+    assert len(re.findall(r"bucket\s+= aws_s3_bucket\.site\.id", text)) == 3
+    assert (
+        "aws_s3_bucket_public_access_block.site-public-access"
+        in text.split('resource "aws_s3_bucket_policy"')[1]
+    )
+    assert not [d for d in module.diagnostics if d.severity == "error"]
+    result = await validate_module(module.files, workdir=tmp_path / "public-site")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]

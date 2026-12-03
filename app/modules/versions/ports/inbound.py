@@ -4,6 +4,7 @@ The warehouse is the only caller: on every apply it hands over a finished manife
 so a version is a side effect of the change set that produced it — in the same transaction.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
@@ -108,3 +109,30 @@ class VersionHeads(Protocol):
     async def quiet_heads(
         self, *, created_after: datetime, created_before: datetime, limit: int
     ) -> list[VersionHeadDTO]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class VersionSummaryDTO:
+    """A ready version with who made it (dashboards)."""
+
+    id: UUID
+    architecture_id: UUID
+    seq: int
+    label: str
+    message: str
+    created_at: datetime
+    created_by: ActorRef
+
+
+class VersionStats(Protocol):
+    """Batched reads for callers that already resolved the org (the insights module)."""
+
+    async def latest(
+        self, org_id: UUID, architecture_ids: Sequence[UUID]
+    ) -> dict[UUID, VersionSummaryDTO]: ...
+
+    async def count_since(self, org_id: UUID, architecture_ids: Sequence[UUID], since: datetime) -> int: ...
+
+    async def recent(self, org_id: UUID, architecture_id: UUID, *, limit: int) -> list[VersionSummaryDTO]:
+        """Newest first."""
+        ...

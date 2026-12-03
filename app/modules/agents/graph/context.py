@@ -18,6 +18,8 @@ from app.modules.agents.ports.outbound import JsonDict, ToolSpec
 
 MAX_TOOL_BYTES = 6_000
 MAX_FACT_BYTES = 12_000
+#: The design catalog is a contract, not context: a truncated preview hides whole kinds.
+MAX_CATALOG_BYTES = 64_000
 HISTORY_TURNS = 12
 _FENCE_BREAK = ("</tool_output", "</facts", "<tool_output", "<facts")
 
@@ -38,8 +40,8 @@ def fence_tool(name: str, result: Any) -> str:
     return f'<tool_output tool="{name}">\n{dumps(result, max_bytes=MAX_TOOL_BYTES)}\n</tool_output>'
 
 
-def fence_facts(facts: Any, *, label: str = "facts") -> str:
-    return f'<facts name="{label}">\n{dumps(facts, max_bytes=MAX_FACT_BYTES)}\n</facts>'
+def fence_facts(facts: Any, *, label: str = "facts", max_bytes: int = MAX_FACT_BYTES) -> str:
+    return f'<facts name="{label}">\n{dumps(facts, max_bytes=max_bytes)}\n</facts>'
 
 
 def fence_text(text: str, *, label: str) -> str:

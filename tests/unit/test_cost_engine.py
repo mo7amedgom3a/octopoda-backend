@@ -448,3 +448,44 @@ def test_dynamodb_on_demand_units_and_storage_free_tier() -> None:
     assert usd(reads.monthly_micros) == Decimal("0.88")  # 7M reads x 0.000000125
     assert usd(writes.monthly_micros) == Decimal("1.88")  # 3M writes x 0.000000625
     assert usd(storage.monthly_micros) == Decimal("18.75")  # (100 - 25) GB x 0.25
+
+
+def test_bedrock_model_inference_is_excluded_by_default() -> None:
+    agent = svc("agent", "aws_bedrockagent_agent", usage={"requests_per_month": 5_000_000})
+    result = estimate(agent)
+    assert lines(result, service="agent") == []
+    assert any("model inference is excluded" in note for note in result.assumptions)
+
+
+def test_bedrock_model_calls_use_the_selected_model() -> None:
+    agent = svc(
+        "agent",
+        "aws_bedrockagent_agent",
+        config={"foundation_model": "deepseek.r1-v1:0"},
+        usage={
+            "requests_per_month": 5_000_000,
+            "model_calls_per_month": 100_000,
+            "include_model_tokens": True,
+        },
+    )
+    result = estimate(agent)
+    inputs, outputs = lines(result, service="agent")
+    assert inputs.quantity == Decimal(100_000_000)  # 100k calls x 1,000 input tokens
+    assert usd(inputs.monthly_micros) == Decimal("135.00")  # DeepSeek R1 input
+    assert outputs.quantity == Decimal(50_000_000)  # 100k calls x 500 output tokens
+    assert usd(outputs.monthly_micros) == Decimal("270.00")  # DeepSeek R1 output
+
+
+def test_aurora_serverless_v2_prices_acu_and_storage() -> None:
+    cluster = svc(
+        "aurora",
+        "aws_rds_cluster",
+        config={"serverlessv2_scaling_configuration": [{"min_capacity": 0.5, "max_capacity": 4}]},
+        usage={"acu": 1, "storage_gb": 100},
+    )
+    instance = svc("aurora-1", "aws_rds_cluster_instance", config={"instance_class": "db.serverless"})
+    result = estimate(cluster, instance)
+    acu, storage = lines(result, service="aurora")
+    assert usd(acu.monthly_micros) == Decimal("87.60")  # 730 x 1 ACU x 0.12
+    assert usd(storage.monthly_micros) == Decimal("10.00")  # 100 GB x 0.10
+    assert lines(result, service="aurora-1") == []

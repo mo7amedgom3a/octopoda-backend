@@ -1,6 +1,8 @@
-"""Capabilities the execution module needs from infrastructure."""
+"""Capabilities the execution module needs from infrastructure and from other modules."""
 
+from dataclasses import dataclass
 from typing import Any, Protocol
+from uuid import UUID
 
 from app.modules.execution.domain.entities import Workspace
 from app.modules.execution.domain.value_objects import WorkspaceSignal
@@ -17,6 +19,11 @@ class WorkspaceOrchestrator(Protocol):
 
     async def signal(self, workflow_id: str, signal: WorkspaceSignal) -> None: ...
 
+    async def write_files(self, workflow_id: str, files: dict[str, str]) -> dict[str, Any]:
+        """Write files under ``/workspace`` of a ready sandbox (a workflow Update); returns
+        ``{files_written, bytes_written}``."""
+        ...
+
 
 class TicketSigner(Protocol):
     """Signs short-lived terminal tickets verified by the execution gateway."""
@@ -25,3 +32,28 @@ class TicketSigner(Protocol):
     def available(self) -> bool: ...
 
     def sign(self, claims: dict[str, Any]) -> str: ...
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedTerraform:
+    """Deterministic HCL for one architecture graph, ready to copy into a sandbox."""
+
+    files: dict[str, str]
+    #: What was rendered, for the README and the audit detail ("version 12", "proposal prp_…").
+    label: str
+    diagnostics: int = 0
+
+
+class TerraformSource(Protocol):
+    """Renders an architecture to Terraform (the terraform module, through an adapter)."""
+
+    async def render(
+        self,
+        org_id: UUID,
+        architecture_id: UUID,
+        *,
+        version_id: UUID | None = None,
+        proposal_id: UUID | None = None,
+    ) -> RenderedTerraform | None:
+        """A version, a proposal's resulting graph, or (neither) the live head. ``None``: not found."""
+        ...

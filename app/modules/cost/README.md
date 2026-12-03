@@ -118,6 +118,18 @@ make seed-cost-rates   # idempotent upsert into cost.skus + cost.price_sources
 > list (2026-11-25). Run the ingestion below for real, current prices in every configured region.
 > A region with no prices returns `OCTO_COST_UNSUPPORTED_REGION`, listing the supported regions.
 
+## Bedrock model inference is optional
+
+The default estimate prices **infrastructure only** — AgentCore runtime/memory, vectors, S3, logs,
+NAT and the rest. Bedrock model tokens are excluded because the foundation model and token volume
+vary per deployment.
+
+Set `include_model_tokens` on the Bedrock agent's service usage to add a model line. The engine then
+uses `model` (or the agent's `foundation_model`), `model_calls_per_month`, and the usual
+`input_tokens_per_month` / `output_tokens_per_month` overrides. Samples are kept in
+`application/bedrock_models.py` and `rate_cards/aws/bedrock_models.yaml`; the UI reads them from
+`GET /v1/cost/models` (Claude 3.5 Sonnet, Claude 3 Haiku, DeepSeek V3.2, DeepSeek R1, Nova Pro).
+
 ## Price ingestion (phase 2)
 
 AWS publishes unauthenticated bulk price files. The ingester streams them, keeps only the rows the

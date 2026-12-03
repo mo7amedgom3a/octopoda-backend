@@ -15,7 +15,7 @@ from app.core.db.base import Base
 from app.core.module_registry import MODULE_NAMES
 
 SCHEMA_FOR_MODULE = {name: name for name in MODULE_NAMES} | {"git_integration": "git"}
-MODULES_WITHOUT_TABLES = {"dsl", "mcp", "ui_schema"}
+MODULES_WITHOUT_TABLES = {"dsl", "mcp", "ui_schema", "insights"}
 CORE_MODEL_MODULES = ("app.core.events.models", "app.core.db.idempotency")
 GLOBAL_TABLES = {
     "cost.skus",

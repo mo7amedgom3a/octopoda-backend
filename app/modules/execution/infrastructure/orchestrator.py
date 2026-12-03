@@ -8,16 +8,20 @@ from typing import Any
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowUpdateFailedError
 from temporalio.common import WorkflowIDReusePolicy
-from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 
 from app.core.config import Settings
+from app.core.errors import ConflictError
 from app.core.ids import IdPrefix, encode
+from app.modules.execution.application.policy import ERROR_STATE
+from app.modules.execution.application.services import NodeWriteError
 from app.modules.execution.domain.entities import Workspace
 from app.modules.execution.domain.value_objects import WorkspaceSignal
 
 LIFECYCLE_WORKFLOW = "WorkspaceLifecycleWorkflow"
+WRITE_FILES_UPDATE = "write_files"
 
 
 class TemporalWorkspaceOrchestrator:
@@ -53,6 +57,22 @@ class TemporalWorkspaceOrchestrator:
 
     async def signal(self, workflow_id: str, signal: WorkspaceSignal) -> None:
         await self._client.get_workflow_handle(workflow_id).signal(signal.value)
+
+    async def write_files(self, workflow_id: str, files: dict[str, str]) -> dict[str, Any]:
+        # An Update (not a signal) so the caller learns whether the node wrote them.
+        try:
+            result: dict[str, Any] = await self._client.get_workflow_handle(workflow_id).execute_update(
+                WRITE_FILES_UPDATE, {"files": files}, result_type=dict
+            )
+        except WorkflowUpdateFailedError as exc:
+            cause: BaseException | None = exc.cause
+            while cause is not None and not isinstance(cause, ApplicationError):
+                cause = cause.__cause__
+            if isinstance(cause, ApplicationError) and cause.type == "OCTO_EXEC_NOT_RUNNING":
+                raise ConflictError(cause.message, code=ERROR_STATE) from exc
+            message = cause.message if isinstance(cause, ApplicationError) else str(exc)
+            raise NodeWriteError(f"The sandbox could not take the files: {message}") from exc
+        return result
 
 
 class Ed25519TicketSigner:

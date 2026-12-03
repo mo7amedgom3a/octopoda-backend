@@ -30,6 +30,9 @@ class _RecordingChannel:
     async def tool_started(self, call_id: UUID, name: str, arguments: JsonDict) -> None:
         return None
 
+    async def tool_progress(self, call_id: UUID, data: JsonDict) -> None:
+        return None  # an MCP call is request/response: nothing streams
+
     async def tool_finished(
         self,
         call_id: UUID,

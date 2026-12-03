@@ -38,6 +38,7 @@ from app.modules.agents.application.skills.base import Draft, SkillContext
 from app.modules.agents.application.skills.iac import Decl, Edge
 from app.modules.agents.application.skills.intent import Intent, parse
 from app.modules.agents.graph.context import (
+    MAX_CATALOG_BYTES,
     fence_facts,
     fence_text,
     fence_tool,
@@ -232,18 +233,9 @@ async def iac_specialist(deps: RunDeps, intent: Intent) -> Draft:
                 label="existing",
             ),
             fence_facts(
-                [
-                    {
-                        "typeKey": kind.get("typeKey"),
-                        "allowedParents": kind.get("allowedParents", []),
-                        "requiredAttrs": kind.get("requiredAttrs", []),
-                        "defaults": kind.get("defaults", {}),
-                        "companions": kind.get("companions", []),
-                        "connections": kind.get("connections", []),
-                    }
-                    for kind in kinds
-                ],
+                [_catalog_fact(kind) for kind in kinds],
                 label="catalog",
+                max_bytes=MAX_CATALOG_BYTES,
             ),
             f"Request:\n{deps.request.text}",
         )
@@ -282,6 +274,16 @@ async def iac_specialist(deps: RunDeps, intent: Intent) -> Draft:
     if draft.rationale:
         built.data["rationale"] = draft.rationale[:500]
     return built
+
+
+_CATALOG_FIELDS = ("allowedParents", "requiredAttrs", "attributes", "defaults", "companions", "connections")
+
+
+def _catalog_fact(kind: JsonDict) -> JsonDict:
+    """One kind of the design contract, without empty fields (the catalog is large)."""
+    fact: JsonDict = {"typeKey": kind.get("typeKey")}
+    fact.update({name: kind[name] for name in _CATALOG_FIELDS if kind.get(name)})
+    return fact
 
 
 def _declarations(draft: OctoDraft, existing: set[str]) -> tuple[list[Decl], list[Edge]]:

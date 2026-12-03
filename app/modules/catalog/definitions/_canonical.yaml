@@ -105,6 +105,11 @@ canonicalKinds:
     name: NAT gateway
     description: Outbound-only internet access for private subnets.
     iconKey: aws/resource/amazon-vpc/nat-gateway
+  - id: elastic_ip
+    category: networking
+    name: Elastic IP
+    description: Static public IPv4 address for a NAT gateway or instance.
+    iconKey: aws/resource/amazon-ec2/elastic-ip-address
   - id: serverless_function
     category: compute
     name: Serverless function
@@ -230,6 +235,12 @@ canonicalKinds:
     name: AI agent identity
     description: Workload identity and outbound credential provider.
     iconKey: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  - id: ai_platform
+    category: ai
+    name: AI platform
+    isContainer: true
+    description: Logical boundary for a managed AI service family.
+    iconKey: aws/service/artificial-intelligence/amazon-bedrock
   - id: database_subnet_group
     category: database
     name: Database subnet group

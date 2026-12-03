@@ -16,10 +16,16 @@ class ApiModel(BaseModel):
 class CreateWorkspaceIn(ApiModel):
     profile: Profile = Profile.SMALL
     # The scanner image is internal to evidence; users choose only the interactive images.
-    image: Literal["base", "terraform"] = Field(
-        default="terraform", description="Allowlisted sandbox image key"
+    image: Literal["base", "terraform", "workbench"] = Field(
+        default="terraform",
+        description="Allowlisted sandbox image key (workbench: OpenTofu, Checkov, TFLint, offline providers)",
     )
     ttl_minutes: int | None = Field(default=None, ge=5, le=480, description="Auto-delete after (default 60)")
+    architecture: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Architecture public id (arc_…) this sandbox is for; it must be in the project",
+    )
 
 
 class WorkspaceErrorOut(ApiModel):
@@ -30,6 +36,7 @@ class WorkspaceErrorOut(ApiModel):
 class WorkspaceOut(ApiModel):
     id: str
     project_id: str
+    architecture_id: str | None = None
     status: str
     profile: str
     image: str
@@ -55,3 +62,21 @@ class TerminalTicketOut(ApiModel):
     protocol: str
     expires_at: datetime
     ttl_seconds: int
+
+
+class WriteFilesIn(ApiModel):
+    """Load Terraform: render the architecture into the sandbox. Give a version or a proposal, or
+    neither for the live head."""
+
+    architecture: str | None = Field(
+        default=None, max_length=64, description="arc_…; defaults to the workspace's architecture"
+    )
+    version: str | None = Field(default=None, max_length=64, description="ver_… to render")
+    proposal: str | None = Field(default=None, max_length=64, description="prp_… whose result to render")
+
+
+class FilesWrittenOut(ApiModel):
+    path: str = Field(description="Directory inside the sandbox, e.g. /workspace/orders-api")
+    files: int
+    bytes: int
+    source: str = Field(description='What was rendered: "version 12", "the live head", "proposal prp_…"')

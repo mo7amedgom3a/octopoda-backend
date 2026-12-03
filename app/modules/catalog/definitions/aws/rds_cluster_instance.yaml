@@ -1,0 +1,37 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_rds_cluster_instance
+  provider: aws
+  service: rds
+  canonicalKind: relational_database
+  displayName: Aurora instance
+  description: One writer or reader instance in an Aurora cluster. Use db.serverless for Serverless v2.
+  icon: aws/service/databases/amazon-aurora
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_rds_cluster, via: cluster_identifier, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 72}
+  fieldOrder: [identifier, instance_class, engine, publicly_accessible]
+  fields:
+    identifier: {label: Instance identifier}
+    instance_class: {label: Instance class}
+    engine: {label: Engine}
+    publicly_accessible: {label: Publicly accessible}
+
+schema:
+  defaults: {engine: aurora-mysql, publicly_accessible: false}
+  require: [instance_class]
+
+terraform:
+  resource: aws_rds_cluster_instance
+  importFrom: [aws_rds_cluster_instance]
+
+replaceOn: [identifier, instance_class, engine]

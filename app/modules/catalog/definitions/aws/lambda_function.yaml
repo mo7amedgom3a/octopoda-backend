@@ -50,6 +50,11 @@ connections:
       iam:
         reads_writes: [rds-db:connect]
       compiles: [iam_statement, env_ref, sg_rule]
+    - to: aws_rds_cluster
+      intents: [reads_writes]
+      iam:
+        reads_writes: [rds-db:connect]
+      compiles: [iam_statement, env_ref]
     - to: aws_sqs_queue
       intents: [publishes_to]
       iam:

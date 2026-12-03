@@ -203,6 +203,12 @@
       "file": "aws_ecs_task_definition.attributes.json",
       "sha256": "5e07742f03bafb6d8035835e32370fbe915e2abbfacb3d3dd457d94a5a3ba283"
     },
+    "aws_eip": {
+      "role": "attachment",
+      "providerSchemaVersion": 0,
+      "file": "aws_eip.attributes.json",
+      "sha256": "500599bc4034cb8b3b80dbad36dd69d047514914a89216338ed5b99147c43769"
+    },
     "aws_iam_role": {
       "role": "helper",
       "providerSchemaVersion": 0,
@@ -263,6 +269,18 @@
       "file": "aws_nat_gateway.attributes.json",
       "sha256": "e44ed892e74e46d072e81090acb9830ef63311f035038ff3c31ca700ccf3b5b0"
     },
+    "aws_rds_cluster": {
+      "role": "primary",
+      "providerSchemaVersion": 1,
+      "file": "aws_rds_cluster.attributes.json",
+      "sha256": "8b83d989fdb9104c591793b9b26b12445db6ed5873c7d0b1d64994a002579d00"
+    },
+    "aws_rds_cluster_instance": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_rds_cluster_instance.attributes.json",
+      "sha256": "ccbef89f71b7c7de05e6e3c8ada21e933cc943906c45b951d2494e3868c45781"
+    },
     "aws_route": {
       "role": "attachment",
       "providerSchemaVersion": 0,
@@ -298,6 +316,24 @@
       "providerSchemaVersion": 0,
       "file": "aws_s3_bucket.attributes.json",
       "sha256": "262cc0e6455b56765f765d8fa4648440dec3da75de622b3399b7dadd35de8a40"
+    },
+    "aws_s3_bucket_policy": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_s3_bucket_policy.attributes.json",
+      "sha256": "db6192e1f64733f09bb5c9467562b89bfb6f13fd561140f0785be8970b557aee"
+    },
+    "aws_s3_bucket_public_access_block": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_s3_bucket_public_access_block.attributes.json",
+      "sha256": "1ee61ab40faa0ec3c3962eeeccc6aa723c5520224b248a17a2687cf8291136f6"
+    },
+    "aws_s3_bucket_website_configuration": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_s3_bucket_website_configuration.attributes.json",
+      "sha256": "bd7742214df0f0c6b4d316bdb8af0435a18f1b607af23b7173b9fa1604e7c201"
     },
     "aws_s3vectors_index": {
       "role": "attachment",

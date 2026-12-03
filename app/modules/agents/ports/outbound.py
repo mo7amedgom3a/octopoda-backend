@@ -16,7 +16,7 @@ proposal in the studio.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID
@@ -123,8 +123,21 @@ class SandboxBackend(Protocol):
         proposal_id: UUID | None,
         *,
         scan: bool,
+        run_id: UUID | None = None,
+        on_started: Callable[[], Awaitable[None]] | None = None,
     ) -> JsonDict:
-        """``{ok, steps, diagnostics, findings: [{ruleId, severity, title, componentId, handle}]}``."""
+        """``{ok, steps, diagnostics, findings: [{ruleId, severity, title, componentId, handle}],
+        logTail}``. ``run_id`` names the sandbox (``ws_`` of it); ``on_started`` runs right before
+        the sandbox starts, so a viewer can attach to it."""
+        ...
+
+
+class SandboxTerminalBackend(Protocol):
+    """Read-only terminal tickets for the sandbox of an agent's check (``ws_`` of ``run_id``)."""
+
+    def view_ticket(self, actor: ActorContext, org_id: UUID, run_id: UUID) -> JsonDict:
+        """``{ticket, workspaceId, path, url, protocol, expiresAt, ttlSeconds}``; raises a
+        ``ConflictError`` when live terminals are not available on this deployment."""
         ...
 
 

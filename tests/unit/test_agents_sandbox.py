@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.ids import IdPrefix, encode
 from app.modules.agents.graph.runtime import LangGraphRuntime
 from app.modules.agents.ports.outbound import AgentRequest
 from app.modules.agents.testing import harness
@@ -175,6 +176,49 @@ async def test_sandbox_tools_have_a_per_run_quota() -> None:
 
 
 @pytest.mark.asyncio
+async def test_verifier_uses_the_callers_run_id_and_returns_the_session_log() -> None:
+    sandbox = ScriptedSandbox()
+    run_id = uuid4()
+    outcome = await DraftVerifier(sandbox=sandbox, backend="http", plugin_dir=None).verify(
+        replace(_request(scan=True), run_id=run_id)
+    )
+    assert sandbox.plans[0].run_id == str(run_id)
+    assert sandbox.plans[0].workspace_id == encode(IdPrefix.WORKSPACE, run_id)
+    assert "$ tofu fmt -check -recursive -list=true" in outcome.log
+    assert "[exit 0" in outcome.log
+    assert "parsed into the check's result" in outcome.log  # tool JSON is summarised, not copied
+    assert "sanitized artifact" not in outcome.log  # a draft stores nothing
+
+
+@pytest.mark.asyncio
+async def test_a_sandbox_check_streams_progress_and_keeps_its_log_out_of_the_model() -> None:
+    fake = FakeBackends(components=[component("main", "aws_vpc")])
+    fake.verify_result = {**fake.verify_result, "logTail": "$ tofu validate\nSuccess!\n"}
+    rig = harness(fake)
+
+    result = await rig.tools.call("sandbox_validate")
+
+    assert "logTail" not in result  # the model sees steps and findings, not the session
+    kinds = [kind for kind, _, _ in rig.emit.events]
+    assert kinds == ["tool_call", "tool_progress", "tool_result"]
+    call_id = rig.emit.events[0][1]
+    assert all(event[1] == call_id for event in rig.emit.events)
+    assert rig.emit.events[1][2] == {
+        "workspaceId": encode(IdPrefix.WORKSPACE, call_id),
+        "phase": "sandbox_started",
+    }
+    assert fake.verifications[-1]["runId"] == call_id  # the sandbox is named after the call
+    assert rig.emit.tool_calls[-1]["result"]["logTail"] == "$ tofu validate\nSuccess!\n"
+
+
+@pytest.mark.asyncio
+async def test_other_tools_do_not_report_sandbox_progress() -> None:
+    rig = harness(FakeBackends(components=[component("main", "aws_vpc")]))
+    await rig.tools.call("render_terraform")
+    assert [kind for kind, _, _ in rig.emit.events] == ["tool_call", "tool_result"]
+
+
+@pytest.mark.asyncio
 async def test_finalize_verifies_the_proposal_when_enabled() -> None:
     world = FakeBackends(
         components=[component("main", "aws_vpc"), component("a", "aws_subnet", parent="main")]
@@ -189,7 +233,9 @@ async def test_finalize_verifies_the_proposal_when_enabled() -> None:
     outcome = await LangGraphRuntime(ScriptedRouter(), sandbox_verify=True).run(
         AgentRequest(agent="iac", text="Add an SQS queue for payments", architecture="a"), rig.tools, rig.emit
     )
-    assert world.verifications == [{"proposalId": outcome.proposal_id, "scan": False}]
+    assert [{k: v for k, v in item.items() if k != "runId"} for item in world.verifications] == [
+        {"proposalId": outcome.proposal_id, "scan": False}
+    ]
     assert outcome.report["verify"]["ok"] is False
     assert outcome.report["verify"]["diagnostics"] == ["error: Unsupported argument"]
     assert "did not validate in the sandbox" in " ".join(outcome.report["review"]["reasons"])

@@ -13,6 +13,7 @@ from fastapi import APIRouter, Body
 
 from app.api.deps import ArchitectureContext, ArchitectureCostServiceDep, CostServiceDep, PrincipalDep
 from app.modules.cost.api import schemas
+from app.modules.cost.application.bedrock_models import MODELS
 from app.modules.cost.application.usage import PROFILES
 
 router = APIRouter(tags=["cost"])
@@ -26,6 +27,24 @@ router = APIRouter(tags=["cost"])
 )
 async def list_profiles(_: PrincipalDep) -> list[schemas.UsageProfileOut]:
     return [schemas.UsageProfileOut.of(profile) for profile in PROFILES.values()]
+
+
+@router.get(
+    "/cost/models",
+    response_model=list[schemas.BedrockModelOut],
+    response_model_by_alias=True,
+    summary="Sample Bedrock models for the optional model-inference estimate",
+)
+async def list_models(_: PrincipalDep) -> list[schemas.BedrockModelOut]:
+    return [
+        schemas.BedrockModelOut(
+            id=model.id,
+            label=model.label,
+            input_per_million=round(model.input_per_token * 1_000_000, 6),
+            output_per_million=round(model.output_per_token * 1_000_000, 6),
+        )
+        for model in MODELS.values()
+    ]
 
 
 @router.post(

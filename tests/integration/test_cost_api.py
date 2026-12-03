@@ -218,12 +218,22 @@ def test_unknown_region_is_a_422_with_supported_regions(client: TestClient) -> N
 def test_estimates_require_authentication(client: TestClient) -> None:
     assert client.post("/v1/cost/estimates", json=GOLDEN).status_code == 401
     assert client.get("/v1/cost/profiles").status_code == 401
+    assert client.get("/v1/cost/models").status_code == 401
 
 
 def test_profiles(client: TestClient) -> None:
     res = client.get("/v1/cost/profiles", headers=_auth(_sign_in(client)))
     assert res.status_code == 200
     assert [p["name"] for p in res.json()] == ["sandbox", "growth", "scale"]
+
+
+def test_models_are_the_sample_catalog(client: TestClient) -> None:
+    res = client.get("/v1/cost/models", headers=_auth(_sign_in(client)))
+    assert res.status_code == 200
+    models = {model["id"]: model for model in res.json()}
+    assert {"claude-3-5-sonnet", "claude-3-haiku", "deepseek-v3.2", "deepseek-r1", "nova-pro"} <= set(models)
+    assert models["claude-3-5-sonnet"]["inputPerMillion"] == 3.0
+    assert models["deepseek-r1"]["outputPerMillion"] == 5.4
 
 
 def test_architecture_estimate_prices_the_live_graph(client: TestClient) -> None:

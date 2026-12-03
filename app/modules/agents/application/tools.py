@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 from uuid import UUID
 
+from app.core.ids import IdPrefix, encode
 from app.modules.agents.domain.redaction import redact, truncate
 from app.modules.agents.ports.outbound import JsonDict, ToolBackends, ToolSpec
 from app.shared.authz import ActorContext
@@ -30,6 +31,9 @@ ERROR_TOOL = "OCTO_AGENT_500_TOOL"
 ERROR_SANDBOX_QUOTA = "OCTO_AGENT_429_SANDBOX_QUOTA"
 SANDBOX_TOOLS = frozenset({"sandbox_validate", "sandbox_scan"})
 MAX_STORED_BYTES = 8_000
+#: A sandbox tool's session log: it goes to the stream and the stored row (for replay), never to
+#: the model, which sees the parsed steps, diagnostics and findings instead.
+LOG_TAIL_KEY = "logTail"
 MAX_OPS = 200
 
 
@@ -160,6 +164,10 @@ class ToolChannel(Protocol):
 
     async def tool_started(self, call_id: UUID, name: str, arguments: JsonDict) -> None: ...
 
+    async def tool_progress(self, call_id: UUID, data: JsonDict) -> None:
+        """A running call's progress, e.g. ``{workspaceId, phase: 'sandbox_started'}``."""
+        ...
+
     async def tool_finished(
         self,
         call_id: UUID,
@@ -205,11 +213,13 @@ class ToolBox:
         self.calls = 0
         self.sandbox_runs = 0
         self.result_bytes = 0
+        self._call_id: UUID | None = None
 
     async def call(self, name: str, **arguments: Any) -> JsonDict:
         if await self._channel.cancelled():
             raise RunCancelledError
         call_id = new_id()
+        self._call_id = call_id
         stored_args = truncate(redact(arguments), max_bytes=MAX_STORED_BYTES)
         await self._channel.tool_started(call_id, name, stored_args)
         started = time.monotonic()
@@ -226,13 +236,17 @@ class ToolBox:
                 raise
             except Exception as exc:  # noqa: BLE001 - a tool failure is data for the model
                 result = _error(ERROR_TOOL, f"{exc.__class__.__name__}: {exc}"[:500])
+        log_tail = result.pop(LOG_TAIL_KEY, None)
         self.calls += 1
         self.result_bytes += len(str(result))
+        stored = truncate(redact(result), max_bytes=MAX_STORED_BYTES)
+        if isinstance(log_tail, str) and log_tail:
+            stored = {**stored, LOG_TAIL_KEY: log_tail}  # already redacted and capped by evidence
         await self._channel.tool_finished(
             call_id,
             name,
             arguments=stored_args,
-            result=truncate(redact(result), max_bytes=MAX_STORED_BYTES),
+            result=stored,
             ok="error" not in result,
             denied=denied,
             latency_ms=int((time.monotonic() - started) * 1000),
@@ -366,6 +380,14 @@ class ToolBox:
         if self.sandbox_runs >= self._scope.sandbox_quota:
             return _error(ERROR_SANDBOX_QUOTA, f"At most {self._scope.sandbox_quota} sandbox runs per run")
         self.sandbox_runs += 1
+        call_id = self._call_id or new_id()
+
+        async def started() -> None:
+            # The sandbox is named after the tool call, so the chat can attach to it read-only.
+            await self._channel.tool_progress(
+                call_id, {"workspaceId": encode(IdPrefix.WORKSPACE, call_id), "phase": "sandbox_started"}
+            )
+
         return await self._b.sandbox.verify(
             self._scope.agent_actor,
             self._scope.org_id,
@@ -373,6 +395,8 @@ class ToolBox:
             self._scope.architecture_id,
             proposal,
             scan=scan,
+            run_id=call_id,
+            on_started=started,
         )
 
     async def _search_knowledge(self, query: str, limit: int = 3) -> JsonDict:
@@ -385,6 +409,7 @@ def _error(code: str, message: str) -> JsonDict:
 
 __all__ = [
     "ERROR_DENIED",
+    "LOG_TAIL_KEY",
     "SANDBOX_TOOLS",
     "TOOL_NAMES",
     "TOOL_SPECS",

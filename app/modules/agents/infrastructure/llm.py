@@ -1,10 +1,16 @@
-"""LLM client adapter: LangChain chat models routed through Cloudflare AI Gateway.
+"""LLM client adapter: LangChain chat models over an OpenAI-compatible provider.
 
-Uses the gateway's OpenAI-compatible endpoint:
-``https://gateway.ai.cloudflare.com/v1/{account}/{gateway}/compat``. The model name is
-``{provider}/{model}`` or ``dynamic/{route}``, so switching models is a settings/dashboard change.
-An OpenAI-compatible base (``OPENAI_API_BASE``/``OPENAI_API_KEY``) takes precedence (local dev,
-a self-hosted proxy).
+Provider precedence for chat:
+
+1. An OpenAI-compatible base (``OPENAI_API_BASE``/``OPENAI_API_KEY``): local dev, a self-hosted proxy.
+2. OpenRouter (``OPENROUTER_API_KEY``), default model ``OPENROUTER_MODEL``
+   (``deepseek/deepseek-v4.1-flash-1017``).
+3. Cloudflare AI Gateway's compat endpoint:
+   ``https://gateway.ai.cloudflare.com/v1/{account}/{gateway}/compat``, with model names
+   ``{provider}/{model}`` or ``dynamic/{route}``.
+
+Embeddings prefer the OpenAI-compatible base, then the Cloudflare gateway, then OpenRouter, so a
+Workers AI embedding model keeps working while chat runs on OpenRouter.
 
 ``GatewayModelRouter`` picks the model per agent: ``AGENTS_MODELS[agent]``, else the agent's tier
 (``AGENTS_MODEL_STRONG`` for planner/iac/security/reviewer, ``AGENTS_MODEL_FAST`` for the rest),
@@ -29,6 +35,21 @@ class LlmNotConfiguredError(RuntimeError):
     pass
 
 
+def _openai_compatible(settings: Settings) -> bool:
+    return bool(settings.openai_api_key or settings.openai_api_base)
+
+
+def _openrouter_key(settings: Settings) -> SecretStr | None:
+    key = settings.openrouter_api_key
+    return key if key is not None and key.get_secret_value() else None
+
+
+def _cloudflare_key(settings: Settings) -> SecretStr | None:
+    if settings.cloudflare_account_id and settings.cloudflare_gateway_id:
+        return settings.cloudflare_api_token
+    return None
+
+
 def gateway_base_url(settings: Settings) -> str:
     if not (settings.cloudflare_account_id and settings.cloudflare_gateway_id):
         raise LlmNotConfiguredError("ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID must be set")
@@ -36,37 +57,22 @@ def gateway_base_url(settings: Settings) -> str:
 
 
 def llm_configured(settings: Settings) -> bool:
-    if settings.openai_api_key or settings.openai_api_base:
-        return True
-    return bool(
-        settings.cloudflare_account_id and settings.cloudflare_gateway_id and settings.cloudflare_api_token
-    )
+    return _openai_compatible(settings) or bool(_openrouter_key(settings) or _cloudflare_key(settings))
 
 
 def default_model(settings: Settings) -> str:
-    if settings.openai_api_key or settings.openai_api_base:
+    if _openai_compatible(settings):
         return settings.openai_model or "gpt-4.1-mini"
+    if _openrouter_key(settings):
+        return settings.openrouter_model
     return settings.llm_model
 
 
-def build_chat_model(settings: Settings, *, model: str | None = None) -> ChatOpenAI:
-    if settings.openai_api_key or settings.openai_api_base:
-        return ChatOpenAI(
-            model=model or settings.openai_model or "gpt-4.1-mini",
-            base_url=settings.openai_api_base,
-            api_key=settings.openai_api_key or "not-required",
-            temperature=0,
-            max_completion_tokens=settings.llm_max_tokens,
-            timeout=settings.llm_timeout_seconds,
-            max_retries=2,
-            stream_usage=True,
-        )
-    if settings.cloudflare_api_token is None:
-        raise LlmNotConfiguredError("CLOUDFLARE_API_TOKEN must be set")
+def _chat(*, model: str, base_url: str | None, api_key: SecretStr | str, settings: Settings) -> ChatOpenAI:
     return ChatOpenAI(
-        model=model or settings.llm_model,
-        base_url=gateway_base_url(settings),
-        api_key=settings.cloudflare_api_token,
+        model=model,
+        base_url=base_url,
+        api_key=api_key if isinstance(api_key, SecretStr) else SecretStr(api_key),
         temperature=0,
         max_completion_tokens=settings.llm_max_tokens,
         timeout=settings.llm_timeout_seconds,
@@ -75,30 +81,56 @@ def build_chat_model(settings: Settings, *, model: str | None = None) -> ChatOpe
     )
 
 
+def build_chat_model(settings: Settings, *, model: str | None = None) -> ChatOpenAI:
+    if _openai_compatible(settings):
+        return _chat(
+            model=model or settings.openai_model or "gpt-4.1-mini",
+            base_url=settings.openai_api_base,
+            api_key=settings.openai_api_key or "not-required",
+            settings=settings,
+        )
+    if openrouter_key := _openrouter_key(settings):
+        return _chat(
+            model=model or settings.openrouter_model,
+            base_url=settings.openrouter_base_url,
+            api_key=openrouter_key,
+            settings=settings,
+        )
+    if settings.cloudflare_api_token is None:
+        raise LlmNotConfiguredError("OPENROUTER_API_KEY or CLOUDFLARE_API_TOKEN must be set")
+    return _chat(
+        model=model or settings.llm_model,
+        base_url=gateway_base_url(settings),
+        api_key=settings.cloudflare_api_token,
+        settings=settings,
+    )
+
+
 def build_embeddings(settings: Settings) -> Embeddings | None:
-    """Embeddings for RAG through the same gateway, or ``None`` when not configured."""
+    """Embeddings for RAG, or ``None`` when not configured."""
     model = settings.agents_embedding_model
     if not model or not llm_configured(settings):
         return None
-    if settings.openai_api_key or settings.openai_api_base:
-        return OpenAIEmbeddings(
-            model=model,
-            openai_api_base=settings.openai_api_base,
-            openai_api_key=SecretStr(settings.openai_api_key or "not-required"),
-            dimensions=EMBEDDING_DIMENSIONS,
-            check_embedding_ctx_length=False,
-        )
+    base: str | None
+    if _openai_compatible(settings):
+        base, key = settings.openai_api_base, SecretStr(settings.openai_api_key or "not-required")
+    elif cloudflare_key := _cloudflare_key(settings):
+        base, key = gateway_base_url(settings), cloudflare_key
+    elif openrouter_key := _openrouter_key(settings):
+        base, key = settings.openrouter_base_url, openrouter_key
+    else:
+        return None
     return OpenAIEmbeddings(
         model=model,
-        openai_api_base=gateway_base_url(settings),
-        openai_api_key=settings.cloudflare_api_token,
+        openai_api_base=base,
+        openai_api_key=key,
         dimensions=EMBEDDING_DIMENSIONS,
         check_embedding_ctx_length=False,
     )
 
 
 class GatewayModelRouter:
-    """``graph.models.ModelRouter`` over the gateway: one cached client per model name."""
+    """``graph.models.ModelRouter`` over the configured provider: one cached client per model name."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings

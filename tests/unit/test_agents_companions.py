@@ -1,6 +1,7 @@
 """The deterministic Lambda companion/role normalization (``skills/iac.py``)."""
 
-from app.modules.agents.application.skills.iac import Decl, _prepare_declarations
+from app.modules.agents.adapters.catalog_adapter import attribute_names
+from app.modules.agents.application.skills.iac import Decl, _prepare_declarations, strip_unknown_keys
 
 
 def test_a_referenced_role_becomes_the_lambda_companion() -> None:
@@ -36,3 +37,29 @@ def test_an_existing_role_reference_is_left_for_the_exporter() -> None:
 
     assert function.attrs["role"] == "notifications-exec-role"
     assert not any(item.alias == "iam-role" for item in prepared)
+
+
+def test_attribute_names_are_compact_and_closed() -> None:
+    schema = {
+        "additionalProperties": False,
+        "properties": {
+            "bucket": {"type": "string"},
+            "id": {"type": "string"},
+            "tags": {"type": "object", "additionalProperties": {"type": "string"}},
+            "index_document": {"type": "array", "items": {"type": "object"}, "maxItems": 1},
+            "aliases": {"type": "array", "items": {"type": "string"}},
+        },
+    }
+    assert attribute_names(schema) == "bucket, tags{}, index_document[], aliases"
+    assert attribute_names({"properties": {}}) == "*"
+
+
+def test_strip_unknown_keys_keeps_the_declaration() -> None:
+    decl = Decl("s3", "site", {"bucket": "site", "acl": "public-read"})
+    text = f"architecture demo\n\n{decl.line()}\n"
+    errors = [{"code": "OCTO_DSL_SEM_UNKNOWN_KEY", "message": "s3 has no attribute 'acl'.", "line": 3}]
+
+    notes = strip_unknown_keys(text, errors, [decl])
+
+    assert decl.attrs == {"bucket": "site"}
+    assert notes == ["Dropped `acl` from `site`: s3 has no such attribute."]

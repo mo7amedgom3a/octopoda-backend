@@ -177,13 +177,15 @@ async def get_artifact(
     read: ReadServiceDep,
     name: Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[a-z0-9_.-]+$")],
 ) -> Response:
-    data, url = await read.artifact(context.actor, context.run, name)
+    # The replay log is small and read by the browser itself (a redirect to object storage would
+    # need CORS there); tool reports may be large, so they redirect to a presigned URL.
+    data, url = await read.artifact(context.actor, context.run, name, redirect=not name.endswith(".log"))
     if url is not None:
         return RedirectResponse(url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
     assert data is not None  # noqa: S101 - the service returns bytes or a URL
     return Response(
         content=data,
-        media_type="application/json",
+        media_type="text/plain; charset=utf-8" if name.endswith(".log") else "application/json",
         headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
 

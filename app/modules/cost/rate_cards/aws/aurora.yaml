@@ -1,0 +1,16 @@
+# Amazon Aurora Serverless v2 (us-east-1 list rates).
+provider: aws
+serviceCode: AmazonRDS
+sourceUrl: https://aws.amazon.com/rds/aurora/pricing/
+effectiveDate: 2026-12-03
+regions: [us-east-1, us-west-2]
+skus:
+  - code: aurora.acu.hours
+    unit: ACU-Hours
+    rate: 0.12
+  - code: aurora.storage
+    unit: GB-Month
+    rate: 0.1
+  - code: aurora.io.requests
+    unit: Requests
+    rate: 0.0000002

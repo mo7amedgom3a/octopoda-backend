@@ -26,6 +26,8 @@ from app.shared.vocabulary import ActorRef
 class Workspace(Entity):
     org_id: UUID
     project_id: UUID
+    #: The architecture this sandbox was opened for (its Terminal page), if any.
+    architecture_id: UUID | None = None
     created_by: ActorRef
     profile: Profile
     image_key: ImageKey

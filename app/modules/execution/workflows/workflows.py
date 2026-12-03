@@ -90,6 +90,34 @@ class WorkspaceLifecycleWorkflow:
     def status(self) -> str:
         return self._status
 
+    @workflow.update(name="write_files")
+    async def write_files(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Copy files into ``/workspace`` of the ready sandbox (the Terminal page's Load Terraform).
+
+        Runs beside the main loop; the Go activity confines paths to the workspace directory."""
+        files = _files_payload(payload.get("files"))
+        result = await self._node(
+            WRITE_FILES,
+            {"workspace_id": self._p["workspace_id"], "files": files},
+            limit=timedelta(minutes=3),
+        )
+        return {
+            "files_written": int(result.get("files_written", 0)),
+            "bytes_written": int(result.get("bytes_written", 0)),
+        }
+
+    @write_files.validator
+    def _validate_write_files(self, payload: dict[str, Any]) -> None:
+        # Rejected before it reaches history: only a ready sandbox can take files.
+        if self._status != "ready":
+            raise ApplicationError(
+                f"Workspace is {self._status}; files need a ready workspace",
+                type="OCTO_EXEC_NOT_RUNNING",
+                non_retryable=True,
+            )
+        if not isinstance(payload.get("files"), dict) or not payload["files"]:
+            raise ApplicationError("files must be a non-empty object", type="OCTO_EXEC_INVALID_REQUEST")
+
     # --- main ---------------------------------------------------------------------------------
 
     @workflow.run

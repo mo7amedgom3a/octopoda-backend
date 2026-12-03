@@ -5,7 +5,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.modules.execution.domain.entities import TerminalTicket, Workspace
-from app.modules.execution.domain.value_objects import ImageKey
+from app.modules.execution.domain.value_objects import ImageKey, WorkspaceStatus
 
 
 class WorkspaceRepository(Protocol):
@@ -29,6 +29,10 @@ class WorkspaceRepository(Protocol):
         include_deleted: bool,
         limit: int,
         exclude_images: Collection[ImageKey] | None = None,
+    ) -> list[Workspace]: ...
+
+    async def latest_for_architecture(
+        self, org_id: UUID, architecture_id: UUID, *, statuses: Collection[WorkspaceStatus]
     ) -> list[Workspace]: ...
 
     async def count_active(

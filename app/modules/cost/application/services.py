@@ -132,6 +132,12 @@ class CostService:
             raise UnsupportedRegionError(missing, known)
         return run_estimate(data, book)
 
+    async def priced_regions(self, provider: Provider) -> frozenset[str] | None:
+        """``PricedRegions``: ``None`` for a provider that is not priced at all."""
+        if provider not in SUPPORTED_PROVIDERS:
+            return None
+        return await self._skus.known_regions(provider)
+
     async def estimate_architecture(
         self,
         actor: ActorContext,

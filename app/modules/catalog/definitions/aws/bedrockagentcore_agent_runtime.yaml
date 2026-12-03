@@ -11,7 +11,8 @@ metadata:
   scopeLevel: region
 placement:
   container: false
-  allowedParents: []
+  allowedParents:
+    - {kind: aws_agentcore}
 ui:
   shape: node
   defaultSize:

@@ -1,0 +1,134 @@
+architecture octopoda-platform
+
+# ---------------------------------------------------------------------------
+# Network: public edge for the NAT gateway, private subnet for the sandbox.
+# ---------------------------------------------------------------------------
+eip platform-eip domain=vpc
+
+vpc platform-vpc cidr_block=10.30.0.0/16
+  igw platform-igw
+
+  route-table platform-public-rt
+    route platform-default destination_cidr_block=0.0.0.0/0
+    route-association platform-public-assoc
+  route-table platform-private-rt
+    route platform-private-default destination_cidr_block=0.0.0.0/0
+
+  subnet platform-public-a availability_zone=us-east-1a cidr_block=10.30.0.0/24 tier=public
+    nat platform-nat allocation_id=platform-eip connectivity_type=public
+  subnet platform-private-a availability_zone=us-east-1a cidr_block=10.30.10.0/24 tier=private
+    ec2 platform-sandbox ami=ami-0c55b159cbfafe1f0 associate_public_ip_address=false instance_type=t3.medium
+
+  sg platform-sandbox-sg description="Sandbox runners: no inbound, egress through the NAT" name=platform-sandbox
+
+# ---------------------------------------------------------------------------
+# Edge: Route 53 -> CloudFront -> the S3 web app, with an ACM certificate.
+# ---------------------------------------------------------------------------
+route53-zone platform-zone name=platform.example.com
+  route53-record platform-web-dns name=www.platform.example.com type=A
+
+acm platform-cert domain_name=platform.example.com
+
+s3 platform-web bucket=platform-web-prod force_destroy=false
+s3 platform-artifacts bucket=platform-artifacts-prod force_destroy=false
+s3 platform-docs-bucket bucket=platform-docs-prod force_destroy=false
+
+cloudfront platform-cdn aliases=["www.platform.example.com"] comment="Octopoda platform web app" default_root_object=index.html
+
+# ---------------------------------------------------------------------------
+# Control plane: HTTP API -> Lambda, async worker <- SQS/EventBridge.
+# ---------------------------------------------------------------------------
+http-api platform-api name=platform-api
+
+lambda platform-api-fn function_name=platform-api handler=app.api memory_size=512 runtime=python3.13 timeout=30
+lambda platform-worker function_name=platform-worker handler=app.worker memory_size=512 runtime=python3.13 timeout=60
+lambda platform-tools function_name=platform-tools handler=app.tools memory_size=512 runtime=python3.13 timeout=30
+
+iam-role platform-api-role of platform-api-fn assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=platform-api-role
+iam-role platform-worker-role of platform-worker assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=platform-worker-role
+iam-role platform-tools-role of platform-tools assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=platform-tools-role
+
+dynamodb platform-runs billing_mode=PAY_PER_REQUEST hash_key=pk name=platform-runs range_key=sk
+
+sqs platform-runs-queue name=platform-runs-queue visibility_timeout_seconds=60
+
+event-bus platform-events name=platform-events
+  event-rule platform-run-requested event_pattern="{\"source\":[\"octopoda.platform\"],\"detail-type\":[\"RunRequested\"]}" name=platform-run-requested
+
+log-group platform-api-logs of platform-api-fn name=/aws/lambda/platform-api retention_in_days=30
+log-group platform-worker-logs of platform-worker name=/aws/lambda/platform-worker retention_in_days=30
+log-group platform-tools-logs of platform-tools name=/aws/lambda/platform-tools retention_in_days=30
+
+ecr platform-agent-image name=platform/agent
+
+kms platform-key description="Platform data key" enable_key_rotation=true
+  kms-alias platform-key-alias name=alias/platform
+
+secret platform-secret description="Platform model and integration credentials" kms_key_id=platform-key name=platform/credentials
+
+# ---------------------------------------------------------------------------
+# AgentCore container.
+# ---------------------------------------------------------------------------
+agentcore platform-agentcore
+  agentcore-runtime platform-runtime agent_runtime_name=platform_runtime description="Octopoda platform agents"
+    agentcore-endpoint platform-runtime-endpoint name=prod
+  agentcore-gateway platform-gateway authorizer_type=AWS_IAM name=platform-gateway protocol_type=MCP
+    agentcore-target platform-tools-target name=platform-tools
+  agentcore-memory platform-memory event_expiry_duration=30 name=platform_memory
+  agentcore-code platform-code name=platform_code
+  agentcore-browser platform-browser name=platform_browser
+
+iam-role platform-runtime-role of platform-runtime assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=platform-runtime-role
+iam-role platform-gateway-role of platform-gateway assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=platform-gateway-role
+
+# ---------------------------------------------------------------------------
+# Bedrock container.
+# ---------------------------------------------------------------------------
+bedrock platform-bedrock
+  bedrock-agent platform-agent agent_name=platform-agent foundation_model=anthropic.claude-3-5-sonnet-20240620-v1:0 instruction="Answer platform questions with the approved tools."
+    bedrock-agent-alias platform-agent-prod agent_alias_name=prod
+  bedrock-guardrail platform-guardrail blocked_input_messaging="I can't help with that request." blocked_outputs_messaging="I can't share that response." name=platform-guardrail
+    bedrock-guardrail-version platform-guardrail-v1 description="Production guardrail"
+  bedrock-kb platform-kb knowledge_base_configuration=[{"type":"VECTOR","vector_knowledge_base_configuration":[{"embedding_model_arn":"arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0"}]}] name=platform-kb
+    bedrock-datasource platform-docs name=platform-docs
+  bedrock-model platform-sonnet model_source=[{"copy_from":"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0"}] name=platform-sonnet
+
+iam-role platform-agent-role of platform-agent assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=platform-agent-role
+iam-role platform-kb-role of platform-kb assume_role_policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" name=platform-kb-role
+
+# ---------------------------------------------------------------------------
+# Vector store and observability resources.
+# ---------------------------------------------------------------------------
+vector-bucket platform-vectors vector_bucket_name=platform-vectors
+  vector-index platform-vectors-index data_type=float32 dimension=1024 distance_metric=cosine index_name=platform-vectors
+
+# ---------------------------------------------------------------------------
+# Wiring.
+# ---------------------------------------------------------------------------
+platform-default -> platform-igw : routes_to
+platform-public-assoc -> platform-public-a : routes_to
+platform-private-default -> platform-nat : routes_to
+
+platform-cdn -> platform-web : routes_to
+platform-cdn -> platform-cert : secured_by
+platform-web-dns -> platform-cdn : routes_to
+
+platform-api -> platform-api-fn : routes_to
+
+platform-api-fn -> platform-runs : reads_writes
+platform-api-fn -> platform-artifacts : reads_writes
+platform-api-fn -> platform-runs-queue : publishes_to
+platform-api-fn -> platform-events : publishes_to
+
+platform-runs-queue -> platform-worker : triggers
+platform-run-requested -> platform-worker : triggers
+platform-worker -> platform-runs : reads_writes
+platform-worker -> platform-artifacts : writes_to
+
+platform-sandbox -> platform-sandbox-sg : secured_by
+
+platform-runtime -> platform-agent-image : reads_from
+platform-tools-target -> platform-tools : invokes
+platform-kb -> platform-vectors-index : reads_writes
+platform-docs -> platform-docs-bucket : reads_from
+platform-agent -> platform-guardrail-v1 : secured_by

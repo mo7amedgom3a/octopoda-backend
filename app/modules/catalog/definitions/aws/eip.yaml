@@ -1,0 +1,34 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_eip
+  provider: aws
+  service: ec2
+  canonicalKind: elastic_ip
+  displayName: Elastic IP
+  description: Static public IPv4 address. A public NAT gateway needs one.
+  icon: aws/resource/amazon-ec2/elastic-ip-address
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+  fieldOrder: [domain, public_ipv4_pool]
+  fields:
+    domain: {label: Scope, widget: select}
+    public_ipv4_pool: {label: Public IPv4 pool}
+
+schema:
+  defaults: {domain: vpc}
+  enums: {domain: [vpc, standard]}
+
+terraform:
+  resource: aws_eip
+  importFrom: [aws_eip]
+
+replaceOn: []

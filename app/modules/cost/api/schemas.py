@@ -68,6 +68,13 @@ class ConnectionIn(ApiModel):
         )
 
 
+class BedrockModelOut(ApiModel):
+    id: str
+    label: str
+    input_per_million: float
+    output_per_million: float
+
+
 class EstimateIn(ApiModel):
     provider: Provider = Provider.AWS
     default_region: str = Field(min_length=1, max_length=32, examples=["us-east-1"])

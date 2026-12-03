@@ -72,6 +72,22 @@ class SqlWorkspaceRepository:
         rows = await self._session.scalars(query.order_by(m.WorkspaceRow.created_at.desc()).limit(limit))
         return [to_entity(Workspace, row) for row in rows]
 
+    async def latest_for_architecture(
+        self, org_id: UUID, architecture_id: UUID, *, statuses: Collection[WorkspaceStatus]
+    ) -> list[Workspace]:
+        """The architecture's workspaces in these statuses, newest first (a handful at most)."""
+        rows = await self._session.scalars(
+            sa.select(m.WorkspaceRow)
+            .where(
+                m.WorkspaceRow.org_id == org_id,
+                m.WorkspaceRow.architecture_id == architecture_id,
+                m.WorkspaceRow.status.in_(list(statuses)),
+            )
+            .order_by(m.WorkspaceRow.created_at.desc())
+            .limit(20)
+        )
+        return [to_entity(Workspace, row) for row in rows]
+
     async def count_active(
         self,
         org_id: UUID,

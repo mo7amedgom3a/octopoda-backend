@@ -35,6 +35,12 @@ class CostPort(Protocol):
         """Price a stored architecture's live graph."""
 
 
+class PricedRegions(Protocol):
+    """Which regions have prices loaded (``None``: the provider is not priced at all)."""
+
+    async def priced_regions(self, provider: Provider) -> frozenset[str] | None: ...
+
+
 __all__ = [
     "ConnectionSpec",
     "CostCategory",
@@ -42,6 +48,7 @@ __all__ = [
     "CostInput",
     "CostLine",
     "CostPort",
+    "PricedRegions",
     "ServiceSpec",
     "Unpriced",
     "UsageProfileName",

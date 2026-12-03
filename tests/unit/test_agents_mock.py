@@ -34,6 +34,9 @@ class Channel:
     async def tool_started(self, call_id: UUID, name: str, arguments: dict[str, Any]) -> None:
         return None
 
+    async def tool_progress(self, call_id: UUID, data: dict[str, Any]) -> None:
+        return None
+
     async def tool_finished(self, call_id: UUID, name: str, **record: Any) -> None:
         self.records.append({"tool": name, **record})
 

@@ -115,3 +115,33 @@ def test_signer_ed25519_round_trip() -> None:
     )
     assert claims["ws"] == ticket.workspace_id
     assert claims["typ"] == "terminal"
+
+
+def test_a_view_ticket_is_read_only_and_names_the_draft_sandbox() -> None:
+    signer = FakeSigner()
+    service = ScanTerminalTicketService(signer=signer, settings=settings())
+    org_id, run_id = uuid4(), uuid4()
+
+    ticket = service.issue_view(actor(), org_id=org_id, run_id=run_id)  # type: ignore[arg-type]
+
+    workspace = encode(IdPrefix.WORKSPACE, run_id)
+    assert ticket.workspace_id == workspace
+    assert ticket.path == f"/exec/v1/scans/{workspace}/terminal"
+    assert signer.claims is not None
+    assert signer.claims["mode"] == "view"
+    assert signer.claims["org"] == encode(IdPrefix.ORGANIZATION, org_id)
+
+
+def test_a_scan_ticket_has_no_view_mode() -> None:
+    signer = FakeSigner()
+    ScanTerminalTicketService(signer=signer, settings=settings()).issue(actor=actor(), run=run())  # type: ignore[arg-type]
+    assert signer.claims is not None
+    assert "mode" not in signer.claims
+
+
+def test_view_tickets_need_the_node_sandbox() -> None:
+    service = ScanTerminalTicketService(
+        signer=FakeSigner(), settings=settings(evidence_sandbox_backend="execution")
+    )
+    with pytest.raises(ConflictError):
+        service.issue_view(actor(), org_id=uuid4(), run_id=uuid4())  # type: ignore[arg-type]

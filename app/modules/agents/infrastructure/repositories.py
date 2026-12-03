@@ -144,6 +144,14 @@ class SqlToolCallRepository:
         self._session.add(to_row(call, ToolCallRow))
         await self._session.flush()
 
+    async def save(self, call: ToolCall) -> None:
+        await self._session.merge(to_row(call, ToolCallRow))
+        await self._session.flush()
+
+    async def get(self, call_id: UUID) -> ToolCall | None:
+        row = await self._session.get(ToolCallRow, call_id)
+        return to_entity(ToolCall, row) if row is not None else None
+
     async def list_for_runs(self, run_ids: Sequence[UUID]) -> list[ToolCall]:
         if not run_ids:
             return []

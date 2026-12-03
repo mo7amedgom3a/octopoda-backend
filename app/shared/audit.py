@@ -47,6 +47,7 @@ class AuditAction(StrEnum):
     GIT_REPOSITORY_DISCONNECTED = "git.repository_disconnected"
     GIT_SYNC_STARTED = "git.sync_started"
     GIT_SYNC_FINISHED = "git.sync_finished"
+    WORKSPACE_FILES_WRITTEN = "workspace.files_written"
 
 
 class AuditOutcome(StrEnum):

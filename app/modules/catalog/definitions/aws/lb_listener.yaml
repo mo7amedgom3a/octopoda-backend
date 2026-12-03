@@ -29,6 +29,9 @@ connections:
     - to: aws_acm_certificate
       intents: [secured_by]
       compiles: [acm_attachment]
+    - to: aws_lb_target_group
+      intents: [routes_to]
+      compiles: [listener_target_group]
 
 terraform:
   resource: aws_lb_listener

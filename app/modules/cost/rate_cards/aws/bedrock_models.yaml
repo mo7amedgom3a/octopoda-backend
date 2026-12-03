@@ -1,0 +1,17 @@
+# Optional model-inference samples. The default estimate excludes these token charges.
+provider: aws
+serviceCode: AmazonBedrock
+sourceUrl: https://aws.amazon.com/bedrock/pricing/
+effectiveDate: 2026-12-03
+regions: [us-east-1, us-west-2]
+skus:
+  - {code: claude-3-5-sonnet.input, unit: InputTokens, rate: 0.000003}
+  - {code: claude-3-5-sonnet.output, unit: OutputTokens, rate: 0.000015}
+  - {code: claude-3-haiku.input, unit: InputTokens, rate: 0.00000025}
+  - {code: claude-3-haiku.output, unit: OutputTokens, rate: 0.00000125}
+  - {code: deepseek-v3.2.input, unit: InputTokens, rate: 0.00000062}
+  - {code: deepseek-v3.2.output, unit: OutputTokens, rate: 0.00000185}
+  - {code: deepseek-r1.input, unit: InputTokens, rate: 0.00000135}
+  - {code: deepseek-r1.output, unit: OutputTokens, rate: 0.0000054}
+  - {code: nova-pro.input, unit: InputTokens, rate: 0.0000008}
+  - {code: nova-pro.output, unit: OutputTokens, rate: 0.0000032}

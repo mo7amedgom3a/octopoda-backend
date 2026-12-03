@@ -185,3 +185,26 @@ async def test_language_spec_lists_kinds_intents_and_a_tokenizer() -> None:
     assert writes["aliases"] == ["write"]
     assert set(spec["monarch"]["tokenizer"]) == {"root", "value", "actions"}
     assert spec["keywords"] == ["architecture", "of", "was"]
+
+
+async def test_public_s3_website_companions_nest_under_their_bucket() -> None:
+    svc, _, _ = service()
+    text = (
+        "s3 site bucket=site\n"
+        "  s3-website site-web\n"
+        "  s3-public-access site-public-access block_public_policy=false restrict_public_buckets=false\n"
+        '  s3-policy site-public-read policy="{}"\n'
+    )
+    result = await svc.compile(ORG, ARCH, text)
+    assert result.ok, [(d.code, d.message) for d in result.diagnostics]
+    adds = {op["component"]["handle"]: op["component"] for op in result.ops if op["op"] == "component.add"}
+    assert {adds[h]["kind"] for h in ("site-web", "site-public-access", "site-public-read")} == {
+        "aws_s3_bucket_website_configuration",
+        "aws_s3_bucket_public_access_block",
+        "aws_s3_bucket_policy",
+    }
+    assert all(adds[h].get("parentId") for h in ("site-web", "site-public-access", "site-public-read"))
+
+    rejected = await svc.compile(ORG, ARCH, "s3 site acl=public-read\n")
+    assert not rejected.ok
+    assert rejected.diagnostics[0].code == "OCTO_DSL_SEM_UNKNOWN_KEY"

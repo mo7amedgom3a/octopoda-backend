@@ -33,6 +33,8 @@ from app.modules.terraform.ports.outbound import (
 )
 
 GENERIC_KIND = "generic"
+#: Logical containers: they exist on the canvas and in the DSL tree but render no Terraform resource.
+GROUP_KINDS = frozenset({"aws_agentcore", "aws_bedrock"})
 UNRENDERABLE = "OCTO_TF_400_UNRENDERABLE_KIND"
 UNCOMPILED = "OCTO_TF_400_UNCOMPILED_EDGE"
 UNKNOWN_ATTRIBUTE = "OCTO_TF_400_UNKNOWN_ATTRIBUTE"
@@ -59,6 +61,7 @@ _COMPANION_ATTRIBUTE_BY_OWNER: dict[str, tuple[str, str]] = {
 _SECURITY_GROUP_ATTRIBUTE: dict[str, str] = {
     "aws_lambda_function": "vpc_config.security_group_ids",
     "aws_db_instance": "vpc_security_group_ids",
+    "aws_rds_cluster": "vpc_security_group_ids",
     "aws_lb": "security_groups",
     "aws_instance": "vpc_security_group_ids",
     "aws_ecs_service": "network_configuration.security_groups",
@@ -84,6 +87,12 @@ _COMPILED = frozenset(
         "ecs_network_subnet",
         "ecs_security_group",
         "ecs_load_balancer",
+        "lb_subnet",
+        "db_subnet_group_subnet",
+        "listener_target_group",
+        "gateway_target_lambda",
+        "agent_guardrail",
+        "kb_data_source",
         "agentcore_artifact",
         "knowledge_base_storage",
     }
@@ -95,6 +104,9 @@ _REFERENCE_COMPONENT: dict[str, tuple[str, str]] = {
     "db_subnet_group_name": ("aws_db_subnet_group", "name"),
     "parameter_group_name": ("aws_db_parameter_group", "name"),
     "task_definition": ("aws_ecs_task_definition", "arn"),
+    "allocation_id": ("aws_eip", "id"),
+    "kms_key_id": ("aws_kms_key", "arn"),
+    "customer_encryption_key_arn": ("aws_kms_key", "arn"),
 }
 
 #: What a Lambda needs to consume an SQS queue when the edge carries no explicit actions.
@@ -120,6 +132,7 @@ _REFERENCE_ATTRIBUTE: dict[str, str] = {
     "aws_db_instance": "address",
     "aws_lb_target_group": "arn",
     "aws_lb": "arn",
+    "aws_rds_cluster": "endpoint",
     "aws_iam_role": "arn",
 }
 
@@ -336,6 +349,8 @@ def _render(
     }
     for component_id in _topological_order(renderable):
         component = renderable[component_id]
+        if component.kind in GROUP_KINDS:
+            continue
         rule = rules.get(component.kind)
         if rule is None:
             rendered.warn(
@@ -395,6 +410,13 @@ def _component_body(  # noqa: PLR0912, PLR0917 - a renderer helper takes the con
         config.setdefault("desired_count", 1)
     if component.kind == "aws_kms_alias":
         config.setdefault("name", f"alias/{_slug(component.handle)}")
+    if component.kind in {
+        "aws_bedrockagentcore_agent_runtime",
+        "aws_bedrockagentcore_browser",
+        "aws_bedrockagentcore_code_interpreter",
+    }:
+        config.setdefault("network_configuration", [{"network_mode": "PUBLIC"}])
+    _apply_s3_defaults(component, components, config)
     _apply_parent(component, components, rule, properties, config, rendered)
     _apply_companions(component, components, properties, config, rendered)
     if component.kind == "aws_lambda_function" and _role_of(component, components) is None:
@@ -412,6 +434,27 @@ def _component_body(  # noqa: PLR0912, PLR0917 - a renderer helper takes the con
     _apply_edges(component, components, rule, properties, config, edges, rendered)
     _apply_tags(component, properties, config)
     return _body(config, properties)
+
+
+def _apply_s3_defaults(
+    component: _Component, components: Mapping[UUID, _Component], config: dict[str, Any]
+) -> None:
+    """S3 companions: a website needs a document; a policy waits for the bucket's access block."""
+    if component.kind == "aws_s3_bucket_website_configuration" and not (
+        {"index_document", "redirect_all_requests_to"} & set(config)
+    ):
+        config["index_document"] = [{"suffix": "index.html"}]
+    if component.kind == "aws_s3_bucket_policy" and component.parent_id is not None:
+        # AWS rejects a public policy while the bucket's public access block is still applied.
+        blocks = sorted(
+            item.address
+            for item in components.values()
+            if item.kind == "aws_s3_bucket_public_access_block" and item.parent_id == component.parent_id
+        )
+        if blocks:
+            depends = config.setdefault("depends_on", [])
+            if isinstance(depends, list):
+                depends.extend(Raw(address) for address in blocks)
 
 
 def _effective_config(
@@ -572,6 +615,24 @@ def _apply_edges(  # noqa: PLR0917, PLR0912, PLR0915 - one branch per compile ki
         if "ecs_load_balancer" in compiles:
             _compile_ecs_load_balancer(component, target, config)
             applied = True
+        if "lb_subnet" in compiles:
+            _compile_lb_subnet(target, config, properties)
+            applied = True
+        if "db_subnet_group_subnet" in compiles:
+            _compile_db_subnet_group_subnet(target, config, properties)
+            applied = True
+        if "listener_target_group" in compiles:
+            _compile_listener_target_group(target, config)
+            applied = True
+        if "gateway_target_lambda" in compiles:
+            _compile_gateway_target_lambda(target, config)
+            applied = True
+        if "agent_guardrail" in compiles:
+            _compile_agent_guardrail(target, config)
+            applied = True
+        if "kb_data_source" in compiles:
+            _compile_kb_data_source(target, config)
+            applied = True
         if "agentcore_artifact" in compiles:
             _compile_agentcore_artifact(target, config)
             applied = True
@@ -637,7 +698,7 @@ def _emit_block(body: Body, name: str, marker: str, schema: Mapping[str, Any], v
     nested = _block_properties(schema)
     if marker == "map":
         items = value.values() if isinstance(value, dict) else []
-    elif marker in {"list", "single"}:
+    elif marker in {"list", "set", "single"}:
         items = [value] if isinstance(value, dict) else (value if isinstance(value, list) else [])
     else:
         items = []
@@ -730,15 +791,23 @@ def _emit_iam(rendered: _Rendered, renderable: Mapping[UUID, _Component]) -> Non
 # --- references ---------------------------------------------------------------------------------
 
 
-def _parent_reference(via: str, parent_address: str) -> Raw:
+def _parent_reference(via: str, parent_address: str) -> Any:
     leaf = via.rsplit(".", 1)[-1]
-    target = _reference_attribute(leaf, parent_address)
-    return Raw(f"[{target}]" if leaf in _MULTI_LEAVES else target)
+    target = Raw(_reference_attribute(leaf, parent_address))
+    # Keep a multi-value parent as a real list so a `lb_subnet` / `db_subnet_group_subnet` edge can
+    # append the second availability zone instead of replacing the parent value.
+    return [target] if leaf in _MULTI_LEAVES else target
 
 
-def _reference_attribute(leaf: str, address: str) -> str:
+def _reference_attribute(leaf: str, address: str) -> str:  # noqa: PLR0911 - one branch per provider quirk
     if address.startswith("aws_s3vectors_vector_bucket.") and leaf == "vector_bucket_name":
         return f"{address}.vector_bucket_name"
+    if address.startswith("aws_bedrockagentcore_agent_runtime.") and leaf == "agent_runtime_id":
+        return f"{address}.agent_runtime_id"
+    if address.startswith("aws_bedrockagentcore_gateway.") and leaf == "gateway_identifier":
+        return f"{address}.gateway_id"
+    if address.startswith("aws_bedrock_guardrail.") and leaf == "guardrail_arn":
+        return f"{address}.guardrail_arn"
     if leaf.endswith("_arn"):
         return f"{address}.arn"
     if leaf.endswith("_name"):
@@ -808,7 +877,10 @@ def _compile_http_api(source: _Component, target: _Component, rendered: _Rendere
             Body()
             .attribute("api_id", api_id)
             .attribute("route_key", "$default")
-            .attribute("target", Raw(f'"integrations/${{{integration}.id}}"')),
+            .attribute(
+                "target",
+                Raw(f'"integrations/${{aws_apigatewayv2_integration.{integration}.id}}"'),
+            ),
         )
     )
     rendered.extras.append(
@@ -1148,6 +1220,68 @@ def _compile_ecs_security_group(target: _Component, config: dict[str, Any]) -> N
     groups = block.setdefault("security_groups", [])
     if isinstance(groups, list):
         groups.append(Raw(f"{target.address}.id"))
+
+
+def _compile_lb_subnet(target: _Component, config: dict[str, Any], properties: Mapping[str, Any]) -> None:
+    """An ALB needs one subnet per availability zone; the parent supplies the first."""
+    _append_path(config, properties, "subnets", Raw(f"{target.address}.id"))
+
+
+def _compile_db_subnet_group_subnet(
+    target: _Component, config: dict[str, Any], properties: Mapping[str, Any]
+) -> None:
+    """A DB subnet group needs one subnet per AZ; the parent supplies the first."""
+    _append_path(config, properties, "subnet_ids", Raw(f"{target.address}.id"))
+
+
+def _compile_listener_target_group(target: _Component, config: dict[str, Any]) -> None:
+    """The listener's default action forwards to the target group it routes to."""
+    config["default_action"] = [{"type": "forward", "target_group_arn": Raw(f"{target.address}.arn")}]
+
+
+def _compile_gateway_target_lambda(target: _Component, config: dict[str, Any]) -> None:
+    """An AgentCore MCP target backed by a Lambda exposes its tool schema from that function."""
+    config["target_configuration"] = [
+        {
+            "mcp": [
+                {
+                    "lambda": [
+                        {
+                            "lambda_arn": Raw(f"{target.address}.arn"),
+                            "tool_schema": [
+                                {
+                                    "inline_payload": [
+                                        {
+                                            "name": _slug(target.handle),
+                                            "description": f"Tool exposed by {target.handle}",
+                                            "input_schema": [{"type": "object"}],
+                                        }
+                                    ]
+                                }
+                            ],
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+
+
+def _compile_agent_guardrail(target: _Component, config: dict[str, Any]) -> None:
+    """A guardrail version pins the identifier and version the agent enforces."""
+    config["guardrail_configuration"] = [
+        {
+            "guardrail_identifier": Raw(f"{target.address}.guardrail_arn"),
+            "guardrail_version": Raw(f"{target.address}.version"),
+        }
+    ]
+
+
+def _compile_kb_data_source(target: _Component, config: dict[str, Any]) -> None:
+    """A knowledge-base data source ingests the S3 bucket it reads from."""
+    config["data_source_configuration"] = [
+        {"type": "S3", "s3_configuration": [{"bucket_arn": Raw(f"{target.address}.arn")}]}
+    ]
 
 
 def _compile_ecs_load_balancer(source: _Component, target: _Component, config: dict[str, Any]) -> None:

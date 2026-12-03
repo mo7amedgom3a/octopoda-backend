@@ -36,6 +36,9 @@ companions:
 
 connections:
   outbound:
+    - to: aws_subnet
+      intents: [egress_to]
+      compiles: [lb_subnet]
     - to: aws_security_group
       intents: [secured_by]
       compiles: [sg_attachment]

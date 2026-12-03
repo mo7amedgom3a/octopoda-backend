@@ -393,7 +393,7 @@ or an architecture-contract violation. See [`tests/README.md`](tests/README.md).
 | Data layer: 73 tables / 13 schemas (migration `0002`) | **implemented** |
 | Module entities, ORM rows, mappers | **implemented** |
 | Module repositories, application services, routes | **stubs** (catalog icons read path exists) |
-| Catalog: 18 AWS kinds (8 primary + 10 companions), generated from the Terraform provider schema | **implemented** (`make seed-catalog`) |
+| Catalog: 67 kinds (64 generated + 2 logical containers + `generic`), generated from the Terraform provider schema | **implemented** (`make seed-catalog`) |
 | Auth/RBAC/tokens (dev JWT, API tokens, roles/scopes, tenant guards) | **implemented** |
 | Events/outbox, WebSocket, S3, LLM clients | **stubs** |
 | Business workflows | **none** (only `SystemPingWorkflow`) |

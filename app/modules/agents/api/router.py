@@ -5,10 +5,11 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Query, status
+from fastapi import APIRouter, Header, Path, Query, status
 
 from app.api.deps import (
     AgentRunContext,
+    AgentSandboxTerminalDep,
     AgentServiceDep,
     AgentSessionContext,
     ArchitectureContext,
@@ -161,6 +162,29 @@ async def send_message(  # noqa: PLR0917 - one parameter per HTTP input
 async def get_run(ctx: AgentRunContext, service: AgentServiceDep) -> schemas.AgentRunOut:
     view = await service.run_view(ctx.actor, ctx.session, ctx.run)
     return schemas.AgentRunOut.of(view.run, view.tool_calls)
+
+
+@router.post(
+    "/agent/runs/{run}/tool-calls/{call}/terminal-ticket",
+    response_model=schemas.AgentTerminalTicketOut,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+    summary="A read-only terminal ticket for a running sandbox check of the run (reader+)",
+)
+async def create_tool_call_terminal_ticket(
+    ctx: AgentRunContext,
+    call: Annotated[str, Path(min_length=1, max_length=64, description="Tool call id (tc_…)")],
+    service: AgentServiceDep,
+    terminals: AgentSandboxTerminalDep,
+) -> schemas.AgentTerminalTicketOut:
+    """The browser watches the check's sandbox shell; the node never forwards its input.
+    ``409`` when the check has finished (replay ``logTail``) or live terminals are unavailable."""
+    try:
+        call_id = decode(call, IdPrefix.TOOL_CALL)
+    except ValueError as exc:
+        raise NotFoundError("Tool call not found", code=ERROR_NOT_FOUND) from exc
+    found = await service.sandbox_call(ctx.actor, ctx.session, ctx.run, call_id)
+    return schemas.AgentTerminalTicketOut.of(terminals.view_ticket(ctx.actor, found.org_id, found.id))
 
 
 @router.post(

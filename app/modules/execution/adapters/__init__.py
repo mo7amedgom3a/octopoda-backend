@@ -1,1 +1,1 @@
-"""Adapters to other modules' inbound ports (none yet)."""
+"""Adapters from other modules' inbound ports to execution's outbound ports."""

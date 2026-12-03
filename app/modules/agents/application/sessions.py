@@ -20,7 +20,7 @@ from app.core.errors import ConflictError, ForbiddenError, NotFoundError, Octopo
 from app.core.ids import IdPrefix, decode, encode
 from app.modules.agents.application.launcher import workflow_id
 from app.modules.agents.application.runner import RunTicket, request_cancel
-from app.modules.agents.application.tools import TOOL_SPECS
+from app.modules.agents.application.tools import SANDBOX_TOOLS, TOOL_SPECS
 from app.modules.agents.domain.entities import AgentMessage, AgentRun, AgentSession, ToolCall
 from app.modules.agents.domain.redaction import redact
 from app.modules.agents.domain.repositories import (
@@ -29,7 +29,13 @@ from app.modules.agents.domain.repositories import (
     AgentSessionRepository,
     ToolCallRepository,
 )
-from app.modules.agents.domain.value_objects import AgentKind, AgentRunStatus, MessageRole, SessionStatus
+from app.modules.agents.domain.value_objects import (
+    AgentKind,
+    AgentRunStatus,
+    MessageRole,
+    SessionStatus,
+    ToolCallStatus,
+)
 from app.modules.agents.ports.outbound import AgentRequest, AgentRuntime, AgentSpec, ToolSpec
 from app.shared.authz import ActorContext, Role, Scope, role_at_least
 from app.shared.clock import utcnow
@@ -40,6 +46,7 @@ ERROR_NOT_FOUND = "OCTO_AGENT_404_NOT_FOUND"
 ERROR_BUSY = "OCTO_AGENT_409_RUN_ACTIVE"
 ERROR_WAITING = "OCTO_AGENT_409_WAITING"
 ERROR_NOT_WAITING = "OCTO_AGENT_409_NOT_INTERRUPTED"
+ERROR_NO_SANDBOX = "OCTO_AGENT_409_NO_SANDBOX"
 ERROR_IDEMPOTENCY = "OCTO_AGENT_409_IDEMPOTENCY_MISMATCH"
 ERROR_INPUT = "OCTO_AGENT_422_INPUT"
 ERROR_CURSOR = "OCTO_AGENT_422_CURSOR"
@@ -199,6 +206,24 @@ class AgentService:
         require_read(actor)
         _visible(actor, agent_session.project_id, "Run")
         return RunView(run=run, tool_calls=tuple(await self._tool_calls.list_for_runs([run.id])))
+
+    async def sandbox_call(
+        self, actor: ActorContext, agent_session: AgentSession, run: AgentRun, call_id: UUID
+    ) -> ToolCall:
+        """The sandbox check a viewer may watch: a ``sandbox_*`` call of this run, still running.
+
+        A finished check's sandbox is already gone; its ``logTail`` replays from the run instead.
+        """
+        require_read(actor)
+        _visible(actor, agent_session.project_id, "Run")
+        call = await self._tool_calls.get(call_id)
+        if call is None or call.run_id != run.id or call.org_id != run.org_id:
+            raise NotFoundError("Tool call not found", code=ERROR_NOT_FOUND)
+        if call.tool not in SANDBOX_TOOLS:
+            raise ConflictError("This tool call has no sandbox", code=ERROR_NO_SANDBOX)
+        if call.status is not ToolCallStatus.RUNNING:
+            raise ConflictError("This check has finished; its output is in the run", code=ERROR_NO_SANDBOX)
+        return call
 
     # -- messages / runs ----------------------------------------------------------------------------
 
@@ -402,6 +427,7 @@ def _user_id(actor: ActorContext) -> UUID | None:
 
 
 __all__ = [
+    "ERROR_NO_SANDBOX",
     "AgentInputError",
     "AgentService",
     "ArchitectureScope",

@@ -352,3 +352,70 @@ def test_content_blocks_are_flattened_for_the_gateway() -> None:
     message = HumanMessage(content=[{"type": "text", "text": "hello "}, {"type": "text", "text": "world"}])
     [plain] = plain_messages([message])
     assert plain.content == "hello world"
+
+
+class _NoAcl(FakeBackends):
+    """A compiler that rejects ``acl`` on a bucket, as the real closed s3 schema does."""
+
+    async def list_kinds(self) -> list[dict[str, object]]:
+        kinds = await super().list_kinds()
+        for kind in kinds:
+            if kind["typeKey"] == "aws_s3_bucket":
+                kind["attributes"] = "bucket, force_destroy, tags{}"
+        return kinds
+
+    async def compile(self, org_id, architecture_id, text, *, name):  # type: ignore[no-untyped-def]
+        result = await super().compile(org_id, architecture_id, text, name=name)
+        diagnostics = [
+            {
+                "code": "OCTO_DSL_SEM_UNKNOWN_KEY",
+                "message": "s3 has no attribute 'acl'.",
+                "severity": "error",
+                "line": number,
+            }
+            for number, line in enumerate(text.split("\n"), start=1)
+            if line.lstrip().startswith("s3 ") and " acl=" in line
+        ]
+        if diagnostics:
+            return {**result, "ok": False, "ops": [], "diagnostics": diagnostics}
+        return result
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_unknown_key_is_stripped_not_retried() -> None:
+    attempts: list[str] = []
+    prompts: list[str] = []
+
+    def responder(messages: list[BaseMessage], tools: bool) -> AIMessage:
+        system = str(messages[0].content)
+        if "A3 architect" in system:
+            attempts.append("repair" if "rejected your declarations" in system else "design")
+            prompts.append(str(messages[-1].content))
+            # The model insists on the Terraform argument it remembers.
+            return AIMessage(
+                content=json.dumps(
+                    {
+                        "declarations": [
+                            {
+                                "alias": "s3",
+                                "handle": "site",
+                                "attrs": {"bucket": "site", "acl": "public-read"},
+                            }
+                        ]
+                    }
+                )
+            )
+        return contract_responder(messages, tools)
+
+    world = _NoAcl(components=_world().components, estimate=_world().estimate)
+    rig = harness(world)
+    outcome = await LangGraphRuntime(ScriptedRouter(responder)).run(
+        _request("iac", "Build a simple static page on S3 with public access"), rig.tools, rig.emit
+    )
+
+    assert attempts == ["design", "repair"]  # one model repair; the same diagnostic is not re-asked
+    assert '"attributes":"bucket, force_destroy, tags{}"' in prompts[0]
+    assert '"truncated"' not in prompts[0]
+    assert outcome.report["agents"]["iac"]["octoPatch"] == ["s3 site bucket=site"]
+    assert any("Dropped `acl` from `site`" in line for line in outcome.report["advice"])
+    assert [op["component"]["handle"] for op in rig.fake.proposals[0]["ops"]] == ["site"]

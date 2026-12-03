@@ -2,11 +2,13 @@
 
 from decimal import Decimal
 
-from app.modules.cost.application.handlers.base import config_num
+from app.modules.cost.application.bedrock_models import resolve_model
+from app.modules.cost.application.handlers.base import config_num, config_str
 from app.modules.cost.application.scope import PricingScope
 from app.modules.cost.domain.inputs import ServiceSpec
 from app.modules.cost.domain.value_objects import HOURS_PER_MONTH, CostCategory
 
+AGENTCORE = "AmazonBedrockAgentCore"
 APIGATEWAY = "AmazonApiGateway"
 BEDROCK = "AmazonBedrock"
 CLOUDFRONT = "AmazonCloudFront"
@@ -17,6 +19,7 @@ EVENTS = "AWSEvents"
 KMS = "AWSKMS"
 ROUTE53 = "AmazonRoute53"
 SECRETS = "AWSSecretsManager"
+S3 = "AmazonS3"
 SNS = "AmazonSNS"
 
 _READ_RATIO = Decimal("0.7")
@@ -205,27 +208,186 @@ def price_ecs_task(service: ServiceSpec, scope: PricingScope) -> None:
 
 
 def price_bedrock_agent(service: ServiceSpec, scope: PricingScope) -> None:
+    """Infrastructure sells separately; model tokens are opt-in and model-specific.
+
+    The default estimate deliberately excludes inference: the foundation model and token volume
+    vary per deployment. Set ``include_model_tokens`` (and optionally ``model``,
+    ``model_calls_per_month``, ``input_tokens_per_month``, ``output_tokens_per_month``) on the
+    service usage to add the model line.
+    """
     usage = scope.usage(service)
-    requests = usage.dec("requests_per_month")
+    if not usage.flag("include_model_tokens", False):
+        scope.assume(
+            "Bedrock model inference is excluded: choose 'include model tokens' to price a "
+            "specific model and token volume."
+        )
+        return
+    requests = usage.dec("model_calls_per_month", usage.dec("requests_per_month"))
+    if not usage.has("model_calls_per_month"):
+        scope.assume(
+            "Every workload request is assumed to call Bedrock; set model_calls_per_month to price "
+            "only the requests that reach a model."
+        )
+    requested = config_str(service, "model", "") or config_str(service, "foundation_model", "")
+    model = resolve_model(str(usage.values.get("model") or requested or ""))
+    if not usage.values.get("model") and requested and model.id == "claude-3-5-sonnet":
+        scope.assume(f"Unknown foundation model {requested!r}; priced as Claude 3.5 Sonnet.")
+    scope.assume(f"Model inference uses {model.label} list rates.")
     input_tokens = usage.dec("input_tokens_per_month", requests * 1000)
     output_tokens = usage.dec("output_tokens_per_month", requests * 500)
-    scope.assume(
-        "Bedrock is priced with Claude 3.5 Sonnet list rates; override input_tokens_per_month "
-        "and output_tokens_per_month for another model."
-    )
     scope.charge(
         service,
-        label="Bedrock input tokens",
+        label=f"Bedrock model input tokens ({model.label})",
         category=CostCategory.COMPUTE,
         service_code=BEDROCK,
-        sku_code="claude.input",
+        sku_code=f"{model.id}.input",
         quantity=input_tokens,
     )
     scope.charge(
         service,
-        label="Bedrock output tokens",
+        label=f"Bedrock model output tokens ({model.label})",
         category=CostCategory.COMPUTE,
         service_code=BEDROCK,
-        sku_code="claude.output",
+        sku_code=f"{model.id}.output",
         quantity=output_tokens,
+    )
+
+
+def price_agentcore_runtime(service: ServiceSpec, scope: PricingScope) -> None:
+    usage = scope.usage(service)
+    hours = usage.dec("hours_per_month", HOURS_PER_MONTH)
+    vcpu = usage.dec("vcpu", 2)
+    memory_gb = usage.dec("memory_gb", 4)
+    scope.assume(
+        "AgentCore runtime is priced as 2 vCPU / 4 GB running all month; set hours_per_month, "
+        "vcpu and memory_gb to match the workload."
+    )
+    scope.charge(
+        service,
+        label="AgentCore runtime vCPU hours",
+        category=CostCategory.COMPUTE,
+        service_code=AGENTCORE,
+        sku_code="runtime.vcpu.hours",
+        quantity=hours,
+        multiplier=vcpu,
+    )
+    scope.charge(
+        service,
+        label="AgentCore runtime memory GB hours",
+        category=CostCategory.COMPUTE,
+        service_code=AGENTCORE,
+        sku_code="runtime.gb.hours",
+        quantity=hours,
+        multiplier=memory_gb,
+    )
+
+
+def _price_agentcore_tool(service: ServiceSpec, scope: PricingScope, *, prefix: str, label: str) -> None:
+    usage = scope.usage(service)
+    hours = usage.dec("hours_per_month", 10)
+    vcpu = usage.dec("vcpu", 1)
+    memory_gb = usage.dec("memory_gb", 1)
+    scope.assume(
+        f"{label} sessions are priced as 10 active hours/month at 1 vCPU / 1 GB; set "
+        "hours_per_month, vcpu and memory_gb to match the workload."
+    )
+    scope.charge(
+        service,
+        label=f"{label} vCPU hours",
+        category=CostCategory.COMPUTE,
+        service_code=AGENTCORE,
+        sku_code=f"{prefix}.vcpu.hours",
+        quantity=hours,
+        multiplier=vcpu,
+    )
+    scope.charge(
+        service,
+        label=f"{label} memory GB hours",
+        category=CostCategory.COMPUTE,
+        service_code=AGENTCORE,
+        sku_code=f"{prefix}.gb.hours",
+        quantity=hours,
+        multiplier=memory_gb,
+    )
+
+
+def price_agentcore_browser(service: ServiceSpec, scope: PricingScope) -> None:
+    _price_agentcore_tool(service, scope, prefix="browser", label="AgentCore browser")
+
+
+def price_agentcore_code(service: ServiceSpec, scope: PricingScope) -> None:
+    _price_agentcore_tool(service, scope, prefix="code", label="AgentCore code interpreter")
+
+
+def price_agentcore_gateway(service: ServiceSpec, scope: PricingScope) -> None:
+    usage = scope.usage(service)
+    scope.assume("Gateway tool calls follow the workload's requests_per_month.")
+    scope.charge(
+        service,
+        label="AgentCore gateway invocations",
+        category=CostCategory.REQUESTS,
+        service_code=AGENTCORE,
+        sku_code="gateway.invocations",
+        quantity=usage.dec("requests_per_month"),
+    )
+
+
+def price_agentcore_memory(service: ServiceSpec, scope: PricingScope) -> None:
+    usage = scope.usage(service)
+    scope.charge(
+        service,
+        label="AgentCore memory storage",
+        category=CostCategory.STORAGE,
+        service_code=AGENTCORE,
+        sku_code="memory.storage.gb.month",
+        quantity=usage.dec("storage_gb"),
+    )
+    ingest = usage.dec("memory_ingest_gb")
+    if ingest:
+        scope.charge(
+            service,
+            label="AgentCore memory ingestion",
+            category=CostCategory.REQUESTS,
+            service_code=AGENTCORE,
+            sku_code="memory.ingest.gb",
+            quantity=ingest,
+        )
+    retrieve = usage.dec("memory_retrieve_gb")
+    if retrieve:
+        scope.charge(
+            service,
+            label="AgentCore memory retrieval",
+            category=CostCategory.REQUESTS,
+            service_code=AGENTCORE,
+            sku_code="memory.retrieve.gb",
+            quantity=retrieve,
+        )
+
+
+def price_s3vectors_bucket(service: ServiceSpec, scope: PricingScope) -> None:
+    usage = scope.usage(service)
+    scope.charge(
+        service,
+        label="S3 Vectors storage",
+        category=CostCategory.STORAGE,
+        service_code=S3,
+        sku_code="vectors.storage",
+        quantity=usage.dec("storage_gb"),
+    )
+
+
+def price_s3vectors_index(service: ServiceSpec, scope: PricingScope) -> None:
+    usage = scope.usage(service)
+    queries = usage.dec("vector_queries_per_month", usage.dec("requests_per_month") * Decimal("0.1"))
+    if not usage.has("vector_queries_per_month"):
+        scope.assume(
+            "S3 Vectors query volume is 10% of requests_per_month unless vector_queries_per_month is set."
+        )
+    scope.charge(
+        service,
+        label="S3 Vectors query requests",
+        category=CostCategory.REQUESTS,
+        service_code=S3,
+        sku_code="vectors.requests",
+        quantity=queries,
     )

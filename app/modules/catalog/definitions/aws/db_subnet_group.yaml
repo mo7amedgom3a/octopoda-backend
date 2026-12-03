@@ -21,6 +21,12 @@ ui:
   defaultSize: {width: 200, height: 64}
   fieldOrder: [name, subnet_ids]
 
+connections:
+  outbound:
+    - to: aws_subnet
+      intents: [egress_to]
+      compiles: [db_subnet_group_subnet]
+
 terraform:
   resource: aws_db_subnet_group
   template: templates/aws/db_subnet_group.tf.tmpl

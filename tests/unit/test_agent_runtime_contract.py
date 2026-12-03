@@ -56,6 +56,7 @@ def test_langgraph_runtime_is_unconfigured_without_a_provider() -> None:
     settings = Settings(
         openai_api_key=None,
         openai_api_base=None,
+        openrouter_api_key=None,
         cloudflare_account_id=None,
         cloudflare_gateway_id=None,
         cloudflare_api_token=None,

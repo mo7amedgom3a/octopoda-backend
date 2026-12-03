@@ -5,6 +5,7 @@ lifecycle workflow. From then on only the workflow (through :class:`StatusRecord
 user actions become workflow signals. This keeps one writer per workspace and makes retries safe.
 """
 
+import re
 import secrets
 from datetime import datetime, timedelta
 from typing import Any
@@ -14,7 +15,7 @@ from app.core.config import Settings
 from app.core.errors import ConflictError, NotFoundError, OctopodaError
 from app.core.ids import IdPrefix, encode
 from app.core.logging import get_logger
-from app.modules.execution.application.dto import StatusUpdate, TerminalTicketView
+from app.modules.execution.application.dto import FilesWritten, StatusUpdate, TerminalTicketView
 from app.modules.execution.application.policy import (
     ERROR_IDEMPOTENCY,
     ERROR_LIMIT,
@@ -34,7 +35,8 @@ from app.modules.execution.domain.value_objects import (
     WorkspaceSignal,
     WorkspaceStatus,
 )
-from app.modules.execution.ports.outbound import TicketSigner, WorkspaceOrchestrator
+from app.modules.execution.ports.outbound import TerraformSource, TicketSigner, WorkspaceOrchestrator
+from app.shared.audit import AuditAction, AuditEntry, AuditTrail, NullAuditTrail
 from app.shared.authz import ActorContext
 from app.shared.clock import utcnow
 
@@ -59,6 +61,54 @@ class LimitError(OctopodaError):
     code = ERROR_LIMIT
 
 
+class InvalidRequestError(OctopodaError):
+    status_code = 422
+    code = "OCTO_EXEC_INVALID_REQUEST"
+
+
+class NodeWriteError(OctopodaError):
+    """The node refused or failed to write the files (mapped from the workflow Update)."""
+
+    status_code = 502
+    code = "OCTO_EXEC_NODE_ERROR"
+
+
+#: Rendered modules are small; this caps what one Load Terraform copies into a sandbox.
+MAX_TERRAFORM_BYTES = 2 * 1024 * 1024
+
+#: Statuses in which the caller's architecture sandbox is still "theirs" (not gone or failed).
+LIVE_STATUSES = frozenset(
+    {
+        WorkspaceStatus.PENDING,
+        WorkspaceStatus.PROVISIONING,
+        WorkspaceStatus.READY,
+        WorkspaceStatus.STOPPING,
+        WorkspaceStatus.STOPPED,
+    }
+)
+
+
+def folder_name(name: str, fallback: str) -> str:
+    """A safe directory name for an architecture: ``Orders API`` → ``orders-api``."""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:48].strip("-")
+    return slug or fallback
+
+
+def terraform_readme(name: str, label: str, at: datetime) -> str:
+    return (
+        f"# {name}: Terraform from Octopoda\n\n"
+        f"Rendered from {label} at {at.strftime('%Y-%m-%d %H:%M UTC')}. This copy lives only in\n"
+        "this sandbox; edits here do not change the architecture.\n\n"
+        "Try:\n"
+        "  tofu init -backend=false   # providers come from the offline mirror\n"
+        "  tofu validate\n"
+        "  tofu fmt -check -recursive\n"
+        "  checkov -d . --compact\n"
+        "  tflint                     # the AWS ruleset is preinstalled\n\n"
+        "There are no cloud credentials in this sandbox, so plan and apply against AWS will not work.\n"
+    )
+
+
 def public_id(workspace_id: UUID) -> str:
     return encode(IdPrefix.WORKSPACE, workspace_id)
 
@@ -76,12 +126,16 @@ class WorkspaceService:
         orchestrator: WorkspaceOrchestrator | None,
         signer: TicketSigner,
         settings: Settings,
+        terraform: TerraformSource | None = None,
+        audit: AuditTrail | None = None,
     ) -> None:
         self._workspaces = workspaces
         self._tickets = tickets
         self._orchestrator = orchestrator
         self._signer = signer
         self._settings = settings
+        self._terraform = terraform
+        self._audit = audit or NullAuditTrail()
 
     # --- create ------------------------------------------------------------------------------
 
@@ -94,6 +148,7 @@ class WorkspaceService:
         image_key: ImageKey,
         ttl_minutes: int | None,
         idempotency_key: str,
+        architecture_id: UUID | None = None,
     ) -> tuple[Workspace, bool]:
         """Insert a PENDING workspace. Returns ``(workspace, replayed)``; commit before :meth:`launch`."""
         require_run(actor)
@@ -122,6 +177,7 @@ class WorkspaceService:
         workspace = Workspace(
             org_id=actor.org_id,
             project_id=project_id,
+            architecture_id=architecture_id,
             created_by=actor.actor,
             profile=profile,
             image_key=image_key,
@@ -180,6 +236,78 @@ class WorkspaceService:
             limit=50,
             exclude_images=[ImageKey.SCANNER],
         )
+
+    async def find_for_architecture(self, actor: ActorContext, architecture_id: UUID) -> Workspace | None:
+        """The caller's newest live sandbox opened for this architecture (the Terminal page's)."""
+        require_read(actor)
+        candidates = await self._workspaces.latest_for_architecture(
+            actor.org_id, architecture_id, statuses=LIVE_STATUSES
+        )
+        for workspace in candidates:
+            if workspace.created_by.id == actor.actor.id and workspace.image_key != ImageKey.SCANNER:
+                ensure_project_visible(actor, workspace.project_id)
+                return workspace
+        return None
+
+    # --- files -------------------------------------------------------------------------------
+
+    async def write_terraform(
+        self,
+        actor: ActorContext,
+        workspace_id: UUID,
+        *,
+        architecture_id: UUID,
+        architecture_name: str,
+        version_id: UUID | None = None,
+        proposal_id: UUID | None = None,
+    ) -> FilesWritten:
+        """Render the architecture (a version, a proposal, or the head) into ``/workspace/<name>/``."""
+        workspace = await self.load(actor, workspace_id)
+        require_run(actor)
+        if workspace.status != WorkspaceStatus.READY or workspace.workflow_id is None:
+            raise ConflictError(
+                f"Workspace is {workspace.status.value}; files need a ready workspace", code=ERROR_STATE
+            )
+        if self._terraform is None:
+            raise UnavailableError("Terraform rendering is not available on this deployment")
+        rendered = await self._terraform.render(
+            actor.org_id, architecture_id, version_id=version_id, proposal_id=proposal_id
+        )
+        if rendered is None or not rendered.files:
+            raise NotFoundError(
+                "There is nothing to render for that version or proposal", code=ERROR_NOT_FOUND
+            )
+
+        folder = folder_name(architecture_name, "architecture")
+        now = utcnow()
+        files = {f"{folder}/{path.lstrip('/')}": content for path, content in rendered.files.items()}
+        files[f"{folder}/README.octopoda"] = terraform_readme(architecture_name, rendered.label, now)
+        size = sum(len(content.encode()) for content in files.values())
+        if size > MAX_TERRAFORM_BYTES:
+            raise InvalidRequestError(
+                f"The rendered module is {size} bytes; at most {MAX_TERRAFORM_BYTES} fit in a sandbox"
+            )
+
+        result = await self._require_orchestrator().write_files(workspace.workflow_id, files)
+        written = FilesWritten(
+            path=f"/workspace/{folder}",
+            files=int(result.get("files_written", len(files))),
+            bytes=int(result.get("bytes_written", size)),
+            label=rendered.label,
+        )
+        await self._audit.record(
+            AuditEntry(
+                org_id=actor.org_id,
+                actor=actor.actor,
+                action=AuditAction.WORKSPACE_FILES_WRITTEN,
+                subject_type="workspace",
+                subject_id=public_id(workspace.id),
+                project_id=workspace.project_id,
+                architecture_id=architecture_id,
+                detail={"source": rendered.label, "files": written.files, "bytes": written.bytes},
+            )
+        )
+        return written
 
     # --- lifecycle actions (signals) --------------------------------------------------------
 

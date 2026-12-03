@@ -4,13 +4,14 @@ from decimal import Decimal
 
 import pytest
 
+from app.modules.cost.application.bedrock_models import MODELS
 from app.modules.cost.application.errors import RateCardError
 from app.modules.cost.application.graph_context import GraphContext
 from app.modules.cost.application.rate_cards import load_rate_cards, parse_rate_card
 from app.modules.cost.application.usage import PROFILES, resolve_usage
 from app.modules.cost.domain.entities import PriceTier
 from app.modules.cost.domain.inputs import CostInput
-from app.modules.cost.domain.pricing import tiered_cost
+from app.modules.cost.domain.pricing import first_rate, tiered_cost
 from app.modules.cost.domain.value_objects import UsageProfileName, to_micros
 from tests.unit.cost_factories import book, private_network, svc
 
@@ -82,7 +83,20 @@ REQUIRED_SKUS = [
     ("AWSDataTransfer", "inter_az"),
     ("AmazonCloudWatch", "logs.ingestion"),
     ("AmazonCloudWatch", "logs.storage"),
+    *[
+        ("AmazonBedrock", f"{model.id}.{kind}")
+        for model in MODELS.values()
+        for kind in ("input", "output")
+    ],
 ]
+
+
+def test_model_samples_match_the_rate_card() -> None:
+    for model in MODELS.values():
+        for kind, expected in (("input", model.input_per_token), ("output", model.output_per_token)):
+            sku = book().get("AmazonBedrock", "us-east-1", f"{model.id}.{kind}")
+            assert sku is not None, f"missing {model.id}.{kind}"
+            assert first_rate(sku.tiers) == Decimal(str(expected))
 
 
 def test_every_card_parses_and_covers_its_regions() -> None:

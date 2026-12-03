@@ -1,0 +1,37 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_s3_bucket_public_access_block
+  provider: aws
+  service: s3
+  canonicalKind: object_storage
+  displayName: S3 public access block
+  description: Blocks (or, for a public website, allows) public ACLs and policies on its bucket. Nest it under its bucket.
+  icon: aws/resource/amazon-simple-storage-service/bucket
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_s3_bucket, via: bucket, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 64}
+  fieldOrder: [block_public_acls, block_public_policy, ignore_public_acls, restrict_public_buckets]
+  fields:
+    block_public_acls: {label: Block public ACLs}
+    block_public_policy: {label: Block public policies}
+    ignore_public_acls: {label: Ignore public ACLs}
+    restrict_public_buckets: {label: Restrict public buckets}
+
+schema:
+  # Secure by default; a public website sets block_public_policy and restrict_public_buckets false.
+  defaults: {block_public_acls: true, block_public_policy: true, ignore_public_acls: true, restrict_public_buckets: true}
+
+terraform:
+  resource: aws_s3_bucket_public_access_block
+  importFrom: [aws_s3_bucket_public_access_block]
+
+replaceOn: [bucket]

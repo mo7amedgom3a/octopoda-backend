@@ -7,11 +7,12 @@ model can name them). Nothing is stored: a draft is not a version.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from app.core.errors import OctopodaError
 from app.modules.agents.ports.outbound import JsonDict
-from app.modules.evidence.ports.inbound import DraftVerifyPort, DraftVerifyRequest
+from app.modules.evidence.ports.inbound import DraftVerifyPort, DraftVerifyRequest, SandboxViewPort
 from app.modules.terraform.ports.inbound import DraftRenderPort, HclModuleDTO
 from app.shared.authz import ActorContext
 
@@ -75,12 +76,16 @@ class SandboxVerifyBackend:
         proposal_id: UUID | None,
         *,
         scan: bool,
+        run_id: UUID | None = None,
+        on_started: Callable[[], Awaitable[None]] | None = None,
     ) -> JsonDict:
         if self._verify is None:
             return {"error": {"code": "OCTO_AGENT_503_SANDBOX", "message": "The sandbox is not configured"}}
         module = await self._module(org_id, architecture_id, proposal_id)
         if isinstance(module, dict):
             return module
+        if on_started is not None:
+            await on_started()
         outcome = await self._verify.verify(
             DraftVerifyRequest(
                 org_id=org_id,
@@ -90,10 +95,11 @@ class SandboxVerifyBackend:
                 files=dict(module.files),
                 addresses={address: str(component) for address, component in module.addresses.items()},
                 scan=scan,
+                run_id=run_id,
             )
         )
         if outcome.error is not None:
-            return {"error": dict(outcome.error)}
+            return {"error": dict(outcome.error), "logTail": outcome.log}
         handles = {
             str(component): address.split(".", 1)[-1] for address, component in module.addresses.items()
         }
@@ -105,7 +111,27 @@ class SandboxVerifyBackend:
                 {**item, "handle": handles.get(str(item.get("componentId")))} for item in outcome.findings
             ],
             "renderDiagnostics": len(module.diagnostics),
+            "logTail": outcome.log,
         }
 
 
-__all__ = ["SandboxVerifyBackend"]
+class SandboxTerminalAdapter:
+    """``SandboxTerminalBackend`` over evidence's ``SandboxViewPort``."""
+
+    def __init__(self, port: SandboxViewPort) -> None:
+        self._port = port
+
+    def view_ticket(self, actor: ActorContext, org_id: UUID, run_id: UUID) -> JsonDict:
+        ticket = self._port.issue_view(actor, org_id=org_id, run_id=run_id)
+        return {
+            "ticket": ticket.ticket,
+            "workspaceId": ticket.workspace_id,
+            "path": ticket.path,
+            "url": ticket.url,
+            "protocol": ticket.protocol,
+            "expiresAt": ticket.expires_at,
+            "ttlSeconds": ticket.ttl_seconds,
+        }
+
+
+__all__ = ["SandboxTerminalAdapter", "SandboxVerifyBackend"]

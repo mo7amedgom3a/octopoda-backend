@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.events import outbox
 from app.core.events.models import OutboxEvent
 from app.core.ids import IdPrefix, encode
-from app.modules.evidence.application.artifacts import sanitize
+from app.modules.evidence.application.artifacts import TERMINAL_LOG_NAME, sanitize, terminal_log
 from app.modules.evidence.application.cost_snapshot import build_cost_snapshot
 from app.modules.evidence.application.normalizers import checkov, opa, tflint, trivy
 from app.modules.evidence.application.normalizers.base import (
@@ -434,6 +434,7 @@ class ScanPipeline:
                 )
         await self._store_scan_summary(run, normalized_by_tool, versions, command_results, fmt_result, now)
         await self._store_artifacts(run, normalized_by_tool, command_results)
+        await self._store_terminal_log(run, plan, result, normalized_by_tool)
         cost_step = _step(steps, "cost")
         cost_ok = await self._store_cost(run, plan, cost_step, now)
 
@@ -800,6 +801,43 @@ class ScanPipeline:
                 size_bytes=reference.size_bytes,
             )
         run.artifacts = list(existing.values())
+
+    async def _store_terminal_log(
+        self,
+        run: Run,
+        plan: ScanPlan,
+        result: SandboxResult,
+        normalized: dict[Tool, NormalizedResult],
+    ) -> None:
+        """Keep the shell session (redacted) so the scan can be replayed after its sandbox is gone."""
+        if self._artifacts is None:
+            return
+        notes = {
+            ("checkov_filter" if tool is Tool.CHECKOV else tool.value): (
+                f"{len(item.findings)} finding{'' if len(item.findings) == 1 else 's'}"
+            )
+            for tool, item in normalized.items()
+        }
+        try:
+            payload = terminal_log(plan.commands, result.commands, notes=notes, error=result.error)
+            reference = await self._artifacts.put(
+                f"evidence/runs/{run.id}/{TERMINAL_LOG_NAME}",
+                payload,
+                content_type="text/plain; charset=utf-8",
+            )
+        except Exception:  # noqa: BLE001 - an artifact must never fail the scan
+            return
+        artifacts = [item for item in run.artifacts if item.name != TERMINAL_LOG_NAME]
+        artifacts.append(
+            Artifact(
+                name=TERMINAL_LOG_NAME,
+                uri=reference.uri,
+                key=reference.key,
+                sha256=reference.sha256,
+                size_bytes=reference.size_bytes,
+            )
+        )
+        run.artifacts = artifacts
 
     async def _store_cost(self, run: Run, plan: ScanPlan, step: RunStep | None, now: datetime) -> bool:
         if step is None or run.version_id is None:

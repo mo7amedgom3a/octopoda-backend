@@ -28,6 +28,7 @@ class AgentRunStatus(StrEnum):
 
 
 class ToolCallStatus(StrEnum):
+    RUNNING = "running"  # a sandbox check in flight (recorded at start; finished in place)
     OK = "ok"
     ERROR = "error"
     DENIED = "denied"  # disabled tool / missing scope / apply attempt

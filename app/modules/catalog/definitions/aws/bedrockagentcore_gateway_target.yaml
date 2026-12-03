@@ -33,7 +33,11 @@ schema:
   - name
   - gateway_identifier
 companions: []
-connections: {}
+connections:
+  outbound:
+    - to: aws_lambda_function
+      intents: [invokes]
+      compiles: [gateway_target_lambda]
 terraform:
   resource: aws_bedrockagentcore_gateway_target
   importFrom:
