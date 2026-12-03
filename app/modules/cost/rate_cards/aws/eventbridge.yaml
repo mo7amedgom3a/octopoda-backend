@@ -1,0 +1,10 @@
+# Amazon EventBridge custom events.
+provider: aws
+serviceCode: AWSEvents
+sourceUrl: https://aws.amazon.com/eventbridge/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: events
+    unit: Events
+    rate: 0.000001

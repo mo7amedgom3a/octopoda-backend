@@ -1,0 +1,10 @@
+# Amazon Route 53 public hosted zones.
+provider: aws
+serviceCode: AmazonRoute53
+sourceUrl: https://aws.amazon.com/route53/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: zone.month
+    unit: HostedZoneMonth
+    rate: 0.5

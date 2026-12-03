@@ -1,0 +1,10 @@
+# Amazon API Gateway HTTP API requests.
+provider: aws
+serviceCode: AmazonApiGateway
+sourceUrl: https://aws.amazon.com/api-gateway/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: http.requests
+    unit: Requests
+    rate: 0.000001

@@ -1,0 +1,13 @@
+# Amazon CloudFront HTTPS requests and data transfer out (US/Europe tiers).
+provider: aws
+serviceCode: AmazonCloudFront
+sourceUrl: https://aws.amazon.com/cloudfront/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: requests.https
+    unit: Requests
+    rate: 0.00000075
+  - code: transfer.out
+    unit: GB
+    rate: 0.085

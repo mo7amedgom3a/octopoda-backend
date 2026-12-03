@@ -109,7 +109,7 @@ def test_nlb_and_fifo_queue_use_their_own_skus() -> None:
 
 
 def test_free_and_unknown_types() -> None:
-    result = estimate(svc("role", "aws_iam_role"), svc("t", "aws_dynamodb_table"))
+    result = estimate(svc("role", "aws_iam_role"), svc("t", "aws_unknown_service"))
     assert not lines(result, service="role")
     assert [u.service_id for u in result.unpriced] == ["t"]
 

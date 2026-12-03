@@ -13,6 +13,14 @@ from app.modules.cost.application.handlers.network import (
     price_nat_gateway,
     price_vpc_endpoint,
 )
+from app.modules.cost.application.handlers.new_services import (
+    price_apigateway,
+    price_cloudfront,
+    price_dynamodb,
+    price_eventbridge,
+    price_route53,
+    price_sns,
+)
 from app.modules.cost.application.handlers.serverless import price_lambda, price_sqs
 from app.modules.cost.application.handlers.storage import price_s3_bucket
 
@@ -26,6 +34,12 @@ REGISTRY: dict[str, Handler] = {
     kinds.LOAD_BALANCER: price_load_balancer,
     kinds.NAT_GATEWAY: price_nat_gateway,
     kinds.VPC_ENDPOINT: price_vpc_endpoint,
+    kinds.DYNAMODB_TABLE: price_dynamodb,
+    "aws_apigatewayv2_api": price_apigateway,
+    "aws_cloudfront_distribution": price_cloudfront,
+    "aws_cloudwatch_event_bus": price_eventbridge,
+    "aws_route53_zone": price_route53,
+    "aws_sns_topic": price_sns,
 }
 
 # No charge of their own. The log group is priced by the log-ingestion hidden rule, and an
@@ -61,6 +75,27 @@ FREE: frozenset[str] = frozenset(
         "aws_s3_bucket_public_access_block",
         "aws_s3_bucket_server_side_encryption_configuration",
         "aws_sqs_queue_policy",
+        "aws_apigatewayv2_integration",
+        "aws_apigatewayv2_route",
+        "aws_apigatewayv2_stage",
+        "aws_cloudfront_origin_access_control",
+        "aws_cloudwatch_event_rule",
+        "aws_cloudwatch_event_target",
+        "aws_route53_record",
+        "aws_acm_certificate",
+        "aws_acm_certificate_validation",
+        "aws_sns_topic_subscription",
+        "aws_ecs_cluster",
+        "aws_ecs_task_definition",
+        "aws_kms_alias",
+        "aws_bedrock_guardrail_version",
+        "aws_bedrockagent_agent_alias",
+        "aws_bedrockagentcore_agent_runtime_endpoint",
+        "aws_bedrockagentcore_memory_strategy",
+        "aws_bedrockagentcore_workload_identity",
+        "aws_bedrockagentcore_oauth2_credential_provider",
+        "aws_bedrockagentcore_api_key_credential_provider",
+        "aws_bedrockagentcore_token_vault_cmk",
     }
 )
 

@@ -1,0 +1,10 @@
+# Amazon SNS publishes (standard topics).
+provider: aws
+serviceCode: AmazonSNS
+sourceUrl: https://aws.amazon.com/sns/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: publish.requests
+    unit: Requests
+    rate: 0.0000005
