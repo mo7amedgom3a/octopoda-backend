@@ -1,0 +1,43 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_instance
+  provider: aws
+  service: ec2
+  canonicalKind: virtual_machine
+  displayName: EC2 instance
+  description: Virtual machine in a subnet, optionally secured by security groups.
+  icon: aws/service/compute/amazon-ec2
+  scopeLevel: zone
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_subnet, via: subnet_id, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [ami, instance_type, key_name, associate_public_ip_address]
+  fields:
+    ami: {label: AMI}
+    instance_type: {label: Instance type, widget: select}
+    key_name: {label: Key pair}
+    associate_public_ip_address: {label: Public IP}
+
+schema:
+  defaults: {instance_type: t3.micro, associate_public_ip_address: false}
+  require: [ami, instance_type]
+
+connections:
+  outbound:
+    - to: aws_security_group
+      intents: [secured_by]
+      compiles: [sg_attachment]
+
+terraform:
+  resource: aws_instance
+  importFrom: [aws_instance]
+
+replaceOn: [ami, instance_type]

@@ -46,7 +46,7 @@ def test_definitions_are_valid(catalog: CatalogSet) -> None:
 
 
 def test_every_generated_kind_has_a_definition(assembled: dict[str, AssembledKind]) -> None:
-    assert len(assembled) == 34
+    assert len(assembled) == 38
     assert "aws_lambda_function" in assembled
     assert "aws_db_instance" in assembled
     assert "aws_sns_topic" in assembled

@@ -164,6 +164,21 @@ canonicalKinds:
     name: Container service
     description: Long-running container service behind a load balancer.
     iconKey: aws/service/containers/amazon-elastic-container-service
+  - id: virtual_machine
+    category: compute
+    name: Virtual machine
+    description: Long-running compute instance in a subnet.
+    iconKey: aws/service/compute/amazon-ec2
+  - id: encryption_key
+    category: security
+    name: Encryption key
+    description: Managed key used to encrypt data at rest.
+    iconKey: aws/service/security-identity/aws-key-management-service
+  - id: secret
+    category: security
+    name: Secret
+    description: Secret whose value is supplied outside the graph.
+    iconKey: aws/service/security-identity/aws-secrets-manager
   - id: database_subnet_group
     category: database
     name: Database subnet group

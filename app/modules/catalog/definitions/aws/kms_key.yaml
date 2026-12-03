@@ -1,0 +1,34 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_kms_key
+  provider: aws
+  service: kms
+  canonicalKind: encryption_key
+  displayName: KMS key
+  description: Customer-managed key for encryption at rest.
+  icon: aws/service/security-identity/aws-key-management-service
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [description, deletion_window_in_days, enable_key_rotation]
+  fields:
+    description: {label: Description}
+    deletion_window_in_days: {label: Deletion window (days), widget: number}
+    enable_key_rotation: {label: Automatic rotation}
+
+schema:
+  defaults: {deletion_window_in_days: 7, enable_key_rotation: true}
+
+terraform:
+  resource: aws_kms_key
+  importFrom: [aws_kms_key]
+
+replaceOn: []

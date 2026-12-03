@@ -1,0 +1,12 @@
+{
+  "typeKey": "aws_kms_key",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "is_enabled": true,
+    "multi_region": false
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

@@ -75,6 +75,8 @@ services:
   - {slug: ec2, name: Amazon EC2, category: compute, iconKey: aws/service/compute/amazon-ec2}
   - {slug: ecr, name: Amazon Elastic Container Registry, category: containers, iconKey: aws/service/containers/amazon-elastic-container-registry}
   - {slug: ecs, name: Amazon Elastic Container Service, category: containers, iconKey: aws/service/containers/amazon-elastic-container-service}
+  - {slug: kms, name: AWS Key Management Service, category: security-identity, iconKey: aws/service/security-identity/aws-key-management-service}
+  - {slug: secretsmanager, name: AWS Secrets Manager, category: security-identity, iconKey: aws/service/security-identity/aws-secrets-manager}
   - {slug: lambda, name: AWS Lambda, category: compute, iconKey: aws/service/compute/aws-lambda}
   - {slug: s3, name: Amazon Simple Storage Service, category: storage, iconKey: aws/service/storage/amazon-simple-storage-service}
   - {slug: sqs, name: Amazon Simple Queue Service, category: application-integration, iconKey: aws/service/application-integration/amazon-simple-queue-service}

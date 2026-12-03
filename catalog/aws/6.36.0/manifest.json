@@ -95,11 +95,29 @@
       "file": "aws_iam_role.attributes.json",
       "sha256": "4f1631c30ab9ff3e92bfb40f30bfd0c71244c0ac4bb275f60b673a837cec0567"
     },
+    "aws_instance": {
+      "role": "primary",
+      "providerSchemaVersion": 2,
+      "file": "aws_instance.attributes.json",
+      "sha256": "6d3f1ef70877c098e83340e78f40c8c107b916d8f452efed79ab91ff00598eb7"
+    },
     "aws_internet_gateway": {
       "role": "attachment",
       "providerSchemaVersion": 0,
       "file": "aws_internet_gateway.attributes.json",
       "sha256": "1bab32d6005a1df67b0faa415e5f09161670609b3d12e13b878bd72835f012e3"
+    },
+    "aws_kms_alias": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_kms_alias.attributes.json",
+      "sha256": "d1dfbf422f35bbf9e65f1565875df4c5dc08efeacaf7944a6092924c7b90950a"
+    },
+    "aws_kms_key": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_kms_key.attributes.json",
+      "sha256": "4d61992ffaad6cd9fa989edfe49830af2525eb50f1d9ea0321011ad1d2acc455"
     },
     "aws_lambda_function": {
       "role": "primary",
@@ -166,6 +184,12 @@
       "providerSchemaVersion": 0,
       "file": "aws_s3_bucket.attributes.json",
       "sha256": "262cc0e6455b56765f765d8fa4648440dec3da75de622b3399b7dadd35de8a40"
+    },
+    "aws_secretsmanager_secret": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_secretsmanager_secret.attributes.json",
+      "sha256": "2a99c564b954d386acba93ea854c780a1466642b3d5293cab4eca4e4e27006ea"
     },
     "aws_security_group": {
       "role": "primary",

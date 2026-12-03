@@ -52,6 +52,8 @@ _SECURITY_GROUP_ATTRIBUTE: dict[str, str] = {
     "aws_lambda_function": "vpc_config.security_group_ids",
     "aws_db_instance": "vpc_security_group_ids",
     "aws_lb": "security_groups",
+    "aws_instance": "vpc_security_group_ids",
+    "aws_ecs_service": "network_configuration.security_groups",
 }
 
 #: Edge compile kinds this renderer implements; the rest produce a warning diagnostic.
@@ -381,6 +383,8 @@ def _component_body(  # noqa: PLR0912, PLR0917 - a renderer helper takes the con
         config.setdefault("name", component.handle)
         config.setdefault("launch_type", "FARGATE")
         config.setdefault("desired_count", 1)
+    if component.kind == "aws_kms_alias":
+        config.setdefault("name", f"alias/{_slug(component.handle)}")
     _apply_parent(component, components, rule, properties, config, rendered)
     _apply_companions(component, components, properties, config, rendered)
     if component.kind == "aws_lambda_function" and _role_of(component, components) is None:

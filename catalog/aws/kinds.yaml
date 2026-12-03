@@ -30,6 +30,14 @@ kinds:
     role: primary
   - typeKey: aws_ecs_service
     role: primary
+  - typeKey: aws_instance
+    role: primary
+  - typeKey: aws_kms_key
+    role: primary
+  - typeKey: aws_kms_alias
+    role: helper
+  - typeKey: aws_secretsmanager_secret
+    role: primary
   - typeKey: aws_apigatewayv2_api
     role: primary
   - typeKey: aws_cloudfront_distribution

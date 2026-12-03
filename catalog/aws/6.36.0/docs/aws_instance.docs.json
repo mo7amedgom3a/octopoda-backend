@@ -1,0 +1,18 @@
+{
+  "typeKey": "aws_instance",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "force_destroy": false,
+    "user_data_replace_on_change": false
+  },
+  "enums": {
+    "tenancy": [
+      "default",
+      "dedicated",
+      "host"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}
