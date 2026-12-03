@@ -196,13 +196,10 @@ def test_the_import_maps_the_fixture_and_proposes(client: TestClient, tenant: di
     body = _start_and_wait(client, tenant)
 
     assert body["status"] == "succeeded", body
-    assert body["coverage"]["total"] == 25
-    assert body["coverage"]["generic"] == 2
-    assert body["coverage"]["supported"] >= 22
-    assert {entry["type"] for entry in body["unmapped"]} == {
-        "aws_cloudwatch_dashboard",
-        "aws_lambda_permission",
-    }
+    assert body["coverage"]["total"] == 24
+    assert body["coverage"]["generic"] == 1
+    assert body["coverage"]["supported"] == 23
+    assert {entry["type"] for entry in body["unmapped"]} == {"aws_cloudwatch_dashboard"}
     assert body["changeSetId"].startswith("cs_")
     assert body["proposalId"].startswith("prp_")
     assert body["redactionCount"] >= 1
