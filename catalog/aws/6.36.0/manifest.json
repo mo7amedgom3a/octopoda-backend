@@ -5,6 +5,12 @@
   "generatedBy": "scripts.catalog_schema",
   "rawSchemaSha256": "725fae42b25cddd4624e47674c539d918519060dca7990f5b75c60a612999952",
   "kinds": {
+    "aws_acm_certificate": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_acm_certificate.attributes.json",
+      "sha256": "51d1a121ded46fa700a9a88224c0ecf2f515625c5644ae358daa50b8f7bc29d6"
+    },
     "aws_apigatewayv2_api": {
       "role": "primary",
       "providerSchemaVersion": 0,
@@ -106,6 +112,18 @@
       "providerSchemaVersion": 0,
       "file": "aws_route.attributes.json",
       "sha256": "b5ffa2e4877ca9f497e6c4f8c72a9c846b3889252e95a31bcf48de86bf2780ca"
+    },
+    "aws_route53_record": {
+      "role": "primary",
+      "providerSchemaVersion": 2,
+      "file": "aws_route53_record.attributes.json",
+      "sha256": "f1781cbda4c955e3c1b52fbb08b08c194001dcf78d285f579722174d9f27baa9"
+    },
+    "aws_route53_zone": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_route53_zone.attributes.json",
+      "sha256": "a2ea8391c6dcff24fddb1d12ec8790a6d5ad1f6f307b6a4c721287b6c9c666ae"
     },
     "aws_route_table": {
       "role": "attachment",

@@ -1,0 +1,360 @@
+{
+  "typeKey": "aws_route53_record",
+  "provider": "aws",
+  "role": "primary",
+  "terraformSource": "hashicorp/aws",
+  "sourceVersion": "6.36.0",
+  "providerSchemaVersion": 2,
+  "description": null,
+  "attributes": {
+    "allow_overwrite": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "fqdn": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "health_check_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "id": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "multivalue_answer_routing_policy": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "name": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "records": {
+      "tfType": [
+        "set",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "set_identifier": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "ttl": {
+      "tfType": "number",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "type": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "zone_id": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    }
+  },
+  "blocks": {
+    "alias": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "evaluate_target_health": {
+          "tfType": "bool",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "name": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "zone_id": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "cidr_routing_policy": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "collection_id": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "location_name": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "failover_routing_policy": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "type": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "geolocation_routing_policy": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "continent": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "country": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "subdivision": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "geoproximity_routing_policy": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "aws_region": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "bias": {
+          "tfType": "number",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "local_zone_group": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {
+        "coordinates": {
+          "nesting": "set",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "latitude": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "longitude": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        }
+      }
+    },
+    "latency_routing_policy": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "region": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "timeouts": {
+      "nesting": "single",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "create": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "delete": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "update": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "weighted_routing_policy": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "weight": {
+          "tfType": "number",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    }
+  },
+  "sourceSha256": "725fae42b25cddd4624e47674c539d918519060dca7990f5b75c60a612999952"
+}

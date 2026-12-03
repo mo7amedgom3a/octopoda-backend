@@ -68,6 +68,8 @@ _COMPILED = frozenset(
         "dynamodb_stream",
         "event_target",
         "cdn_origin",
+        "dns_alias",
+        "acm_attachment",
     }
 )
 
@@ -356,6 +358,10 @@ def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it r
         config.setdefault("enabled", True)
         config.setdefault("is_ipv6_enabled", True)
         config.setdefault("price_class", "PriceClass_100")
+    if component.kind == "aws_route53_record":
+        config.setdefault("type", "A")
+    if component.kind == "aws_acm_certificate":
+        config.setdefault("validation_method", "DNS")
     _apply_parent(component, components, rule, properties, config, rendered)
     _apply_companions(component, components, properties, config, rendered)
     if component.kind == "aws_lambda_function" and _role_of(component, components) is None:
@@ -514,6 +520,12 @@ def _apply_edges(  # noqa: PLR0917, PLR0912, PLR0915 - one branch per compile ki
             applied = True
         if "cdn_origin" in compiles:
             _compile_cdn_origin(component, target, config, rendered)
+            applied = True
+        if "dns_alias" in compiles:
+            _compile_dns_alias(component, target, config)
+            applied = True
+        if "acm_attachment" in compiles:
+            _compile_acm_attachment(component, target, config)
             applied = True
         if "iam_statement" in compiles:
             role = _role_of(component, components)
@@ -1015,6 +1027,39 @@ def _cloudfront_bucket_policy(distribution: _Component, bucket: _Component) -> s
         '  Version = "2012-10-17"\n'
         "})"
     )
+
+
+def _compile_dns_alias(source: _Component, target: _Component, config: dict[str, Any]) -> None:
+    """Route 53 alias record to CloudFront or an ALB."""
+    if target.kind == "aws_cloudfront_distribution":
+        alias: dict[str, Any] = {
+            "name": Raw(f"{target.address}.domain_name"),
+            "zone_id": "Z2FDTNDATAQYW2",
+            "evaluate_target_health": False,
+        }
+    else:
+        alias = {
+            "name": Raw(f"{target.address}.dns_name"),
+            "zone_id": Raw(f"{target.address}.zone_id"),
+            "evaluate_target_health": False,
+        }
+    config["alias"] = [alias]
+    config.pop("ttl", None)
+    config.pop("records", None)
+
+
+def _compile_acm_attachment(source: _Component, target: _Component, config: dict[str, Any]) -> None:
+    """Attach an ACM certificate to a distribution or an ALB listener."""
+    if source.kind == "aws_cloudfront_distribution":
+        config["viewer_certificate"] = [
+            {
+                "acm_certificate_arn": Raw(f"{target.address}.arn"),
+                "ssl_support_method": "sni-only",
+                "minimum_protocol_version": "TLSv1.2_2021",
+            }
+        ]
+    elif source.kind == "aws_lb_listener":
+        config["certificate_arn"] = Raw(f"{target.address}.arn")
 
 
 def _compile_event_source_mapping(

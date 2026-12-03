@@ -690,6 +690,103 @@ async def test_cloudfront_serves_an_s3_origin(catalog_rules: dict[str, KindRule]
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
+async def test_dns_alias_and_acm_attach_to_cloudfront(catalog_rules: dict[str, KindRule], tmp_path) -> None:
+    zone_id = uuid.uuid5(NAMESPACE, "zone")
+    record_id = uuid.uuid5(NAMESPACE, "record")
+    distribution_id = uuid.uuid5(NAMESPACE, "distribution")
+    bucket_id = uuid.uuid5(NAMESPACE, "bucket")
+    certificate_id = uuid.uuid5(NAMESPACE, "certificate")
+
+    def component(subject, handle, kind, overrides, parent=None):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": str(parent) if parent else None,
+                "ownedById": None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    components = [
+        component(zone_id, "example-zone", "aws_route53_zone", {"name": "example.com"}),
+        component(
+            record_id,
+            "cdn-record",
+            "aws_route53_record",
+            {"name": "cdn.example.com", "type": "A"},
+            zone_id,
+        ),
+        component(distribution_id, "assets-cdn", "aws_cloudfront_distribution", {}),
+        component(bucket_id, "assets", "aws_s3_bucket", {"bucket": "octopoda-assets"}),
+        component(
+            certificate_id,
+            "assets-cert",
+            "aws_acm_certificate",
+            {"domain_name": "cdn.example.com"},
+        ),
+    ]
+
+    def edge(from_id, to_id, intent):
+        return RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(from_id),
+                "toId": str(to_id),
+                "intent": intent,
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        )
+
+    connections = [
+        edge(record_id, distribution_id, "routes_to"),
+        edge(distribution_id, bucket_id, "routes_to"),
+        edge(distribution_id, certificate_id, "secured_by"),
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    text = "\n".join(module.files.values())
+    assert "aws_cloudfront_distribution.assets-cdn.domain_name" in text
+    assert "Z2FDTNDATAQYW2" in text
+    assert "acm_certificate_arn" in text
+    assert "aws_acm_certificate.assets-cert.arn" in text
+    assert "zone_id = aws_route53_zone.example-zone.id" in text
+    assert not [d for d in module.diagnostics if d.code == exporter_module.UNCOMPILED]
+    result = await validate_module(module.files, workdir=tmp_path / "dns-acm")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:

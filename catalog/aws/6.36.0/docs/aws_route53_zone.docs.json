@@ -1,0 +1,11 @@
+{
+  "typeKey": "aws_route53_zone",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "enable_accelerated_recovery": false
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

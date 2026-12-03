@@ -1,0 +1,49 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_route53_record
+  provider: aws
+  service: route53
+  canonicalKind: dns_record
+  displayName: DNS record
+  description: Name that aliases a CloudFront distribution or a load balancer.
+  icon: aws/service/networking-content-delivery/amazon-route-53
+  scopeLevel: global
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_route53_zone, via: zone_id, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 72}
+  fieldOrder: [name, type, ttl, records, allow_overwrite]
+  fields:
+    name: {label: Record name, placeholder: "api.example.com"}
+    type: {label: Type, widget: select}
+    ttl: {label: TTL (s), widget: number}
+    records: {label: Values}
+    allow_overwrite: {label: Allow overwrite}
+
+schema:
+  defaults: {type: A, ttl: 300}
+  enums:
+    type: [A, AAAA, CNAME, TXT, MX, NS, SRV]
+  require: [name, type]
+
+connections:
+  outbound:
+    - to: aws_cloudfront_distribution
+      intents: [routes_to]
+      compiles: [dns_alias]
+    - to: aws_lb
+      intents: [routes_to]
+      compiles: [dns_alias]
+
+terraform:
+  resource: aws_route53_record
+  importFrom: [aws_route53_record]
+
+replaceOn: []

@@ -38,6 +38,9 @@ connections:
     - to: aws_lb
       intents: [routes_to]
       compiles: [cdn_origin]
+    - to: aws_acm_certificate
+      intents: [secured_by]
+      compiles: [acm_attachment]
 
 terraform:
   resource: aws_cloudfront_distribution

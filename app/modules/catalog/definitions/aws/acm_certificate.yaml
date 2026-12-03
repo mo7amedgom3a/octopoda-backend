@@ -1,0 +1,48 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_acm_certificate
+  provider: aws
+  service: acm
+  canonicalKind: tls_certificate
+  displayName: ACM certificate
+  description: Managed TLS certificate for CloudFront or an ALB listener.
+  icon: aws/service/security-identity/aws-certificate-manager
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 72}
+  fieldOrder: [domain_name, validation_method, subject_alternative_names, key_algorithm]
+  fields:
+    domain_name: {label: Domain, placeholder: "example.com"}
+    validation_method: {label: Validation, widget: select}
+    subject_alternative_names: {label: Subject alternative names}
+    key_algorithm: {label: Key algorithm, widget: select}
+
+schema:
+  defaults: {validation_method: DNS}
+  enums:
+    validation_method: [DNS, EMAIL]
+    key_algorithm: [RSA_2048, EC_prime256v1, EC_secp384r1]
+  require: [domain_name]
+
+connections:
+  inbound:
+    - from: aws_cloudfront_distribution
+      intents: [secured_by]
+      compiles: [acm_attachment]
+    - from: aws_lb_listener
+      intents: [secured_by]
+      compiles: [acm_attachment]
+
+terraform:
+  resource: aws_acm_certificate
+  importFrom: [aws_acm_certificate]
+
+replaceOn: []

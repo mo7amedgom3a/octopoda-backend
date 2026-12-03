@@ -69,6 +69,8 @@ services:
   - {slug: vpc, name: Amazon Virtual Private Cloud, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/amazon-virtual-private-cloud}
   - {slug: apigateway, name: Amazon API Gateway, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/amazon-api-gateway}
   - {slug: cloudfront, name: Amazon CloudFront, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/amazon-cloudfront}
+  - {slug: route53, name: Amazon Route 53, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/amazon-route-53}
+  - {slug: acm, name: AWS Certificate Manager, category: security-identity, iconKey: aws/service/security-identity/aws-certificate-manager}
   - {slug: ec2, name: Amazon EC2, category: compute, iconKey: aws/service/compute/amazon-ec2}
   - {slug: lambda, name: AWS Lambda, category: compute, iconKey: aws/service/compute/aws-lambda}
   - {slug: s3, name: Amazon Simple Storage Service, category: storage, iconKey: aws/service/storage/amazon-simple-storage-service}

@@ -26,6 +26,12 @@ kinds:
     role: primary
   - typeKey: aws_cloudfront_distribution
     role: primary
+  - typeKey: aws_route53_zone
+    role: primary
+  - typeKey: aws_route53_record
+    role: primary
+  - typeKey: aws_acm_certificate
+    role: primary
   - typeKey: aws_s3_bucket
     role: primary
   - typeKey: aws_sqs_queue

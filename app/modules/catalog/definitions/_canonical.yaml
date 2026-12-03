@@ -54,6 +54,21 @@ canonicalKinds:
     name: CDN distribution
     description: Cached edge distribution in front of storage or a load balancer.
     iconKey: aws/service/networking-content-delivery/amazon-cloudfront
+  - id: dns_zone
+    category: networking
+    name: DNS zone
+    description: Hosted DNS zone.
+    iconKey: aws/service/networking-content-delivery/amazon-route-53
+  - id: dns_record
+    category: networking
+    name: DNS record
+    description: Name that points at a distribution or a load balancer.
+    iconKey: aws/service/networking-content-delivery/amazon-route-53
+  - id: tls_certificate
+    category: security
+    name: TLS certificate
+    description: Managed certificate used by a distribution or listener.
+    iconKey: aws/service/security-identity/aws-certificate-manager
   - id: load_balancer_listener
     category: networking
     name: Load balancer listener

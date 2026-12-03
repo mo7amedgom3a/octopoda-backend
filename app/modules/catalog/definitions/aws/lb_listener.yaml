@@ -24,6 +24,12 @@ ui:
 schema:
   enums: {protocol: [HTTP, HTTPS]}
 
+connections:
+  outbound:
+    - to: aws_acm_certificate
+      intents: [secured_by]
+      compiles: [acm_attachment]
+
 terraform:
   resource: aws_lb_listener
   template: templates/aws/lb_listener.tf.tmpl
