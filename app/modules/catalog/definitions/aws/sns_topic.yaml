@@ -29,6 +29,21 @@ ui:
 schema:
   defaults: {fifo_topic: false}
 
+connections:
+  outbound:
+    - to: aws_sqs_queue
+      intents: [subscribes_to]
+      compiles: [sns_subscription, sqs_queue_policy]
+    - to: aws_lambda_function
+      intents: [subscribes_to]
+      compiles: [sns_subscription, lambda_permission]
+  inbound:
+    - from: aws_lambda_function
+      intents: [publishes_to]
+      iam:
+        publishes_to: [sns:Publish]
+      compiles: [iam_statement]
+
 terraform:
   resource: aws_sns_topic
   importFrom: [aws_sns_topic]

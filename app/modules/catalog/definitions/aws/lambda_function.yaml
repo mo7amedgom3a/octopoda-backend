@@ -55,6 +55,11 @@ connections:
       iam:
         publishes_to: [sqs:SendMessage]
       compiles: [iam_statement, env_ref, sg_rule]
+    - to: aws_sns_topic
+      intents: [publishes_to]
+      iam:
+        publishes_to: [sns:Publish]
+      compiles: [iam_statement]
     - to: aws_security_group
       intents: [secured_by]
       compiles: [sg_attachment]

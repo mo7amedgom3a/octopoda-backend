@@ -354,6 +354,78 @@ async def test_http_api_routes_to_lambda(catalog_rules: dict[str, KindRule], tmp
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
+async def test_sns_fans_out_to_sqs(catalog_rules: dict[str, KindRule], tmp_path) -> None:
+    topic_id = uuid.uuid5(NAMESPACE, "topic")
+    queue_id = uuid.uuid5(NAMESPACE, "queue")
+
+    def component(subject, handle, kind, overrides):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": None,
+                "ownedById": None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    components = [
+        component(topic_id, "orders-events", "aws_sns_topic", {"name": "orders-events"}),
+        component(queue_id, "orders-queue", "aws_sqs_queue", {"name": "orders-queue"}),
+    ]
+    connections = [
+        RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(topic_id),
+                "toId": str(queue_id),
+                "intent": "subscribes_to",
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        )
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    text = "\n".join(module.files.values())
+    assert 'resource "aws_sns_topic_subscription"' in text
+    assert 'resource "aws_sqs_queue_policy"' in text
+    assert "aws_sqs_queue.orders-queue.arn" in text
+    assert not [d for d in module.diagnostics if d.code == exporter_module.UNCOMPILED]
+    result = await validate_module(module.files, workdir=tmp_path / "sns-sqs")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:

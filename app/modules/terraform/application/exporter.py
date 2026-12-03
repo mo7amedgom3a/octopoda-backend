@@ -64,6 +64,7 @@ _COMPILED = frozenset(
         "route_association_subnet",
         "http_api_integration",
         "lambda_permission",
+        "sns_subscription",
     }
 )
 
@@ -475,6 +476,9 @@ def _apply_edges(  # noqa: PLR0917, PLR0912 - one branch per compile kind
         if "http_api_integration" in compiles:
             _compile_http_api(component, target, rendered)
             applied = True
+        if "sns_subscription" in compiles:
+            _compile_sns_subscription(component, target, rendered)
+            applied = True
         if "iam_statement" in compiles:
             role = _role_of(component, components)
             if role is None and target.kind == "aws_lambda_function":
@@ -723,6 +727,71 @@ def _compile_http_api(source: _Component, target: _Component, rendered: _Rendere
             .attribute("principal", "apigateway.amazonaws.com")
             .attribute("source_arn", Raw(f'"${{{source.address}.execution_arn}}/*/*"')),
         )
+    )
+
+
+def _compile_sns_subscription(source: _Component, target: _Component, rendered: _Rendered) -> None:
+    """Topic → SQS/Lambda subscription, plus the queue policy or Lambda permission."""
+    base = f"{_slug(source.handle)}-{_slug(target.handle)}"
+    subscription = f"{base}-subscription"
+    if any(extra.name == subscription for extra in rendered.extras):
+        return
+    protocol = "sqs" if target.kind == "aws_sqs_queue" else "lambda"
+    body = (
+        Body()
+        .attribute("topic_arn", Raw(f"{source.address}.arn"))
+        .attribute("protocol", protocol)
+        .attribute("endpoint", Raw(f"{target.address}.arn"))
+        .attribute("raw_message_delivery", True)
+    )
+    if target.kind == "aws_sqs_queue":
+        policy = f"{base}-policy"
+        body.attribute("depends_on", [Raw(f"aws_sqs_queue_policy.{policy}")])
+        rendered.extras.append(
+            _Extra(
+                "aws_sqs_queue_policy",
+                policy,
+                Body()
+                .attribute("queue_url", Raw(f"{target.address}.url"))
+                .attribute("policy", Raw(_sns_queue_policy(source, target))),
+            )
+        )
+    elif target.kind == "aws_lambda_function":
+        permission = f"{base}-invoke"
+        rendered.extras.append(
+            _Extra(
+                "aws_lambda_permission",
+                permission,
+                Body()
+                .attribute("statement_id", permission)
+                .attribute("action", "lambda:InvokeFunction")
+                .attribute("function_name", Raw(f"{target.address}.function_name"))
+                .attribute("principal", "sns.amazonaws.com")
+                .attribute("source_arn", Raw(f"{source.address}.arn")),
+            )
+        )
+    rendered.extras.append(
+        _Extra(
+            "aws_sns_topic_subscription",
+            subscription,
+            body,
+            comment=f"octopoda: {source.handle} fans out to {target.handle}",
+        )
+    )
+
+
+def _sns_queue_policy(topic: _Component, queue: _Component) -> str:
+    return (
+        "jsonencode({\n"
+        "  Statement = [{\n"
+        '    Action    = "sqs:SendMessage"\n'
+        f'    Condition = {{ ArnEquals = {{ "aws:SourceArn" = {topic.address}.arn }} }}\n'
+        '    Effect    = "Allow"\n'
+        '    Principal = { Service = "sns.amazonaws.com" }\n'
+        f"    Resource  = {queue.address}.arn\n"
+        "  }]\n"
+        '  Version = "2012-10-17"\n'
+        "})"
     )
 
 
