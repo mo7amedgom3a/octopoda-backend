@@ -62,6 +62,8 @@ _COMPILED = frozenset(
         "event_source_mapping",
         "route_gateway",
         "route_association_subnet",
+        "http_api_integration",
+        "lambda_permission",
     }
 )
 
@@ -325,6 +327,9 @@ def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it r
 ) -> Body:
     properties = _properties(rule)
     config = _effective_config(component, rule, properties, rendered)
+    if component.kind == "aws_apigatewayv2_api":
+        config.setdefault("name", component.handle)
+        config.setdefault("protocol_type", "HTTP")
     _apply_parent(component, components, rule, properties, config, rendered)
     _apply_companions(component, components, properties, config, rendered)
     if component.kind == "aws_lambda_function" and _role_of(component, components) is None:
@@ -466,6 +471,9 @@ def _apply_edges(  # noqa: PLR0917, PLR0912 - one branch per compile kind
             applied = True
         if "route_association_subnet" in compiles:
             config["subnet_id"] = Raw(f"{target.address}.id")
+            applied = True
+        if "http_api_integration" in compiles:
+            _compile_http_api(component, target, rendered)
             applied = True
         if "iam_statement" in compiles:
             role = _role_of(component, components)
@@ -665,6 +673,57 @@ def _compile_route_gateway(target: _Component, config: dict[str, Any]) -> None:
         config["vpc_endpoint_id"] = Raw(f"{target.address}.id")
     else:
         config["gateway_id"] = Raw(f"{target.address}.id")
+
+
+def _compile_http_api(source: _Component, target: _Component, rendered: _Rendered) -> None:
+    """API Gateway ``$default`` Lambda proxy: integration → route → stage → permission."""
+    base = f"{_slug(source.handle)}-{_slug(target.handle)}"
+    integration = f"{base}-integration"
+    if any(extra.name == integration for extra in rendered.extras):
+        return
+    api_id = Raw(f"{source.address}.id")
+    rendered.extras.append(
+        _Extra(
+            "aws_apigatewayv2_integration",
+            integration,
+            Body()
+            .attribute("api_id", api_id)
+            .attribute("integration_type", "AWS_PROXY")
+            .attribute("integration_uri", Raw(f"{target.address}.invoke_arn"))
+            .attribute("payload_format_version", "2.0"),
+            comment=f"octopoda: {source.handle} routes to {target.handle}",
+        )
+    )
+    rendered.extras.append(
+        _Extra(
+            "aws_apigatewayv2_route",
+            f"{base}-route",
+            Body()
+            .attribute("api_id", api_id)
+            .attribute("route_key", "$default")
+            .attribute("target", Raw(f'"integrations/${{{integration}.id}}"')),
+        )
+    )
+    rendered.extras.append(
+        _Extra(
+            "aws_apigatewayv2_stage",
+            f"{base}-stage",
+            Body().attribute("api_id", api_id).attribute("name", "$default").attribute("auto_deploy", True),
+        )
+    )
+    permission = f"{base}-invoke"
+    rendered.extras.append(
+        _Extra(
+            "aws_lambda_permission",
+            permission,
+            Body()
+            .attribute("statement_id", permission)
+            .attribute("action", "lambda:InvokeFunction")
+            .attribute("function_name", Raw(f"{target.address}.function_name"))
+            .attribute("principal", "apigateway.amazonaws.com")
+            .attribute("source_arn", Raw(f'"${{{source.address}.execution_arn}}/*/*"')),
+        )
+    )
 
 
 def _compile_event_source_mapping(

@@ -70,6 +70,9 @@ connections:
     - from: aws_lb
       intents: [routes_to]
       compiles: [target_group, lambda_permission]
+    - from: aws_apigatewayv2_api
+      intents: [routes_to]
+      compiles: [http_api_integration, lambda_permission]
 
 terraform:
   resource: aws_lambda_function

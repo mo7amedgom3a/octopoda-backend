@@ -44,6 +44,11 @@ canonicalKinds:
     name: Load balancer
     description: Managed layer-7 entry point.
     iconKey: aws/resource/elastic-load-balancing/application-load-balancer
+  - id: http_api
+    category: networking
+    name: HTTP API
+    description: Managed HTTP endpoint that routes requests to compute.
+    iconKey: aws/service/networking-content-delivery/amazon-api-gateway
   - id: load_balancer_listener
     category: networking
     name: Load balancer listener

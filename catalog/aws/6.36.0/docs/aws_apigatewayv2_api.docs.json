@@ -1,0 +1,12 @@
+{
+  "typeKey": "aws_apigatewayv2_api",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "ip_address_type": "ipv4",
+    "fail_on_warnings": false
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

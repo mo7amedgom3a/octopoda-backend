@@ -268,6 +268,92 @@ async def test_routes_and_associations_render(catalog_rules: dict[str, KindRule]
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
+async def test_http_api_routes_to_lambda(catalog_rules: dict[str, KindRule], tmp_path) -> None:
+    api_id = uuid.uuid5(NAMESPACE, "api")
+    lambda_id = uuid.uuid5(NAMESPACE, "lambda")
+    role_id = uuid.uuid5(NAMESPACE, "role")
+
+    def component(subject, handle, kind, overrides, owner=None):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": None,
+                "ownedById": str(owner) if owner else None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    components = [
+        component(api_id, "orders-api", "aws_apigatewayv2_api", {"name": "orders-api"}),
+        component(
+            lambda_id,
+            "orders",
+            "aws_lambda_function",
+            {
+                "function_name": "orders",
+                "runtime": "python3.13",
+                "handler": "app.handler",
+                "role": "orders-role",
+            },
+        ),
+        component(role_id, "orders-role", "aws_iam_role", {"assume_role_policy": "{}"}, lambda_id),
+    ]
+    connections = [
+        RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(api_id),
+                "toId": str(lambda_id),
+                "intent": "routes_to",
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        )
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    text = "\n".join(module.files.values())
+    assert 'resource "aws_apigatewayv2_integration"' in text
+    assert 'resource "aws_apigatewayv2_route"' in text
+    assert 'resource "aws_apigatewayv2_stage"' in text
+    assert 'resource "aws_lambda_permission"' in text
+    assert "aws_lambda_function.orders.invoke_arn" in text
+    assert not [d for d in module.diagnostics if d.code == exporter_module.UNCOMPILED]
+    result = await validate_module(module.files, workdir=tmp_path / "http-api")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:

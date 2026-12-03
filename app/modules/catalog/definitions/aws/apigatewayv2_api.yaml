@@ -1,0 +1,42 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_apigatewayv2_api
+  provider: aws
+  service: apigateway
+  canonicalKind: http_api
+  displayName: HTTP API
+  description: HTTP API Gateway endpoint. A Lambda route is compiled from the edge.
+  icon: aws/service/networking-content-delivery/amazon-api-gateway
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 76}
+  fieldOrder: [name, protocol_type, description, cors_configuration]
+  fields:
+    name: {label: Name, placeholder: "orders-api"}
+    protocol_type: {label: Protocol, widget: select}
+    description: {label: Description}
+    cors_configuration: {label: CORS}
+
+schema:
+  defaults: {protocol_type: HTTP}
+  enums: {protocol_type: [HTTP, WEBSOCKET]}
+
+connections:
+  outbound:
+    - to: aws_lambda_function
+      intents: [routes_to]
+      compiles: [http_api_integration, lambda_permission]
+
+terraform:
+  resource: aws_apigatewayv2_api
+  importFrom: [aws_apigatewayv2_api]
+
+replaceOn: [protocol_type]

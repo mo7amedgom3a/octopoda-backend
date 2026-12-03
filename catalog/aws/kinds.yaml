@@ -22,6 +22,8 @@ kinds:
     role: primary
   - typeKey: aws_lambda_function
     role: primary
+  - typeKey: aws_apigatewayv2_api
+    role: primary
   - typeKey: aws_s3_bucket
     role: primary
   - typeKey: aws_sqs_queue
