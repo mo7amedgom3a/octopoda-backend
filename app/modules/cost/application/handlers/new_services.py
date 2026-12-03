@@ -8,6 +8,7 @@ from app.modules.cost.domain.inputs import ServiceSpec
 from app.modules.cost.domain.value_objects import HOURS_PER_MONTH, CostCategory
 
 APIGATEWAY = "AmazonApiGateway"
+BEDROCK = "AmazonBedrock"
 CLOUDFRONT = "AmazonCloudFront"
 DYNAMODB = "AmazonDynamoDB"
 ECR = "AmazonEC2ContainerRegistry"
@@ -200,4 +201,31 @@ def price_ecs_task(service: ServiceSpec, scope: PricingScope) -> None:
         quantity=HOURS_PER_MONTH,
         multiplier=gb,
         explain=lambda f: f"{f} ({gb} GB)",
+    )
+
+
+def price_bedrock_agent(service: ServiceSpec, scope: PricingScope) -> None:
+    usage = scope.usage(service)
+    requests = usage.dec("requests_per_month")
+    input_tokens = usage.dec("input_tokens_per_month", requests * 1000)
+    output_tokens = usage.dec("output_tokens_per_month", requests * 500)
+    scope.assume(
+        "Bedrock is priced with Claude 3.5 Sonnet list rates; override input_tokens_per_month "
+        "and output_tokens_per_month for another model."
+    )
+    scope.charge(
+        service,
+        label="Bedrock input tokens",
+        category=CostCategory.COMPUTE,
+        service_code=BEDROCK,
+        sku_code="claude.input",
+        quantity=input_tokens,
+    )
+    scope.charge(
+        service,
+        label="Bedrock output tokens",
+        category=CostCategory.COMPUTE,
+        service_code=BEDROCK,
+        sku_code="claude.output",
+        quantity=output_tokens,
     )

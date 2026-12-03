@@ -15,6 +15,7 @@ from app.modules.cost.application.handlers.network import (
 )
 from app.modules.cost.application.handlers.new_services import (
     price_apigateway,
+    price_bedrock_agent,
     price_cloudfront,
     price_dynamodb,
     price_ecr,
@@ -46,6 +47,7 @@ REGISTRY: dict[str, Handler] = {
     "aws_sns_topic": price_sns,
     "aws_ecr_repository": price_ecr,
     "aws_ecs_task_definition": price_ecs_task,
+    "aws_bedrockagent_agent": price_bedrock_agent,
     "aws_kms_key": price_kms,
     "aws_secretsmanager_secret": price_secrets,
 }

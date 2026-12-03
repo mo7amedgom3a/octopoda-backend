@@ -1125,6 +1125,11 @@ async def test_agentcore_runtime_and_knowledge_base_storage(
     index_id = uuid.uuid5(NAMESPACE, "vector-index")
     kb_id = uuid.uuid5(NAMESPACE, "kb")
     kb_role_id = uuid.uuid5(NAMESPACE, "kb-role")
+    gateway_id = uuid.uuid5(NAMESPACE, "gateway")
+    gateway_role_id = uuid.uuid5(NAMESPACE, "gateway-role")
+    memory_id = uuid.uuid5(NAMESPACE, "memory")
+    browser_id = uuid.uuid5(NAMESPACE, "browser")
+    code_id = uuid.uuid5(NAMESPACE, "code")
 
     def component(subject, handle, kind, overrides, *, parent=None, owner=None):
         return RevisionDocument(
@@ -1183,6 +1188,32 @@ async def test_agentcore_runtime_and_knowledge_base_storage(
             {"assume_role_policy": "{}"},
             owner=kb_id,
         ),
+        component(
+            gateway_id,
+            "orders-gateway",
+            "aws_bedrockagentcore_gateway",
+            {"name": "orders-gateway", "protocol_type": "MCP", "authorizer_type": "AWS_IAM"},
+        ),
+        component(
+            gateway_role_id,
+            "orders-gateway-role",
+            "aws_iam_role",
+            {"assume_role_policy": "{}"},
+            owner=gateway_id,
+        ),
+        component(
+            memory_id,
+            "orders-memory",
+            "aws_bedrockagentcore_memory",
+            {"name": "orders-memory", "event_expiry_duration": 30},
+        ),
+        component(browser_id, "orders-browser", "aws_bedrockagentcore_browser", {"name": "orders-browser"}),
+        component(
+            code_id,
+            "orders-code",
+            "aws_bedrockagentcore_code_interpreter",
+            {"name": "orders-code"},
+        ),
     ]
 
     def edge(from_id, to_id, intent):
@@ -1229,6 +1260,10 @@ async def test_agentcore_runtime_and_knowledge_base_storage(
     assert "storage_configuration" in text
     assert "s3_vectors_configuration" in text
     assert "aws_s3vectors_index.vectors-index.index_arn" in text
+    assert 'resource "aws_bedrockagentcore_gateway"' in text
+    assert 'resource "aws_bedrockagentcore_memory"' in text
+    assert 'resource "aws_bedrockagentcore_browser"' in text
+    assert 'resource "aws_bedrockagentcore_code_interpreter"' in text
     assert not [d for d in module.diagnostics if d.code == exporter_module.UNCOMPILED]
     result = await validate_module(module.files, workdir=tmp_path / "agentcore")
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]

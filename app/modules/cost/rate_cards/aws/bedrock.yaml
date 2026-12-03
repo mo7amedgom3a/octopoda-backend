@@ -1,0 +1,13 @@
+# Amazon Bedrock token pricing (Claude 3.5 Sonnet on-demand reference rates).
+provider: aws
+serviceCode: AmazonBedrock
+sourceUrl: https://aws.amazon.com/bedrock/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: claude.input
+    unit: InputTokens
+    rate: 0.000003
+  - code: claude.output
+    unit: OutputTokens
+    rate: 0.000015
