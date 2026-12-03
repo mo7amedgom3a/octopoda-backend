@@ -1016,6 +1016,105 @@ async def test_bedrock_and_vector_resources_render(catalog_rules: dict[str, Kind
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
+async def test_orders_serverless_reference_architecture(catalog_rules: dict[str, KindRule], tmp_path) -> None:
+    api_id = uuid.uuid5(NAMESPACE, "reference-api")
+    lambda_id = uuid.uuid5(NAMESPACE, "reference-lambda")
+    role_id = uuid.uuid5(NAMESPACE, "reference-role")
+    table_id = uuid.uuid5(NAMESPACE, "reference-table")
+    topic_id = uuid.uuid5(NAMESPACE, "reference-topic")
+    queue_id = uuid.uuid5(NAMESPACE, "reference-queue")
+
+    def component(subject, handle, kind, overrides, *, owner=None):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": None,
+                "ownedById": str(owner) if owner else None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    components = [
+        component(api_id, "orders-api", "aws_apigatewayv2_api", {"name": "orders-api"}),
+        component(
+            lambda_id,
+            "orders",
+            "aws_lambda_function",
+            {
+                "function_name": "orders",
+                "runtime": "python3.13",
+                "handler": "app.handler",
+                "role": "orders-role",
+            },
+        ),
+        component(role_id, "orders-role", "aws_iam_role", {"assume_role_policy": "{}"}, owner=lambda_id),
+        component(table_id, "orders", "aws_dynamodb_table", {"name": "orders", "hash_key": "id"}),
+        component(topic_id, "orders-events", "aws_sns_topic", {"name": "orders-events"}),
+        component(queue_id, "orders-audit", "aws_sqs_queue", {"name": "orders-audit"}),
+    ]
+
+    def edge(from_id, to_id, intent):
+        return RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(from_id),
+                "toId": str(to_id),
+                "intent": intent,
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        )
+
+    connections = [
+        edge(api_id, lambda_id, "routes_to"),
+        edge(lambda_id, table_id, "reads_writes"),
+        edge(lambda_id, topic_id, "publishes_to"),
+        edge(topic_id, queue_id, "subscribes_to"),
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    text = "\n".join(module.files.values())
+    assert 'resource "aws_apigatewayv2_api"' in text
+    assert 'resource "aws_lambda_function"' in text
+    assert 'resource "aws_dynamodb_table"' in text
+    assert 'resource "aws_sns_topic"' in text
+    assert 'resource "aws_sns_topic_subscription"' in text
+    assert not [d for d in module.diagnostics if d.code == exporter_module.UNCOMPILED]
+    result = await validate_module(module.files, workdir=tmp_path / "reference")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:
