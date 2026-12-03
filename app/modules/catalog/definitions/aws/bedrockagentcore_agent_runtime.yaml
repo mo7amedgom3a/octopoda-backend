@@ -34,7 +34,13 @@ companions:
   handle: '{{handle}}_role'
   required: true
   hidden: true
-connections: {}
+connections:
+  outbound:
+  - to: aws_ecr_repository
+    intents:
+    - reads_from
+    compiles:
+    - agentcore_artifact
 terraform:
   resource: aws_bedrockagentcore_agent_runtime
   importFrom:

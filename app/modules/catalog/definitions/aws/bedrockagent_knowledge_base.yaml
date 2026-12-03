@@ -34,7 +34,13 @@ companions:
   handle: '{{handle}}_role'
   required: true
   hidden: true
-connections: {}
+connections:
+  outbound:
+  - to: aws_s3vectors_index
+    intents:
+    - reads_writes
+    compiles:
+    - knowledge_base_storage
 terraform:
   resource: aws_bedrockagent_knowledge_base
   importFrom:

@@ -1115,6 +1115,125 @@ async def test_orders_serverless_reference_architecture(catalog_rules: dict[str,
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
+async def test_agentcore_runtime_and_knowledge_base_storage(
+    catalog_rules: dict[str, KindRule], tmp_path
+) -> None:
+    repo_id = uuid.uuid5(NAMESPACE, "ecr")
+    runtime_id = uuid.uuid5(NAMESPACE, "runtime")
+    runtime_role_id = uuid.uuid5(NAMESPACE, "runtime-role")
+    bucket_id = uuid.uuid5(NAMESPACE, "vector-bucket")
+    index_id = uuid.uuid5(NAMESPACE, "vector-index")
+    kb_id = uuid.uuid5(NAMESPACE, "kb")
+    kb_role_id = uuid.uuid5(NAMESPACE, "kb-role")
+
+    def component(subject, handle, kind, overrides, *, parent=None, owner=None):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": str(parent) if parent else None,
+                "ownedById": str(owner) if owner else None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    components = [
+        component(repo_id, "agent-image", "aws_ecr_repository", {"name": "agent-image"}),
+        component(
+            runtime_id,
+            "orders-runtime",
+            "aws_bedrockagentcore_agent_runtime",
+            {"agent_runtime_name": "orders-runtime"},
+        ),
+        component(
+            runtime_role_id,
+            "orders-runtime-role",
+            "aws_iam_role",
+            {"assume_role_policy": "{}"},
+            owner=runtime_id,
+        ),
+        component(bucket_id, "vectors", "aws_s3vectors_vector_bucket", {"vector_bucket_name": "vectors"}),
+        component(
+            index_id,
+            "vectors-index",
+            "aws_s3vectors_index",
+            {
+                "index_name": "vectors-index",
+                "data_type": "float32",
+                "dimension": 1024,
+                "distance_metric": "cosine",
+            },
+            parent=bucket_id,
+        ),
+        component(kb_id, "orders-kb", "aws_bedrockagent_knowledge_base", {"name": "orders-kb"}),
+        component(
+            kb_role_id,
+            "orders-kb-role",
+            "aws_iam_role",
+            {"assume_role_policy": "{}"},
+            owner=kb_id,
+        ),
+    ]
+
+    def edge(from_id, to_id, intent):
+        return RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(from_id),
+                "toId": str(to_id),
+                "intent": intent,
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        )
+
+    connections = [
+        edge(runtime_id, repo_id, "reads_from"),
+        edge(kb_id, index_id, "reads_writes"),
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    text = "\n".join(module.files.values())
+    assert "agent_runtime_artifact" in text
+    assert "aws_ecr_repository.agent-image.repository_url" in text
+    assert "storage_configuration" in text
+    assert "s3_vectors_configuration" in text
+    assert "aws_s3vectors_index.vectors-index.index_arn" in text
+    assert not [d for d in module.diagnostics if d.code == exporter_module.UNCOMPILED]
+    result = await validate_module(module.files, workdir=tmp_path / "agentcore")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:

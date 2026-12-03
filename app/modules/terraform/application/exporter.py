@@ -84,6 +84,8 @@ _COMPILED = frozenset(
         "ecs_network_subnet",
         "ecs_security_group",
         "ecs_load_balancer",
+        "agentcore_artifact",
+        "knowledge_base_storage",
     }
 )
 
@@ -569,6 +571,12 @@ def _apply_edges(  # noqa: PLR0917, PLR0912, PLR0915 - one branch per compile ki
             applied = True
         if "ecs_load_balancer" in compiles:
             _compile_ecs_load_balancer(component, target, config)
+            applied = True
+        if "agentcore_artifact" in compiles:
+            _compile_agentcore_artifact(target, config)
+            applied = True
+        if "knowledge_base_storage" in compiles:
+            _compile_knowledge_base_storage(component, target, components, config)
             applied = True
         if "iam_statement" in compiles:
             role = _role_of(component, components)
@@ -1159,6 +1167,43 @@ def _compile_ecs_load_balancer(source: _Component, target: _Component, config: d
             "container_port": container_port,
         }
     )
+
+
+def _compile_agentcore_artifact(target: _Component, config: dict[str, Any]) -> None:
+    config["agent_runtime_artifact"] = [
+        {
+            "container_configuration": [
+                {"container_uri": Raw(f'"${{{target.address}.repository_url}}:latest"')}
+            ]
+        }
+    ]
+
+
+def _compile_knowledge_base_storage(
+    source: _Component,
+    target: _Component,
+    components: Mapping[UUID, _Component],
+    config: dict[str, Any],
+) -> None:
+    parent = components.get(target.parent_id) if target.parent_id is not None else None
+    bucket_arn = (
+        Raw(f"{parent.address}.vector_bucket_arn")
+        if parent is not None and parent.kind == "aws_s3vectors_vector_bucket"
+        else Raw(f"{target.address}.vector_bucket_name")
+    )
+    config.setdefault("knowledge_base_configuration", [{"type": "VECTOR"}])
+    config["storage_configuration"] = [
+        {
+            "type": "S3_VECTORS",
+            "s3_vectors_configuration": [
+                {
+                    "index_arn": Raw(f"{target.address}.index_arn"),
+                    "index_name": Raw(f"{target.address}.index_name"),
+                    "vector_bucket_arn": bucket_arn,
+                }
+            ],
+        }
+    ]
 
 
 def _compile_event_source_mapping(
