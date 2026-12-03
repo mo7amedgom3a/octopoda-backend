@@ -396,3 +396,55 @@ async def test_architecture_estimate_and_missing_graph() -> None:
     assert {line.service_id for line in found.lines} >= {"cmp_fn", "cmp_b"}
     with pytest.raises(NotFoundError):
         await CostService(FakeSkus(book()), FakeGraphs(None)).estimate_architecture(_viewer(), **kwargs)
+
+
+def test_fargate_task_definition_is_priced_not_shadowed_by_the_free_list() -> None:
+    task = svc("task", "aws_ecs_task_definition", config={"cpu": "512", "memory": "1024"})
+    result = estimate(task)
+    vcpu, memory = lines(result, service="task")
+    assert usd(vcpu.monthly_micros) == Decimal("14.78")  # 730 x 0.5 vCPU x 0.04048
+    assert usd(memory.monthly_micros) == Decimal("3.24")  # 730 x 1 GB x 0.004445
+    assert result.unpriced == ()
+
+
+def test_agentcore_runtime_prices_vcpu_and_memory() -> None:
+    runtime = svc("runtime", "aws_bedrockagentcore_agent_runtime")
+    result = estimate(runtime)
+    vcpu, memory = lines(result, service="runtime")
+    assert usd(vcpu.monthly_micros) == Decimal("219.73")  # 2 x 730 x 0.1505
+    assert usd(memory.monthly_micros) == Decimal("58.11")  # 4 x 730 x 0.0199
+
+
+def test_agentcore_gateway_and_memory() -> None:
+    result = estimate(
+        svc("gateway", "aws_bedrockagentcore_gateway"),
+        svc("memory", "aws_bedrockagentcore_memory"),
+    )
+    gateway = lines(result, service="gateway")[0]
+    memory = lines(result, service="memory")[0]
+    assert usd(gateway.monthly_micros) == Decimal("25.00")  # 5M invocations x 0.000005
+    assert usd(memory.monthly_micros) == Decimal("10.00")  # 100 GB x 0.10
+
+
+def test_s3_vectors_storage_and_query_requests() -> None:
+    result = estimate(
+        svc("vectors", "aws_s3vectors_vector_bucket", parent_id=None),
+        svc("index", "aws_s3vectors_index"),
+    )
+    storage = lines(result, service="vectors")[0]
+    queries = lines(result, service="index")[0]
+    assert usd(storage.monthly_micros) == Decimal("6.00")  # 100 GB x 0.06
+    assert usd(queries.monthly_micros) == Decimal("27.50")  # 500k queries x 0.000055
+
+
+def test_dynamodb_on_demand_units_and_storage_free_tier() -> None:
+    table = svc(
+        "table",
+        "aws_dynamodb_table",
+        usage={"requests_per_month": 10_000_000, "storage_gb": 100},
+    )
+    result = estimate(table)
+    reads, writes, storage = lines(result, service="table")
+    assert usd(reads.monthly_micros) == Decimal("0.88")  # 7M reads x 0.000000125
+    assert usd(writes.monthly_micros) == Decimal("1.88")  # 3M writes x 0.000000625
+    assert usd(storage.monthly_micros) == Decimal("18.75")  # (100 - 25) GB x 0.25

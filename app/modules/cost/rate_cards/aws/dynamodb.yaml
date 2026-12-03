@@ -1,16 +1,18 @@
-# Amazon DynamoDB on-demand capacity and Standard table storage.
+# Amazon DynamoDB on-demand capacity and Standard table storage (us-east-1 list rates).
 provider: aws
 serviceCode: AmazonDynamoDB
 sourceUrl: https://aws.amazon.com/dynamodb/pricing/on-demand/
-effectiveDate: 2025-01-01
+effectiveDate: 2026-12-03
 regions: [us-east-1, us-west-2]
 skus:
   - code: read_units
     unit: ReadRequestUnits
-    rate: 0.00000025
+    rate: 0.000000125
   - code: write_units
     unit: WriteRequestUnits
-    rate: 0.00000125
+    rate: 0.000000625
   - code: storage.standard
     unit: GB-Month
-    rate: 0.25
+    tiers:
+      - {start: 0, end: 25, rate: 0}
+      - {start: 25, rate: 0.25}

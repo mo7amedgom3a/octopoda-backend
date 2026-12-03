@@ -23,6 +23,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 _REGION_PREFIX = re.compile(r"^(?:[A-Z]{2,4}\d|EU)-")
+#: KMS and a few older offers use the long region form in ``usageType`` (``us-east-1-KMS-Keys``).
+_LONG_REGION_PREFIX = re.compile(r"^(?:us|eu|ap|ca|sa|me|af|il|cn)-[a-z]+-\d-")
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +43,8 @@ Mapper = Callable[[dict[str, str]], ParsedPrice | None]
 
 def usage_type(row: dict[str, str]) -> str:
     """``usageType`` without its region prefix (``USW2-BoxUsage:t3.micro`` → ``BoxUsage:t3.micro``)."""
-    return _REGION_PREFIX.sub("", row.get("usageType", ""), count=1)
+    value = _REGION_PREFIX.sub("", row.get("usageType", ""), count=1)
+    return _LONG_REGION_PREFIX.sub("", value, count=1)
 
 
 def _decimal(value: str) -> Decimal | None:
@@ -99,10 +102,94 @@ def s3_mapper(row: dict[str, str]) -> ParsedPrice | None:
     usage = usage_type(row)
     if usage == "TimedStorage-ByteHrs" and row.get("Volume Type") == "Standard":
         return price(row, "AmazonS3", "storage.standard")
+    if usage == "Vectors-TimedStorage-ByteHrs":
+        return price(row, "AmazonS3", "vectors.storage")
+    if usage == "Vectors-Request-Tier1":
+        return price(row, "AmazonS3", "vectors.requests")
+    if usage == "Vectors-Put-Bytes":
+        return price(row, "AmazonS3", "vectors.put.gb")
     if row.get("Product Family") == "API Request":
         code = {"Requests-Tier1": "requests.tier1", "Requests-Tier2": "requests.tier2"}.get(usage)
         return price(row, "AmazonS3", code) if code else None
     return None
+
+
+def apigateway_mapper(row: dict[str, str]) -> ParsedPrice | None:
+    if usage_type(row) == "ApiGatewayHttpRequest":
+        return price(row, "AmazonApiGateway", "http.requests")
+    return None
+
+
+def sns_mapper(row: dict[str, str]) -> ParsedPrice | None:
+    if row.get("Product Family") == "API Request" and usage_type(row) == "Requests-Tier1":
+        return price(row, "AmazonSNS", "publish.requests")
+    return None
+
+
+def ecr_mapper(row: dict[str, str]) -> ParsedPrice | None:
+    if usage_type(row) == "TimedStorage-ByteHrs" and row.get("Product Family") == "EC2 Container Registry":
+        return price(row, "AmazonECR", "storage.standard")
+    return None
+
+
+def ecs_mapper(row: dict[str, str]) -> ParsedPrice | None:
+    usage = usage_type(row)
+    code = {
+        "Fargate-vCPU-Hours:perCPU": "vcpu.hours",
+        "Fargate-GB-Hours": "gb.hours",
+    }.get(usage)
+    return price(row, "AmazonECS", code) if code else None
+
+
+def events_mapper(row: dict[str, str]) -> ParsedPrice | None:
+    if usage_type(row) == "Event-64K-Chunks" and row.get("operation") == "PutEvents":
+        return price(row, "AWSEvents", "events")
+    return None
+
+
+def kms_mapper(row: dict[str, str]) -> ParsedPrice | None:
+    usage = usage_type(row)
+    code = {"KMS-Keys": "key.month", "KMS-Requests": "requests"}.get(usage)
+    return price(row, "AWSKMS", code) if code else None
+
+
+def secrets_mapper(row: dict[str, str]) -> ParsedPrice | None:
+    usage = usage_type(row)
+    code = {
+        "AWSSecretsManager-Secrets": "secret.month",
+        "AWSSecretsManagerAPIRequest": "requests",
+    }.get(usage)
+    return price(row, "AWSSecretsManager", code) if code else None
+
+
+def dynamodb_mapper(row: dict[str, str]) -> ParsedPrice | None:
+    usage = usage_type(row)
+    if usage == "ReadRequestUnits":
+        return price(row, "AmazonDynamoDB", "read_units")
+    if usage == "WriteRequestUnits":
+        return price(row, "AmazonDynamoDB", "write_units")
+    if usage == "TimedStorage-ByteHrs" and row.get("Product Family") == "Database Storage":
+        return price(row, "AmazonDynamoDB", "storage.standard")
+    return None
+
+
+_AGENTCORE = {
+    "Runtime:Consumption-based:vCPU-v2-x86": "runtime.vcpu.hours",
+    "Runtime:Consumption-based:Memory-v2-x86": "runtime.gb.hours",
+    "BrowserTool:Consumption-based:vCPU": "browser.vcpu.hours",
+    "BrowserTool:Consumption-based:Memory": "browser.gb.hours",
+    "CodeInterpreter:Consumption-based:vCPU": "code.vcpu.hours",
+    "CodeInterpreter:Consumption-based:Memory": "code.gb.hours",
+    "Gateway:Consumption-based:API-Invocations": "gateway.invocations",
+    "Memory:Consumption-based:STM-Storage": "memory.storage.gb.month",
+    "Memory:Consumption-based:STM-Ingest": "memory.ingest.gb",
+    "Memory:Consumption-based:STM-Read": "memory.retrieve.gb",
+}
+
+
+def agentcore_mapper(row: dict[str, str]) -> ParsedPrice | None:
+    code = _AGENTCORE.get(usage_type(row))
+    return price(row, "AmazonBedrockAgentCore", code) if code else None
 
 
 _ELB = {
@@ -235,6 +322,15 @@ AWS_OFFERS: dict[str, Mapper] = {
     "AWSLambda": lambda_mapper,
     "AWSDataTransfer": data_transfer_mapper,
     "AmazonRDS": rds_mapper,
+    "AmazonApiGateway": apigateway_mapper,
+    "AmazonSNS": sns_mapper,
+    "AmazonECR": ecr_mapper,
+    "AmazonECS": ecs_mapper,
+    "AWSEvents": events_mapper,
+    "awskms": kms_mapper,
+    "AWSSecretsManager": secrets_mapper,
+    "AmazonDynamoDB": dynamodb_mapper,
+    "AmazonBedrockAgentCore": agentcore_mapper,
     "AmazonEC2": ec2_mapper,
 }
 
@@ -252,7 +348,17 @@ EXPECTED: dict[str, frozenset[tuple[str, str]]] = {
         {("AmazonCloudWatch", "logs.ingestion"), ("AmazonCloudWatch", "logs.storage")}
     ),
     "AmazonS3": frozenset(
-        {("AmazonS3", c) for c in ("storage.standard", "requests.tier1", "requests.tier2")}
+        {
+            ("AmazonS3", c)
+            for c in (
+                "storage.standard",
+                "requests.tier1",
+                "requests.tier2",
+                "vectors.storage",
+                "vectors.requests",
+                "vectors.put.gb",
+            )
+        }
     ),
     "AWSLambda": frozenset({("AWSLambda", c) for c in ("requests", "compute.x86_64", "compute.arm64")}),
     "AWSDataTransfer": frozenset({("AWSDataTransfer", "internet.out"), ("AWSDataTransfer", "inter_az")}),
@@ -265,6 +371,33 @@ EXPECTED: dict[str, frozenset[tuple[str, str]]] = {
                 "storage.gp2",
                 "storage.gp3",
                 "backup.storage",
+            )
+        }
+    ),
+    "AmazonApiGateway": frozenset({("AmazonApiGateway", "http.requests")}),
+    "AmazonSNS": frozenset({("AmazonSNS", "publish.requests")}),
+    "AmazonECR": frozenset({("AmazonECR", "storage.standard")}),
+    "AmazonECS": frozenset({("AmazonECS", c) for c in ("vcpu.hours", "gb.hours")}),
+    "AWSEvents": frozenset({("AWSEvents", "events")}),
+    "awskms": frozenset({("AWSKMS", c) for c in ("key.month", "requests")}),
+    "AWSSecretsManager": frozenset({("AWSSecretsManager", c) for c in ("secret.month", "requests")}),
+    "AmazonDynamoDB": frozenset(
+        {("AmazonDynamoDB", c) for c in ("read_units", "write_units", "storage.standard")}
+    ),
+    "AmazonBedrockAgentCore": frozenset(
+        {
+            ("AmazonBedrockAgentCore", c)
+            for c in (
+                "runtime.vcpu.hours",
+                "runtime.gb.hours",
+                "browser.vcpu.hours",
+                "browser.gb.hours",
+                "code.vcpu.hours",
+                "code.gb.hours",
+                "gateway.invocations",
+                "memory.storage.gb.month",
+                "memory.ingest.gb",
+                "memory.retrieve.gb",
             )
         }
     ),

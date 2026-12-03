@@ -1,5 +1,6 @@
 """AWS Price List bulk API client (public, unauthenticated): ``PriceListSource`` over httpx.
 
+    GET /offers/v1.0/aws/index.json                          → every offer + its region index URL
     GET /offers/v1.0/aws/{offer}/current/region_index.json   → current version URL per region
     GET /offers/v1.0/aws/{offer}/{version}/{region}/index.csv → 5 metadata lines, header, rows
 
@@ -16,7 +17,7 @@ import httpx
 
 from app.modules.cost.ports.outbound import OfferFile
 
-_INDEX = "/offers/v1.0/aws/{offer}/current/region_index.json"
+_GLOBAL_INDEX = "/offers/v1.0/aws/index.json"
 _TIMEOUT = httpx.Timeout(30.0, read=300.0)
 _ON_DEMAND = '"OnDemand"'
 _VERSION_SEGMENT = 4  # offers/v1.0/aws/{offer}/{version}/...
@@ -28,6 +29,7 @@ class AwsPriceListClient:
         self._http = client or httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True)
         self._owns_client = client is None
         self._indexes: dict[str, dict[str, Any]] = {}
+        self._offers: dict[str, Any] | None = None
 
     async def __aenter__(self) -> Self:
         return self
@@ -41,9 +43,21 @@ class AwsPriceListClient:
         if self._owns_client:
             await self._http.aclose()
 
+    async def _offer_index(self) -> dict[str, Any]:
+        """The global offer index: the only place the offer's region-index URL is published."""
+        if self._offers is None:
+            response = await self._http.get(self._base + _GLOBAL_INDEX)
+            response.raise_for_status()
+            self._offers = response.json().get("offers") or {}
+        return self._offers
+
     async def _region_index(self, offer: str) -> dict[str, Any]:
         if offer not in self._indexes:
-            response = await self._http.get(self._base + _INDEX.format(offer=offer))
+            entry = (await self._offer_index()).get(offer)
+            url = entry.get("currentRegionIndexUrl") if entry else None
+            if not url:
+                return {}
+            response = await self._http.get(self._base + url)
             response.raise_for_status()
             self._indexes[offer] = response.json()
         return self._indexes[offer]

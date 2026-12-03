@@ -125,6 +125,7 @@ handlers price, and upserts them with the same SKU codes as the rate cards. No A
 no third-party tool are involved.
 
 ```
+offers/index.json → offer → currentRegionIndexUrl
 region_index.json → current file for (offer, region)
   → skip if its published version equals cost.price_sources.checksum (unchanged)
   → stream index.csv line by line; parse only OnDemand rows
@@ -134,8 +135,11 @@ region_index.json → current file for (offer, region)
 ```
 
 - **Offers:** `AWSQueueService`, `AWSELB`, `AmazonVPC`, `AmazonCloudWatch`, `AmazonS3`,
-  `AWSLambda`, `AWSDataTransfer`, `AmazonRDS`, and `AmazonEC2` (instances, EBS, and NAT gateways,
-  which AWS bills under EC2).
+  `AWSLambda`, `AWSDataTransfer`, `AmazonRDS`, `AmazonApiGateway`, `AmazonECR`, `AmazonECS`,
+  `AWSEvents`, `awskms`, `AWSSecretsManager`, `AmazonDynamoDB`, `AmazonBedrockAgentCore`, and
+  `AmazonEC2` (instances, EBS, and NAT gateways, which AWS bills under EC2).
+- **Discovery:** the client reads the global `offers/v1.0/aws/index.json` once, then follows each
+  offer's `currentRegionIndexUrl`. No AWS credentials are used.
 - **Precedence:** ingested prices always win. A rate-card reseed only updates rows that came from a
   rate card, so cards fill gaps and never undo an ingest.
 - **Free tiers** are separate `Global-…` rows in the files. They are ignored, because the engine

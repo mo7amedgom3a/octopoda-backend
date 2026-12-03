@@ -14,12 +14,21 @@ from app.core.config import Settings
 from app.modules.cost.application.ingest.assembler import SkuAssembler
 from app.modules.cost.application.ingest.aws_mappers import (
     AWS_OFFERS,
+    agentcore_mapper,
+    apigateway_mapper,
     data_transfer_mapper,
+    dynamodb_mapper,
     ec2_mapper,
+    ecr_mapper,
+    ecs_mapper,
     elb_mapper,
+    events_mapper,
+    kms_mapper,
     lambda_mapper,
     rds_mapper,
     s3_mapper,
+    secrets_mapper,
+    sns_mapper,
     sqs_mapper,
     usage_type,
     vpc_mapper,
@@ -81,6 +90,85 @@ def test_lambda_requests_and_tiered_compute() -> None:
     )
     assert lambda_mapper(row(usageType="Global-Request", PricePerUnit="0")) is None
     assert lambda_mapper(row(usageType="Lambda-Provisioned-GB-Second")) is None
+
+
+def test_new_service_mappers_use_the_same_codes_as_the_rate_cards() -> None:
+    api = apigateway_mapper(
+        row(
+            usageType="USE1-ApiGatewayHttpRequest",
+            Unit="Requests",
+            StartingRange="0",
+            EndingRange="300000000",
+            PricePerUnit="0.0000010000",
+        )
+    )
+    assert api is not None
+    assert (api.service_code, api.sku_code, api.end) == (
+        "AmazonApiGateway",
+        "http.requests",
+        Decimal(300000000),
+    )
+    sns = sns_mapper(
+        row(
+            usageType="USE1-Requests-Tier1",
+            Unit="Requests",
+            StartingRange="1000000",
+            EndingRange="Inf",
+            PricePerUnit="0.0000005",
+            **{"Product Family": "API Request"},
+        )
+    )
+    assert sns is not None and sns.sku_code == "publish.requests"
+    ecr = ecr_mapper(
+        row(
+            usageType="TimedStorage-ByteHrs",
+            Unit="GB-Mo",
+            PricePerUnit="0.1",
+            **{"Product Family": "EC2 Container Registry"},
+        )
+    )
+    assert ecr is not None and ecr.sku_code == "storage.standard"
+    vcpu = ecs_mapper(row(usageType="USE1-Fargate-vCPU-Hours:perCPU", Unit="hours", PricePerUnit="0.04048"))
+    memory = ecs_mapper(row(usageType="USE1-Fargate-GB-Hours", Unit="hours", PricePerUnit="0.004445"))
+    assert vcpu is not None and vcpu.sku_code == "vcpu.hours"
+    assert memory is not None and memory.sku_code == "gb.hours"
+    assert ecs_mapper(row(usageType="USE1-Fargate-ARM-vCPU-Hours:perCPU", PricePerUnit="0.03238")) is None
+    events = events_mapper(
+        row(
+            usageType="USE1-Event-64K-Chunks",
+            operation="PutEvents",
+            Unit="64K-Chunks",
+            PricePerUnit="0.000001",
+        )
+    )
+    assert events is not None and events.sku_code == "events"
+    keys = kms_mapper(row(usageType="us-east-1-KMS-Keys", Unit="Keys", PricePerUnit="1"))
+    requests = kms_mapper(row(usageType="us-east-1-KMS-Requests", Unit="Requests", PricePerUnit="0.000003"))
+    assert keys is not None and keys.sku_code == "key.month"
+    assert requests is not None and requests.sku_code == "requests"
+    secret = secrets_mapper(
+        row(usageType="USE1-AWSSecretsManager-Secrets", Unit="Secrets", PricePerUnit="0.4")
+    )
+    assert secret is not None and secret.sku_code == "secret.month"
+    read = dynamodb_mapper(
+        row(usageType="ReadRequestUnits", Unit="ReadRequestUnits", PricePerUnit="0.000000125")
+    )
+    assert read is not None and read.sku_code == "read_units"
+    assert dynamodb_mapper(row(usageType="IA-ReadRequestUnits", PricePerUnit="0.000000155")) is None
+    runtime = agentcore_mapper(
+        row(
+            usageType="USE1-Runtime:Consumption-based:vCPU-v2-x86",
+            Unit="vCPU-Hours",
+            PricePerUnit="0.1505",
+        )
+    )
+    assert runtime is not None
+    assert (runtime.service_code, runtime.sku_code) == (
+        "AmazonBedrockAgentCore",
+        "runtime.vcpu.hours",
+    )
+    vectors = s3_mapper(row(usageType="Vectors-TimedStorage-ByteHrs", Unit="GB-Mo", PricePerUnit="0.06"))
+    assert vectors is not None and vectors.sku_code == "vectors.storage"
 
 
 def test_sqs_s3_elb_vpc_and_data_transfer() -> None:
@@ -230,6 +318,15 @@ def test_every_offer_has_a_mapper() -> None:
         "AWSLambda",
         "AWSDataTransfer",
         "AmazonRDS",
+        "AmazonApiGateway",
+        "AmazonSNS",
+        "AmazonECR",
+        "AmazonECS",
+        "AWSEvents",
+        "awskms",
+        "AWSSecretsManager",
+        "AmazonDynamoDB",
+        "AmazonBedrockAgentCore",
         "AmazonEC2",
     }
 
@@ -368,6 +465,9 @@ async def test_offer_not_sold_in_region_and_unknown_offer() -> None:
 
 # --- CSV client --------------------------------------------------------------------------------
 
+GLOBAL_INDEX = {
+    "offers": {"AWSLambda": {"currentRegionIndexUrl": "/offers/v1.0/aws/AWSLambda/current/region_index.json"}}
+}
 REGION_INDEX = {
     "publicationDate": "2026-11-25T20:57:55Z",
     "regions": {
@@ -386,7 +486,13 @@ CSV = (
 )
 
 
+REQUESTED_PATHS: list[str] = []
+
+
 def _transport(request: httpx.Request) -> httpx.Response:
+    REQUESTED_PATHS.append(request.url.path)
+    if request.url.path == "/offers/v1.0/aws/index.json":
+        return httpx.Response(200, json=GLOBAL_INDEX)
     if request.url.path.endswith("region_index.json"):
         return httpx.Response(200, json=REGION_INDEX)
     if request.url.path == "/offers/v1.0/aws/AWSLambda/20261125205755/us-east-1/index.csv":
@@ -395,6 +501,7 @@ def _transport(request: httpx.Request) -> httpx.Response:
 
 
 async def test_client_locates_the_csv_and_streams_only_on_demand_rows() -> None:
+    REQUESTED_PATHS.clear()
     http = httpx.AsyncClient(transport=httpx.MockTransport(_transport))
     async with AwsPriceListClient("https://pricing.example", client=http) as client:
         file = await client.locate("AWSLambda", "us-east-1")
@@ -402,8 +509,10 @@ async def test_client_locates_the_csv_and_streams_only_on_demand_rows() -> None:
         assert file.version == "20261125205755"
         assert file.url.endswith("/20261125205755/us-east-1/index.csv")
         assert await client.locate("AWSLambda", "mars-1") is None
+        assert await client.locate("AmazonRedshift", "us-east-1") is None
         rows = [r async for r in client.rows(file)]
     await http.aclose()
+    assert "/offers/v1.0/aws/index.json" in REQUESTED_PATHS
     assert len(rows) == 1
     assert rows[0]["PriceDescription"] == "Total requests, all regions"  # quoted comma kept
 
