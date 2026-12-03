@@ -10,8 +10,11 @@ from app.modules.cost.domain.value_objects import CostCategory
 APIGATEWAY = "AmazonApiGateway"
 CLOUDFRONT = "AmazonCloudFront"
 DYNAMODB = "AmazonDynamoDB"
+ECR = "AmazonEC2ContainerRegistry"
 EVENTS = "AWSEvents"
+KMS = "AWSKMS"
 ROUTE53 = "AmazonRoute53"
+SECRETS = "AWSSecretsManager"
 SNS = "AmazonSNS"
 
 _READ_RATIO = Decimal("0.7")
@@ -113,5 +116,59 @@ def price_sns(service: ServiceSpec, scope: PricingScope) -> None:
         category=CostCategory.REQUESTS,
         service_code=SNS,
         sku_code="publish.requests",
+        quantity=usage.dec("requests_per_month"),
+    )
+
+
+def price_ecr(service: ServiceSpec, scope: PricingScope) -> None:
+    usage = scope.usage(service)
+    scope.charge(
+        service,
+        label="ECR image storage",
+        category=CostCategory.STORAGE,
+        service_code=ECR,
+        sku_code="storage.standard",
+        quantity=usage.dec("storage_gb"),
+    )
+
+
+def price_kms(service: ServiceSpec, scope: PricingScope) -> None:
+    usage = scope.usage(service)
+    keys = Decimal(str(config_num(service, "key_count") or 1))
+    scope.charge(
+        service,
+        label="KMS customer-managed keys",
+        category=CostCategory.OTHER,
+        service_code=KMS,
+        sku_code="key.month",
+        quantity=keys,
+    )
+    scope.charge(
+        service,
+        label="KMS requests",
+        category=CostCategory.REQUESTS,
+        service_code=KMS,
+        sku_code="requests",
+        quantity=usage.dec("requests_per_month"),
+    )
+
+
+def price_secrets(service: ServiceSpec, scope: PricingScope) -> None:
+    usage = scope.usage(service)
+    secrets = Decimal(str(config_num(service, "secret_count") or 1))
+    scope.charge(
+        service,
+        label="Secrets Manager secrets",
+        category=CostCategory.OTHER,
+        service_code=SECRETS,
+        sku_code="secret.month",
+        quantity=secrets,
+    )
+    scope.charge(
+        service,
+        label="Secrets Manager API calls",
+        category=CostCategory.REQUESTS,
+        service_code=SECRETS,
+        sku_code="requests",
         quantity=usage.dec("requests_per_month"),
     )

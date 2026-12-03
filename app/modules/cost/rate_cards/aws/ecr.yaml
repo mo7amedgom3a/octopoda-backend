@@ -1,0 +1,10 @@
+# Amazon ECR private image storage.
+provider: aws
+serviceCode: AmazonEC2ContainerRegistry
+sourceUrl: https://aws.amazon.com/ecr/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: storage.standard
+    unit: GB-Month
+    rate: 0.1

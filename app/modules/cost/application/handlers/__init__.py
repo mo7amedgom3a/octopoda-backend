@@ -17,8 +17,11 @@ from app.modules.cost.application.handlers.new_services import (
     price_apigateway,
     price_cloudfront,
     price_dynamodb,
+    price_ecr,
     price_eventbridge,
+    price_kms,
     price_route53,
+    price_secrets,
     price_sns,
 )
 from app.modules.cost.application.handlers.serverless import price_lambda, price_sqs
@@ -40,6 +43,9 @@ REGISTRY: dict[str, Handler] = {
     "aws_cloudwatch_event_bus": price_eventbridge,
     "aws_route53_zone": price_route53,
     "aws_sns_topic": price_sns,
+    "aws_ecr_repository": price_ecr,
+    "aws_kms_key": price_kms,
+    "aws_secretsmanager_secret": price_secrets,
 }
 
 # No charge of their own. The log group is priced by the log-ingestion hidden rule, and an
@@ -88,8 +94,7 @@ FREE: frozenset[str] = frozenset(
         "aws_ecs_cluster",
         "aws_ecs_task_definition",
         "aws_kms_alias",
-        "aws_bedrock_guardrail_version",
-        "aws_bedrockagent_agent_alias",
+        "aws_bedrock_guardrail_version",        "aws_bedrockagent_agent_alias",
         "aws_bedrockagentcore_agent_runtime_endpoint",
         "aws_bedrockagentcore_memory_strategy",
         "aws_bedrockagentcore_workload_identity",

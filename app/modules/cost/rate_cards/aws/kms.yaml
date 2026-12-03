@@ -1,0 +1,13 @@
+# AWS KMS customer-managed keys and requests.
+provider: aws
+serviceCode: AWSKMS
+sourceUrl: https://aws.amazon.com/kms/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: key.month
+    unit: KeyMonth
+    rate: 1.0
+  - code: requests
+    unit: Requests
+    rate: 0.000003
