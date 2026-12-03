@@ -54,7 +54,16 @@ _SECURITY_GROUP_ATTRIBUTE: dict[str, str] = {
 }
 
 #: Edge compile kinds this renderer implements; the rest produce a warning diagnostic.
-_COMPILED = frozenset({"env_ref", "iam_statement", "sg_attachment", "event_source_mapping"})
+_COMPILED = frozenset(
+    {
+        "env_ref",
+        "iam_statement",
+        "sg_attachment",
+        "event_source_mapping",
+        "route_gateway",
+        "route_association_subnet",
+    }
+)
 
 #: Attributes that point at another component when authored as a handle (the agent writes these).
 _REFERENCE_COMPONENT: dict[str, tuple[str, str]] = {
@@ -452,6 +461,12 @@ def _apply_edges(  # noqa: PLR0917, PLR0912 - one branch per compile kind
         if "event_source_mapping" in compiles:
             _compile_event_source_mapping(component, target, components, actions, rendered)
             applied = True
+        if "route_gateway" in compiles:
+            _compile_route_gateway(target, config)
+            applied = True
+        if "route_association_subnet" in compiles:
+            config["subnet_id"] = Raw(f"{target.address}.id")
+            applied = True
         if "iam_statement" in compiles:
             role = _role_of(component, components)
             if role is None and target.kind == "aws_lambda_function":
@@ -638,6 +653,18 @@ def _compile_env_ref(target: _Component, config: dict[str, Any]) -> None:
     variables[name] = Raw(f"{target.address}.{attribute}")
     environment["variables"] = variables
     config["environment"] = environment
+
+
+def _compile_route_gateway(target: _Component, config: dict[str, Any]) -> None:
+    """A route's target is a gateway: IGW/NAT/endpoint attributes are provider-specific."""
+    if target.kind == "aws_internet_gateway":
+        config["gateway_id"] = Raw(f"{target.address}.id")
+    elif target.kind == "aws_nat_gateway":
+        config["nat_gateway_id"] = Raw(f"{target.address}.id")
+    elif target.kind == "aws_vpc_endpoint":
+        config["vpc_endpoint_id"] = Raw(f"{target.address}.id")
+    else:
+        config["gateway_id"] = Raw(f"{target.address}.id")
 
 
 def _compile_event_source_mapping(

@@ -59,6 +59,16 @@ canonicalKinds:
     name: Route table
     description: Routing rules for subnets in a virtual network.
     iconKey: aws/resource/amazon-vpc/router
+  - id: route
+    category: networking
+    name: Route
+    description: One destination and target in a route table.
+    iconKey: aws/resource/amazon-vpc/router
+  - id: route_table_association
+    category: networking
+    name: Route table association
+    description: Binds a subnet to a route table.
+    iconKey: aws/resource/amazon-vpc/router
   - id: internet_gateway
     category: networking
     name: Internet gateway

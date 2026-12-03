@@ -24,6 +24,8 @@ KIND_ALIASES: dict[str, str] = {
     "aws_internet_gateway": "igw",
     "aws_nat_gateway": "nat",
     "aws_route_table": "route-table",
+    "aws_route": "route",
+    "aws_route_table_association": "route-association",
     "aws_security_group": "sg",
     "aws_security_group_rule": "sg-rule",
     "aws_lb": "lb",

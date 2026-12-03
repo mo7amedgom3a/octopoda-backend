@@ -71,11 +71,23 @@
       "file": "aws_nat_gateway.attributes.json",
       "sha256": "e44ed892e74e46d072e81090acb9830ef63311f035038ff3c31ca700ccf3b5b0"
     },
+    "aws_route": {
+      "role": "attachment",
+      "providerSchemaVersion": 0,
+      "file": "aws_route.attributes.json",
+      "sha256": "b5ffa2e4877ca9f497e6c4f8c72a9c846b3889252e95a31bcf48de86bf2780ca"
+    },
     "aws_route_table": {
       "role": "attachment",
       "providerSchemaVersion": 0,
       "file": "aws_route_table.attributes.json",
       "sha256": "4b30f09f22e3a255cb7985976a274ad3e1b0f809a3cc1fceee2e6d80b20d06eb"
+    },
+    "aws_route_table_association": {
+      "role": "attachment",
+      "providerSchemaVersion": 0,
+      "file": "aws_route_table_association.attributes.json",
+      "sha256": "fa0e3467faa8c618c8985e3684e98b04576371cac54eb5c91634c5750ddf71d4"
     },
     "aws_s3_bucket": {
       "role": "primary",

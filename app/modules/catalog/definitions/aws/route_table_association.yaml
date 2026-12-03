@@ -1,0 +1,37 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_route_table_association
+  provider: aws
+  service: vpc
+  canonicalKind: route_table_association
+  displayName: Route table association
+  description: Binds a subnet to a route table.
+  icon: aws/resource/amazon-vpc/router
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_route_table, via: route_table_id, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [subnet_id, gateway_id]
+  fields:
+    subnet_id: {label: Subnet}
+    gateway_id: {label: Gateway}
+
+connections:
+  outbound:
+    - to: aws_subnet
+      intents: [routes_to]
+      compiles: [route_association_subnet]
+
+terraform:
+  resource: aws_route_table_association
+  importFrom: [aws_route_table_association]
+
+replaceOn: []

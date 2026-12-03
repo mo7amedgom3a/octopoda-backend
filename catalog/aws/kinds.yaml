@@ -46,6 +46,10 @@ kinds:
     role: attachment
   - typeKey: aws_route_table
     role: attachment
+  - typeKey: aws_route
+    role: attachment
+  - typeKey: aws_route_table_association
+    role: attachment
   - typeKey: aws_internet_gateway
     role: attachment
   - typeKey: aws_nat_gateway

@@ -1,0 +1,47 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_route
+  provider: aws
+  service: vpc
+  canonicalKind: route
+  displayName: Route
+  description: One destination and target in a route table.
+  icon: aws/resource/amazon-vpc/router
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_route_table, via: route_table_id, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [destination_cidr_block, gateway_id, nat_gateway_id, destination_ipv6_cidr_block, transit_gateway_id, vpc_endpoint_id]
+  fields:
+    destination_cidr_block: {label: Destination CIDR, placeholder: "0.0.0.0/0"}
+    gateway_id: {label: Gateway}
+    nat_gateway_id: {label: NAT gateway}
+    destination_ipv6_cidr_block: {label: Destination IPv6 CIDR}
+    transit_gateway_id: {label: Transit gateway}
+    vpc_endpoint_id: {label: VPC endpoint}
+
+schema:
+  require: [destination_cidr_block]
+
+connections:
+  outbound:
+    - to: aws_internet_gateway
+      intents: [routes_to]
+      compiles: [route_gateway]
+    - to: aws_nat_gateway
+      intents: [routes_to]
+      compiles: [route_gateway]
+
+terraform:
+  resource: aws_route
+  importFrom: [aws_route]
+
+replaceOn: []

@@ -125,9 +125,7 @@ async def test_render_emits_one_file_per_kind(catalog_rules: dict[str, KindRule]
     assert module.components == 23
 
 
-async def test_sns_topic_renders_and_validates(
-    catalog_rules: dict[str, KindRule], tmp_path
-) -> None:
+async def test_sns_topic_renders_and_validates(catalog_rules: dict[str, KindRule], tmp_path) -> None:
     subject = uuid.uuid5(NAMESPACE, "aws_sns_topic.orders-events")
     document = {
         "handle": "orders-events",
@@ -166,6 +164,107 @@ async def test_sns_topic_renders_and_validates(
     assert 'resource "aws_sns_topic" "orders-events"' in text
     assert 'name       = "orders-events"' in text
     result = await validate_module(module.files, workdir=tmp_path / "sns")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
+async def test_routes_and_associations_render(catalog_rules: dict[str, KindRule], tmp_path) -> None:
+    vpc_id = uuid.uuid5(NAMESPACE, "vpc")
+    igw_id = uuid.uuid5(NAMESPACE, "igw")
+    route_table_id = uuid.uuid5(NAMESPACE, "route-table")
+    subnet_id = uuid.uuid5(NAMESPACE, "subnet")
+    route_id = uuid.uuid5(NAMESPACE, "route")
+    association_id = uuid.uuid5(NAMESPACE, "association")
+
+    def component(subject, handle, kind, parent, overrides):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": str(parent) if parent else None,
+                "ownedById": None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    components = [
+        component(vpc_id, "net", "aws_vpc", None, {"cidr_block": "10.0.0.0/16"}),
+        component(igw_id, "net-igw", "aws_internet_gateway", vpc_id, {}),
+        component(route_table_id, "net-rt", "aws_route_table", vpc_id, {}),
+        component(subnet_id, "net-public-a", "aws_subnet", vpc_id, {"cidr_block": "10.0.0.0/24"}),
+        component(
+            route_id, "net-default", "aws_route", route_table_id, {"destination_cidr_block": "0.0.0.0/0"}
+        ),
+        component(association_id, "net-public-a-rt", "aws_route_table_association", route_table_id, {}),
+    ]
+    connections = [
+        RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(route_id),
+                "toId": str(igw_id),
+                "intent": "routes_to",
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        ),
+        RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(association_id),
+                "toId": str(subnet_id),
+                "intent": "routes_to",
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        ),
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    route = module.files["route.tf"]
+    assert "gateway_id" in route
+    assert "aws_internet_gateway.net-igw.id" in route
+    assert "route_table_id" in route
+    assert "aws_route_table.net-rt.id" in route
+    association = module.files["route_table_association.tf"]
+    assert "subnet_id" in association
+    assert "aws_subnet.net-public-a.id" in association
+    assert not [d for d in module.diagnostics if d.code == exporter_module.UNCOMPILED]
+    result = await validate_module(module.files, workdir=tmp_path / "routes")
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
