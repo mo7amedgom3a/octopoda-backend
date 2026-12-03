@@ -1,0 +1,13 @@
+# AWS Fargate on-demand compute (Linux/x86).
+provider: aws
+serviceCode: AmazonECS
+sourceUrl: https://aws.amazon.com/fargate/pricing/
+effectiveDate: 2025-01-01
+regions: [us-east-1, us-west-2]
+skus:
+  - code: vcpu.hours
+    unit: vCPU-Hours
+    rate: 0.04048
+  - code: gb.hours
+    unit: GB-Hours
+    rate: 0.004445

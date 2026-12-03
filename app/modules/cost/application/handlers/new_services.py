@@ -5,12 +5,13 @@ from decimal import Decimal
 from app.modules.cost.application.handlers.base import config_num
 from app.modules.cost.application.scope import PricingScope
 from app.modules.cost.domain.inputs import ServiceSpec
-from app.modules.cost.domain.value_objects import CostCategory
+from app.modules.cost.domain.value_objects import HOURS_PER_MONTH, CostCategory
 
 APIGATEWAY = "AmazonApiGateway"
 CLOUDFRONT = "AmazonCloudFront"
 DYNAMODB = "AmazonDynamoDB"
 ECR = "AmazonEC2ContainerRegistry"
+ECS = "AmazonECS"
 EVENTS = "AWSEvents"
 KMS = "AWSKMS"
 ROUTE53 = "AmazonRoute53"
@@ -171,4 +172,32 @@ def price_secrets(service: ServiceSpec, scope: PricingScope) -> None:
         service_code=SECRETS,
         sku_code="requests",
         quantity=usage.dec("requests_per_month"),
+    )
+
+
+def price_ecs_task(service: ServiceSpec, scope: PricingScope) -> None:
+    cpu = Decimal(str(config_num(service, "cpu") or 256))
+    memory = Decimal(str(config_num(service, "memory") or 512))
+    vcpu = cpu / 1024
+    gb = memory / 1024
+    scope.assume("Each ECS task definition is priced as one continuously running Fargate task.")
+    scope.charge(
+        service,
+        label="Fargate vCPU hours",
+        category=CostCategory.COMPUTE,
+        service_code=ECS,
+        sku_code="vcpu.hours",
+        quantity=HOURS_PER_MONTH,
+        multiplier=vcpu,
+        explain=lambda f: f"{f} ({vcpu} vCPU)",
+    )
+    scope.charge(
+        service,
+        label="Fargate GB hours",
+        category=CostCategory.COMPUTE,
+        service_code=ECS,
+        sku_code="gb.hours",
+        quantity=HOURS_PER_MONTH,
+        multiplier=gb,
+        explain=lambda f: f"{f} ({gb} GB)",
     )
