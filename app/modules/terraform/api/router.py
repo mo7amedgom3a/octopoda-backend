@@ -11,6 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, File, Form, Header, Query, Response, UploadFile, status
 
 from app.api.deps import (
+    ArchitectureContext,
     ExportContext,
     ExportServiceDep,
     IdentityServiceDep,
@@ -27,6 +28,7 @@ from app.core.ids import IdPrefix, decode, encode
 from app.modules.terraform.api import schemas
 from app.modules.terraform.application.dto import ExportJobView, ImportJobView
 from app.modules.terraform.application.policy import ERROR_NOT_FOUND, require_read
+from app.shared.pagination import DEFAULT_LIMIT, MAX_LIMIT
 
 router = APIRouter(tags=["terraform"])
 
@@ -39,6 +41,7 @@ IdempotencyKey = Annotated[
         description="Same key + same bytes replays the job; different bytes is a 409",
     ),
 ]
+LimitParam = Annotated[int, Query(ge=1, le=MAX_LIMIT, description="Page size")]
 
 
 @router.post(
@@ -76,6 +79,31 @@ async def start_import(  # noqa: PLR0917 - one parameter per HTTP input
     await service.enqueue(created)
     view = await service.get(resolved.actor, created.job.id)
     return _import_out(view)
+
+
+@router.get(
+    "/architectures/{architecture}/imports",
+    response_model=schemas.ImportJobPageOut,
+    response_model_by_alias=True,
+    summary="Import history of one architecture, newest first",
+)
+async def list_imports(
+    resolved: ArchitectureContext,
+    service: ImportServiceDep,
+    *,
+    limit: LimitParam = DEFAULT_LIMIT,
+    cursor: str | None = None,
+) -> schemas.ImportJobPageOut:
+    page = await service.list_imports(
+        resolved.actor,
+        project_id=resolved.project.id,
+        architecture_id=resolved.architecture.id,
+        cursor=cursor,
+        limit=limit,
+    )
+    return schemas.ImportJobPageOut(
+        data=[_import_out(view) for view in page.data], next_cursor=page.next_cursor
+    )
 
 
 @router.get(
@@ -170,6 +198,31 @@ async def start_export(  # noqa: PLR0917 - one parameter per HTTP input
     await service.enqueue(created)
     view = await service.get(resolved.actor, created.job.id)
     return _export_out(view)
+
+
+@router.get(
+    "/architectures/{architecture}/exports",
+    response_model=schemas.ExportJobPageOut,
+    response_model_by_alias=True,
+    summary="Export history of one architecture, newest first",
+)
+async def list_exports(
+    resolved: ArchitectureContext,
+    service: ExportServiceDep,
+    *,
+    limit: LimitParam = DEFAULT_LIMIT,
+    cursor: str | None = None,
+) -> schemas.ExportJobPageOut:
+    page = await service.list_exports(
+        resolved.actor,
+        project_id=resolved.project.id,
+        architecture_id=resolved.architecture.id,
+        cursor=cursor,
+        limit=limit,
+    )
+    return schemas.ExportJobPageOut(
+        data=[_export_out(view) for view in page.data], next_cursor=page.next_cursor
+    )
 
 
 @router.get(

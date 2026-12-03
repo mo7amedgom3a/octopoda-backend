@@ -16,11 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.db import idempotency as keys
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import ConflictError, NotFoundError, OctopodaError
 from app.core.ids import IdPrefix, decode, encode
 from app.core.temporal.client import get_temporal_client
 from app.modules.terraform.application.dto import (
+    ExportJobPage,
     ExportJobView,
+    ImportJobPage,
     ImportJobView,
     JobLogEntry,
     JobLogPage,
@@ -32,6 +34,7 @@ from app.modules.terraform.application.export_runner import (
 )
 from app.modules.terraform.application.policy import (
     ERROR_ARTIFACT,
+    ERROR_CURSOR,
     ERROR_IDEMPOTENCY,
     ERROR_NOT_FOUND,
     ensure_project_visible,
@@ -217,6 +220,37 @@ class ImportService:
     async def get(self, actor: ActorContext, job_id: UUID) -> ImportJobView:
         require_read(actor)
         job = await self._load(actor, job_id)
+        return await self._view(actor, job)
+
+    async def list_imports(
+        self,
+        actor: ActorContext,
+        *,
+        project_id: UUID,
+        architecture_id: UUID,
+        cursor: str | None,
+        limit: int,
+    ) -> ImportJobPage:
+        """The architecture's imports, newest first (uploads, CI and repository syncs)."""
+        require_read(actor)
+        ensure_project_visible(actor, project_id)
+        page_size = clamp_limit(limit)
+        rows = await self._jobs.find(
+            actor.org_id,
+            architecture_id,
+            after=_cursor_key(cursor, IdPrefix.IMPORT),
+            limit=page_size + 1,
+        )
+        page, has_more = rows[:page_size], len(rows) > page_size
+        views = [await self._view(actor, job) for job in page]
+        next_cursor = (
+            encode_cursor(page[-1].created_at, encode(IdPrefix.IMPORT, page[-1].id))
+            if has_more and page
+            else None
+        )
+        return ImportJobPage(data=views, next_cursor=next_cursor)
+
+    async def _view(self, actor: ActorContext, job: ImportJob) -> ImportJobView:
         proposal_id = None
         if job.change_set_id is not None:
             reference = await self._warehouse.proposal_for_change_set(actor.org_id, job.change_set_id)
@@ -241,7 +275,7 @@ class ImportService:
         require_read(actor)
         job = await self._load(actor, job_id)
         page_size = clamp_limit(limit)
-        after = _cursor_key(cursor)
+        after = _cursor_key(cursor, IdPrefix.EVENT)
         rows = await self._jobs.progress(job.org_id, job.id, after=after, limit=page_size + 1)
         page, has_more = rows[:page_size], len(rows) > page_size
         next_cursor = (
@@ -278,14 +312,14 @@ def _parse_plan(payload: bytes) -> dict[str, Any]:
     return document
 
 
-def _cursor_key(cursor: str | None) -> CursorKey | None:
+def _cursor_key(cursor: str | None, prefix: IdPrefix) -> CursorKey | None:
     if not cursor:
         return None
     try:
         at, public_id = decode_cursor(cursor)
-        return at, decode(public_id, IdPrefix.EVENT)
+        return at, decode(public_id, prefix)
     except ValueError as exc:
-        raise InvalidPlanError("Malformed cursor") from exc
+        raise OctopodaError("Malformed cursor", code=ERROR_CURSOR, status_code=422, paths=["cursor"]) from exc
 
 
 __all__ = ["CreatedImport", "ImportService"]
@@ -426,6 +460,37 @@ class ExportService:
     async def get(self, actor: ActorContext, job_id: UUID) -> ExportJobView:
         require_read(actor)
         job = await self._load(actor, job_id)
+        return await self._view(job)
+
+    async def list_exports(
+        self,
+        actor: ActorContext,
+        *,
+        project_id: UUID,
+        architecture_id: UUID,
+        cursor: str | None,
+        limit: int,
+    ) -> ExportJobPage:
+        """The architecture's exports, newest first, each with a download URL when it is ready."""
+        require_read(actor)
+        ensure_project_visible(actor, project_id)
+        page_size = clamp_limit(limit)
+        rows = await self._jobs.find(
+            actor.org_id,
+            architecture_id,
+            after=_cursor_key(cursor, IdPrefix.EXPORT),
+            limit=page_size + 1,
+        )
+        page, has_more = rows[:page_size], len(rows) > page_size
+        views = [await self._view(job) for job in page]
+        next_cursor = (
+            encode_cursor(page[-1].created_at, encode(IdPrefix.EXPORT, page[-1].id))
+            if has_more and page
+            else None
+        )
+        return ExportJobPage(data=views, next_cursor=next_cursor)
+
+    async def _view(self, job: ExportJob) -> ExportJobView:
         download_url = None
         if job.bundle_uri is not None and self._artifacts.remote:
             download_url = await self._artifacts.signed_url(

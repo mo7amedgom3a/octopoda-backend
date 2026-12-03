@@ -33,6 +33,7 @@ from app.modules.agents.domain.value_objects import AgentKind, AgentRunStatus, M
 from app.modules.agents.ports.outbound import AgentRequest, AgentRuntime, AgentSpec, ToolSpec
 from app.shared.authz import ActorContext, Role, Scope, role_at_least
 from app.shared.clock import utcnow
+from app.shared.pagination import CursorKey, clamp_limit, decode_cursor, encode_cursor
 
 ERROR_FORBIDDEN = "OCTO_AGENT_403_FORBIDDEN"
 ERROR_NOT_FOUND = "OCTO_AGENT_404_NOT_FOUND"
@@ -41,6 +42,7 @@ ERROR_WAITING = "OCTO_AGENT_409_WAITING"
 ERROR_NOT_WAITING = "OCTO_AGENT_409_NOT_INTERRUPTED"
 ERROR_IDEMPOTENCY = "OCTO_AGENT_409_IDEMPOTENCY_MISMATCH"
 ERROR_INPUT = "OCTO_AGENT_422_INPUT"
+ERROR_CURSOR = "OCTO_AGENT_422_CURSOR"
 MAX_TEXT = 8_000
 HISTORY_TURNS = 12
 TRANSCRIPT_LIMIT = 200
@@ -66,6 +68,12 @@ class SessionView:
     messages: tuple[AgentMessage, ...]
     runs: tuple[AgentRun, ...]
     tool_calls: tuple[ToolCall, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SessionPage:
+    data: tuple[AgentSession, ...]
+    next_cursor: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +172,28 @@ class AgentService:
             runs=tuple(runs),
             tool_calls=tuple(await self._tool_calls.list_for_runs([run.id for run in runs])),
         )
+
+    async def list_sessions(
+        self, actor: ActorContext, scope: ArchitectureScope, *, cursor: str | None, limit: int
+    ) -> SessionPage:
+        """The architecture's chats, newest first; the title is the one chosen when it started."""
+        require_read(actor)
+        _visible(actor, scope.project_id, "Project")
+        page_size = clamp_limit(limit)
+        rows = await self._sessions.find(
+            scope.org_id,
+            scope.project_id,
+            scope.architecture_id,
+            after=_cursor_key(cursor),
+            limit=page_size + 1,
+        )
+        page, has_more = rows[:page_size], len(rows) > page_size
+        next_cursor = (
+            encode_cursor(page[-1].created_at, encode(IdPrefix.SESSION, page[-1].id))
+            if has_more and page
+            else None
+        )
+        return SessionPage(data=tuple(page), next_cursor=next_cursor)
 
     async def run_view(self, actor: ActorContext, agent_session: AgentSession, run: AgentRun) -> RunView:
         require_read(actor)
@@ -329,6 +359,16 @@ class AgentService:
         return run
 
 
+def _cursor_key(cursor: str | None) -> CursorKey | None:
+    if not cursor:
+        return None
+    try:
+        created_at, public_id = decode_cursor(cursor)
+        return created_at, decode(public_id, IdPrefix.SESSION)
+    except ValueError as exc:
+        raise OctopodaError("Malformed cursor", code=ERROR_CURSOR, status_code=422, paths=["cursor"]) from exc
+
+
 def _agent(value: str | None) -> str:
     if value is None:
         return AgentKind.CHAT.value
@@ -366,6 +406,7 @@ __all__ = [
     "AgentService",
     "ArchitectureScope",
     "RunView",
+    "SessionPage",
     "SessionView",
     "require_read",
     "require_use",

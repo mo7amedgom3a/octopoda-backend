@@ -6,6 +6,7 @@ from uuid import UUID
 
 from app.modules.agents.domain.entities import AgentMessage, AgentRun, AgentSession, LlmCall, ToolCall
 from app.modules.agents.domain.value_objects import AgentRunStatus
+from app.shared.pagination import CursorKey
 
 
 class AgentSessionRepository(Protocol):
@@ -14,6 +15,18 @@ class AgentSessionRepository(Protocol):
     async def insert(self, session: AgentSession) -> None: ...
 
     async def update(self, session: AgentSession) -> None: ...
+
+    async def find(
+        self,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        *,
+        after: CursorKey | None,
+        limit: int,
+    ) -> list[AgentSession]:
+        """Newest first; ``after`` is the ordering key of the last row of the previous page."""
+        ...
 
 
 class AgentMessageRepository(Protocol):

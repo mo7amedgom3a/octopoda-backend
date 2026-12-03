@@ -16,6 +16,7 @@ from app.modules.agents.infrastructure.models import (
     LlmCallRow,
     ToolCallRow,
 )
+from app.shared.pagination import CursorKey
 
 
 class SqlAgentSessionRepository:
@@ -36,6 +37,28 @@ class SqlAgentSessionRepository:
         await self._session.execute(
             sa.update(AgentSessionRow).where(AgentSessionRow.id == session.id).values(**values)
         )
+
+    async def find(
+        self,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        *,
+        after: CursorKey | None,
+        limit: int,
+    ) -> list[AgentSession]:
+        stmt = sa.select(AgentSessionRow).where(
+            AgentSessionRow.org_id == org_id,
+            AgentSessionRow.project_id == project_id,
+            AgentSessionRow.architecture_id == architecture_id,
+        )
+        if after is not None:
+            stmt = stmt.where(
+                sa.tuple_(AgentSessionRow.created_at, AgentSessionRow.id) < sa.tuple_(after[0], after[1])
+            )
+        stmt = stmt.order_by(AgentSessionRow.created_at.desc(), AgentSessionRow.id.desc()).limit(limit)
+        rows = (await self._session.scalars(stmt)).all()
+        return [to_entity(AgentSession, row) for row in rows]
 
 
 class SqlAgentMessageRepository:

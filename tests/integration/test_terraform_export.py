@@ -280,6 +280,70 @@ def test_preview_returns_the_module_files(client: TestClient, tenant: dict[str, 
     assert isinstance(body["diagnostics"], list)
 
 
+def test_import_and_export_history_are_architecture_scoped(
+    client: TestClient, tenant: dict[str, Any]
+) -> None:
+    fixture = _imported(client, tenant)
+    export = _wait_export(
+        client,
+        tenant,
+        _start_export(client, tenant, arc=fixture["arc"], version=fixture["version"]).json()["id"],
+    )
+
+    imports = client.get(f"/v1/architectures/{fixture['arc']}/imports", headers=tenant["headers"])
+    assert imports.status_code == 200, imports.text
+    jobs = imports.json()["data"]
+    assert [job["id"] for job in jobs] == [fixture["import"]["id"]]
+    assert jobs[0]["proposalId"] == fixture["import"]["proposalId"]
+    assert jobs[0]["status"] == "succeeded"
+
+    exports = client.get(f"/v1/architectures/{fixture['arc']}/exports", headers=tenant["headers"])
+    assert exports.status_code == 200, exports.text
+    assert [row["id"] for row in exports.json()["data"]] == [export["id"]]
+    assert exports.json()["data"][0]["versionId"] == fixture["version"]
+
+    second = _wait_export(
+        client,
+        tenant,
+        _start_export(client, tenant, arc=fixture["arc"], version=fixture["version"]).json()["id"],
+    )
+    first_page = client.get(
+        f"/v1/architectures/{fixture['arc']}/exports",
+        headers=tenant["headers"],
+        params={"limit": 1},
+    ).json()
+    assert [row["id"] for row in first_page["data"]] == [second["id"]]
+    assert first_page["nextCursor"]
+    last_page = client.get(
+        f"/v1/architectures/{fixture['arc']}/exports",
+        headers=tenant["headers"],
+        params={"limit": 1, "cursor": first_page["nextCursor"]},
+    ).json()
+    assert [row["id"] for row in last_page["data"]] == [export["id"]]
+    assert last_page["nextCursor"] is None
+
+    second_fixture = _imported(client, tenant)
+    assert second_fixture["arc"] != fixture["arc"]
+    still = client.get(f"/v1/architectures/{fixture['arc']}/imports", headers=tenant["headers"]).json()
+    assert [job["id"] for job in still["data"]] == [fixture["import"]["id"]]
+
+    bad_cursor = client.get(
+        f"/v1/architectures/{fixture['arc']}/imports",
+        headers=tenant["headers"],
+        params={"cursor": "not-a-cursor"},
+    )
+    assert bad_cursor.status_code == 422
+    assert bad_cursor.json()["error"]["code"] == "OCTO_TF_422_CURSOR"
+
+    other = client.post(
+        "/v1/auth/dev-token",
+        json={"email": f"dev+other{uuid.uuid4().hex[:8]}@octopoda.local"},
+    ).json()
+    other_headers = {"Authorization": f"Bearer {other['accessToken']}"}
+    assert client.get(f"/v1/architectures/{fixture['arc']}/imports", headers=other_headers).status_code == 404
+    assert client.get(f"/v1/architectures/{fixture['arc']}/exports", headers=other_headers).status_code == 404
+
+
 def test_preview_is_tenant_scoped(client: TestClient, tenant: dict[str, Any]) -> None:
     fixture = _imported(client, tenant)
     other = client.post(

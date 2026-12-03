@@ -135,6 +135,11 @@ class AgentSessionOut(ApiModel):
         )
 
 
+class AgentSessionPageOut(ApiModel):
+    data: list[AgentSessionOut]
+    next_cursor: str | None = None
+
+
 class AgentMessageOut(ApiModel):
     id: str
     seq: int

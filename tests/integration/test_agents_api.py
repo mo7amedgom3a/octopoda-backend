@@ -395,6 +395,58 @@ def test_full_lifecycle_request_to_accepted_versions(client: TestClient) -> None
     assert comment.status_code == 200, comment.text
 
 
+def test_list_sessions_is_architecture_scoped_and_paginated(client: TestClient) -> None:
+    tenant = _tenant(client)
+    first = _session(client, tenant)
+    second = _session(client, tenant)
+
+    other_arc = client.post(
+        f"/v1/projects/{tenant['project']}/architectures",
+        headers=_auth(tenant["token"]),
+        json={"name": "another-api", "region": "us-east-1"},
+    ).json()
+    other_session = client.post(
+        f"/v1/projects/{tenant['project']}/agent/sessions",
+        headers=_auth(tenant["token"]),
+        json={"architectureId": other_arc["id"], "title": "other architecture"},
+    )
+    assert other_session.status_code == 201, other_session.text
+
+    page = client.get(f"/v1/architectures/{tenant['arc']}/agent/sessions", headers=_auth(tenant["token"]))
+    assert page.status_code == 200, page.text
+    body = page.json()
+    assert [row["id"] for row in body["data"]] == [second, first]
+    assert all(row["architectureId"] == tenant["arc"] for row in body["data"])
+    assert other_session.json()["id"] not in {row["id"] for row in body["data"]}
+
+    first_page = client.get(
+        f"/v1/architectures/{tenant['arc']}/agent/sessions",
+        headers=_auth(tenant["token"]),
+        params={"limit": 1},
+    ).json()
+    assert [row["id"] for row in first_page["data"]] == [second]
+    assert first_page["nextCursor"]
+    second_page = client.get(
+        f"/v1/architectures/{tenant['arc']}/agent/sessions",
+        headers=_auth(tenant["token"]),
+        params={"limit": 1, "cursor": first_page["nextCursor"]},
+    ).json()
+    assert [row["id"] for row in second_page["data"]] == [first]
+    assert second_page["nextCursor"] is None
+
+    bad_cursor = client.get(
+        f"/v1/architectures/{tenant['arc']}/agent/sessions",
+        headers=_auth(tenant["token"]),
+        params={"cursor": "not-a-cursor"},
+    )
+    assert bad_cursor.status_code == 422
+    assert bad_cursor.json()["error"]["code"] == "OCTO_AGENT_422_CURSOR"
+
+    other = _tenant(client)
+    hidden = client.get(f"/v1/architectures/{tenant['arc']}/agent/sessions", headers=_auth(other["token"]))
+    assert hidden.status_code == 404
+
+
 def test_idempotency_busy_session_cancel_and_tenancy(client: TestClient) -> None:
     tenant = _tenant(client)
     session = _session(client, tenant)

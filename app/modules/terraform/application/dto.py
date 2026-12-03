@@ -98,6 +98,12 @@ class JobLogPage:
 
 
 @dataclass(frozen=True, slots=True)
+class ImportJobPage:
+    data: list[ImportJobView]
+    next_cursor: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class ExportJobView:
     id: UUID
     architecture_id: UUID
@@ -109,3 +115,9 @@ class ExportJobView:
     download_url: str | None
     created_at: datetime
     finished_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class ExportJobPage:
+    data: list[ExportJobView]
+    next_cursor: str | None

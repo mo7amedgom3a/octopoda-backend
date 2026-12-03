@@ -48,6 +48,11 @@ class ImportJobOut(ApiModel):
     finished_at: datetime | None = None
 
 
+class ImportJobPageOut(ApiModel):
+    data: list[ImportJobOut]
+    next_cursor: str | None = None
+
+
 class ImportLogEntryOut(ApiModel):
     at: datetime
     type: str
@@ -68,6 +73,7 @@ class StartImportForm(ApiModel):
 __all__ = [
     "CoverageOut",
     "ImportJobOut",
+    "ImportJobPageOut",
     "ImportLogEntryOut",
     "ImportLogPageOut",
     "UnmappedOut",
@@ -106,6 +112,11 @@ class ExportJobOut(ApiModel):
     download_url: str | None = None
     created_at: datetime
     finished_at: datetime | None = None
+
+
+class ExportJobPageOut(ApiModel):
+    data: list[ExportJobOut]
+    next_cursor: str | None = None
 
 
 class HclFileOut(ApiModel):

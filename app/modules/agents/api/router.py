@@ -5,12 +5,13 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Header, status
+from fastapi import APIRouter, Header, Query, status
 
 from app.api.deps import (
     AgentRunContext,
     AgentServiceDep,
     AgentSessionContext,
+    ArchitectureContext,
     PrincipalDep,
     ProjectContext,
     ProjectsServiceDep,
@@ -21,10 +22,12 @@ from app.core.errors import NotFoundError
 from app.core.ids import IdPrefix, decode
 from app.modules.agents.api import schemas
 from app.modules.agents.application.sessions import ERROR_NOT_FOUND, ArchitectureScope
+from app.shared.pagination import DEFAULT_LIMIT, MAX_LIMIT
 
 router = APIRouter(tags=["agents"])
 
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=255)]
+LimitParam = Annotated[int, Query(ge=1, le=MAX_LIMIT, description="Page size")]
 
 
 @router.get(
@@ -71,6 +74,36 @@ async def start_session(
     )
     await db.commit()
     return schemas.AgentSessionOut.of(agent_session)
+
+
+@router.get(
+    "/architectures/{architecture}/agent/sessions",
+    response_model=schemas.AgentSessionPageOut,
+    response_model_by_alias=True,
+    summary="Chat sessions of one architecture, newest first",
+)
+async def list_agent_sessions(
+    resolved: ArchitectureContext,
+    service: AgentServiceDep,
+    *,
+    limit: LimitParam = DEFAULT_LIMIT,
+    cursor: str | None = None,
+) -> schemas.AgentSessionPageOut:
+    page = await service.list_sessions(
+        resolved.actor,
+        ArchitectureScope(
+            org_id=resolved.project.org_id,
+            project_id=resolved.project.id,
+            architecture_id=resolved.architecture.id,
+            slug=resolved.architecture.slug,
+        ),
+        cursor=cursor,
+        limit=limit,
+    )
+    return schemas.AgentSessionPageOut(
+        data=[schemas.AgentSessionOut.of(agent_session) for agent_session in page.data],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.get(

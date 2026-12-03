@@ -195,5 +195,20 @@ class SqlExportJobRepository:
         )
         return to_entity(ExportJob, row) if row is not None else None
 
+    async def find(
+        self, org_id: UUID, architecture_id: UUID, *, after: CursorKey | None, limit: int
+    ) -> list[ExportJob]:
+        stmt = sa.select(m.ExportJobRow).where(
+            m.ExportJobRow.org_id == org_id,
+            m.ExportJobRow.architecture_id == architecture_id,
+        )
+        if after is not None:
+            stmt = stmt.where(
+                sa.tuple_(m.ExportJobRow.created_at, m.ExportJobRow.id) < sa.tuple_(after[0], after[1])
+            )
+        stmt = stmt.order_by(m.ExportJobRow.created_at.desc(), m.ExportJobRow.id.desc()).limit(limit)
+        rows = (await self._session.scalars(stmt)).all()
+        return [to_entity(ExportJob, row) for row in rows]
+
 
 __all__ = ["SqlExportJobRepository", "SqlImportJobRepository"]
