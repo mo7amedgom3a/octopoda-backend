@@ -44,6 +44,7 @@ _COMPANION_ATTRIBUTE: dict[str, tuple[str, str]] = {
     "aws_iam_role": ("role", "arn"),
     "aws_db_subnet_group": ("db_subnet_group_name", "name"),
     "aws_db_parameter_group": ("parameter_group_name", "name"),
+    "aws_ecs_task_definition": ("execution_role_arn", "arn"),
 }
 
 #: Owner kind → where its security groups live.
@@ -70,6 +71,9 @@ _COMPILED = frozenset(
         "cdn_origin",
         "dns_alias",
         "acm_attachment",
+        "ecs_network_subnet",
+        "ecs_security_group",
+        "ecs_load_balancer",
     }
 )
 
@@ -78,6 +82,7 @@ _REFERENCE_COMPONENT: dict[str, tuple[str, str]] = {
     "role": ("aws_iam_role", "arn"),
     "db_subnet_group_name": ("aws_db_subnet_group", "name"),
     "parameter_group_name": ("aws_db_parameter_group", "name"),
+    "task_definition": ("aws_ecs_task_definition", "arn"),
 }
 
 #: What a Lambda needs to consume an SQS queue when the edge carries no explicit actions.
@@ -333,7 +338,7 @@ def _render(
     return rendered
 
 
-def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it reads
+def _component_body(  # noqa: PLR0912, PLR0917 - a renderer helper takes the context it reads
     component: _Component,
     components: Mapping[UUID, _Component],
     rule: KindRule,
@@ -362,6 +367,20 @@ def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it r
         config.setdefault("type", "A")
     if component.kind == "aws_acm_certificate":
         config.setdefault("validation_method", "DNS")
+    if component.kind == "aws_ecr_repository":
+        config.setdefault("name", component.handle)
+    if component.kind == "aws_ecs_cluster":
+        config.setdefault("name", component.handle)
+    if component.kind == "aws_ecs_task_definition":
+        config.setdefault("family", component.handle)
+        config.setdefault("network_mode", "awsvpc")
+        config.setdefault("requires_compatibilities", ["FARGATE"])
+        config.setdefault("cpu", "256")
+        config.setdefault("memory", "512")
+    if component.kind == "aws_ecs_service":
+        config.setdefault("name", component.handle)
+        config.setdefault("launch_type", "FARGATE")
+        config.setdefault("desired_count", 1)
     _apply_parent(component, components, rule, properties, config, rendered)
     _apply_companions(component, components, properties, config, rendered)
     if component.kind == "aws_lambda_function" and _role_of(component, components) is None:
@@ -527,6 +546,15 @@ def _apply_edges(  # noqa: PLR0917, PLR0912, PLR0915 - one branch per compile ki
         if "acm_attachment" in compiles:
             _compile_acm_attachment(component, target, config)
             applied = True
+        if "ecs_network_subnet" in compiles:
+            _compile_ecs_subnet(target, config)
+            applied = True
+        if "ecs_security_group" in compiles:
+            _compile_ecs_security_group(target, config)
+            applied = True
+        if "ecs_load_balancer" in compiles:
+            _compile_ecs_load_balancer(component, target, config)
+            applied = True
         if "iam_statement" in compiles:
             role = _role_of(component, components)
             if role is None and target.kind == "aws_lambda_function":
@@ -563,6 +591,8 @@ def _body(config: Mapping[str, Any], properties: Mapping[str, Any]) -> Body:
     body = Body()
     for key in sorted(config):
         prop = properties.get(key) or {}
+        if (prop.get("x-octopoda") or {}).get("synthetic"):
+            continue
         marker = prop.get("x-tf-block")
         value = config[key]
         if isinstance(marker, str):
@@ -1060,6 +1090,58 @@ def _compile_acm_attachment(source: _Component, target: _Component, config: dict
         ]
     elif source.kind == "aws_lb_listener":
         config["certificate_arn"] = Raw(f"{target.address}.arn")
+
+
+def _ecs_network_config(config: dict[str, Any]) -> dict[str, Any]:
+    value = config.get("network_configuration")
+    if isinstance(value, dict):
+        block = value
+        config["network_configuration"] = [block]
+    elif isinstance(value, list):
+        if not value:
+            value.append({})
+        block = value[0]
+        if not isinstance(block, dict):
+            block = {}
+            value[0] = block
+    else:
+        block = {}
+        config["network_configuration"] = [block]
+    return block
+
+
+def _compile_ecs_subnet(target: _Component, config: dict[str, Any]) -> None:
+    block = _ecs_network_config(config)
+    subnets = block.setdefault("subnets", [])
+    if isinstance(subnets, list):
+        subnets.append(Raw(f"{target.address}.id"))
+    block.setdefault("assign_public_ip", False)
+
+
+def _compile_ecs_security_group(target: _Component, config: dict[str, Any]) -> None:
+    block = _ecs_network_config(config)
+    groups = block.setdefault("security_groups", [])
+    if isinstance(groups, list):
+        groups.append(Raw(f"{target.address}.id"))
+
+
+def _compile_ecs_load_balancer(source: _Component, target: _Component, config: dict[str, Any]) -> None:
+    load_balancers = config.setdefault("load_balancer", [])
+    if not isinstance(load_balancers, list) or load_balancers:
+        return
+    container_name = config.get("container_name") or "app"
+    raw_port = config.get("container_port") or 80
+    try:
+        container_port = int(raw_port)
+    except (TypeError, ValueError):
+        container_port = 80
+    load_balancers.append(
+        {
+            "target_group_arn": Raw(f"{target.address}.arn"),
+            "container_name": str(container_name),
+            "container_port": container_port,
+        }
+    )
 
 
 def _compile_event_source_mapping(

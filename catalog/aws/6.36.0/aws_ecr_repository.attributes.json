@@ -1,0 +1,196 @@
+{
+  "typeKey": "aws_ecr_repository",
+  "provider": "aws",
+  "role": "primary",
+  "terraformSource": "hashicorp/aws",
+  "sourceVersion": "6.36.0",
+  "providerSchemaVersion": 0,
+  "description": null,
+  "attributes": {
+    "arn": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "force_delete": {
+      "tfType": "bool",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "id": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "image_tag_mutability": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "name": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "region": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": "Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider…"
+    },
+    "registry_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "repository_url": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags_all": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    }
+  },
+  "blocks": {
+    "encryption_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "encryption_type": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "kms_key": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": true,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "image_scanning_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 1,
+      "attributes": {
+        "scan_on_push": {
+          "tfType": "bool",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "image_tag_mutability_exclusion_filter": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": 5,
+      "attributes": {
+        "filter": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        },
+        "filter_type": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "timeouts": {
+      "nesting": "single",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "delete": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    }
+  },
+  "sourceSha256": "725fae42b25cddd4624e47674c539d918519060dca7990f5b75c60a612999952"
+}

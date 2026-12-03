@@ -1,0 +1,14 @@
+{
+  "typeKey": "aws_ecs_service",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "launch_type": "EC2",
+    "platform_version": "LATEST",
+    "scheduling_strategy": "REPLICA",
+    "sigint_rollback": false
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

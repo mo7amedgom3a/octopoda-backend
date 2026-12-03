@@ -787,6 +787,134 @@ async def test_dns_alias_and_acm_attach_to_cloudfront(catalog_rules: dict[str, K
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
+async def test_fargate_service_gets_network_and_load_balancer(
+    catalog_rules: dict[str, KindRule], tmp_path
+) -> None:
+    vpc_id = uuid.uuid5(NAMESPACE, "vpc")
+    subnet_id = uuid.uuid5(NAMESPACE, "subnet")
+    sg_id = uuid.uuid5(NAMESPACE, "sg")
+    cluster_id = uuid.uuid5(NAMESPACE, "cluster")
+    task_id = uuid.uuid5(NAMESPACE, "task")
+    role_id = uuid.uuid5(NAMESPACE, "role")
+    service_id = uuid.uuid5(NAMESPACE, "service")
+    target_group_id = uuid.uuid5(NAMESPACE, "target-group")
+
+    def component(subject, handle, kind, overrides, *, parent=None, owner=None):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": str(parent) if parent else None,
+                "ownedById": str(owner) if owner else None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    container_definitions = (
+        '[{"name":"app","image":"nginx:latest","essential":true,'
+        '"portMappings":[{"containerPort":80,"protocol":"tcp"}]}]'
+    )
+    components = [
+        component(vpc_id, "vpc", "aws_vpc", {"cidr_block": "10.0.0.0/16"}),
+        component(subnet_id, "private-a", "aws_subnet", {"cidr_block": "10.0.1.0/24"}, parent=vpc_id),
+        component(sg_id, "app-sg", "aws_security_group", {}, parent=vpc_id),
+        component(cluster_id, "app-cluster", "aws_ecs_cluster", {"name": "app-cluster"}),
+        component(
+            task_id,
+            "app-task",
+            "aws_ecs_task_definition",
+            {"family": "app-task", "container_definitions": container_definitions},
+        ),
+        component(
+            role_id,
+            "app-task-exec",
+            "aws_iam_role",
+            {"assume_role_policy": "{}"},
+            owner=task_id,
+        ),
+        component(
+            service_id,
+            "app",
+            "aws_ecs_service",
+            {
+                "name": "app",
+                "task_definition": "app-task",
+                "container_name": "app",
+                "container_port": 80,
+            },
+            parent=cluster_id,
+        ),
+        component(
+            target_group_id,
+            "app-tg",
+            "aws_lb_target_group",
+            {"name": "app-tg", "port": 80, "protocol": "HTTP", "target_type": "ip"},
+            parent=vpc_id,
+        ),
+    ]
+
+    def edge(from_id, to_id, intent):
+        return RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(from_id),
+                "toId": str(to_id),
+                "intent": intent,
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        )
+
+    connections = [
+        edge(service_id, subnet_id, "egress_to"),
+        edge(service_id, sg_id, "secured_by"),
+        edge(service_id, target_group_id, "routes_to"),
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    service = module.files["ecs_service.tf"]
+    assert 'resource "aws_ecs_service" "app"' in service
+    assert "aws_subnet.private-a.id" in service
+    assert "aws_security_group.app-sg.id" in service
+    assert "aws_lb_target_group.app-tg.arn" in service
+    assert "aws_ecs_task_definition.app-task.arn" in service
+    assert "container_name" in service
+    assert "container_port" in service
+    assert "container_name = " not in module.files["ecs_service.tf"].split("dynamic")[0]
+    result = await validate_module(module.files, workdir=tmp_path / "fargate")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:

@@ -1,0 +1,12 @@
+{
+  "typeKey": "aws_ecr_repository",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "force_delete": false,
+    "image_tag_mutability": "MUTABLE"
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

@@ -1,0 +1,35 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_ecr_repository
+  provider: aws
+  service: ecr
+  canonicalKind: container_registry
+  displayName: ECR repository
+  description: Image repository for a container service or runtime.
+  icon: aws/service/containers/amazon-elastic-container-registry
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [name, image_tag_mutability, image_scanning_configuration]
+  fields:
+    name: {label: Repository name, placeholder: "octopoda/api"}
+    image_tag_mutability: {label: Tag mutability, widget: select}
+
+schema:
+  defaults: {image_tag_mutability: MUTABLE}
+  enums: {image_tag_mutability: [MUTABLE, IMMUTABLE]}
+  require: [name]
+
+terraform:
+  resource: aws_ecr_repository
+  importFrom: [aws_ecr_repository]
+
+replaceOn: [name]

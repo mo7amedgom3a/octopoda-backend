@@ -1,0 +1,54 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_ecs_service
+  provider: aws
+  service: ecs
+  canonicalKind: container_service
+  displayName: ECS service
+  description: Long-running Fargate service. Subnets, security groups and ALB target are compiled from edges.
+  icon: aws/service/containers/amazon-elastic-container-service
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_ecs_cluster, via: cluster, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 76}
+  fieldOrder: [name, task_definition, container_name, container_port, desired_count]
+  fields:
+    name: {label: Service name}
+    task_definition: {label: Task definition handle}
+    container_name: {label: Container name}
+    container_port: {label: Container port, widget: number}
+    desired_count: {label: Desired count, widget: number}
+
+schema:
+  defaults: {launch_type: FARGATE, desired_count: 1}
+  enums: {launch_type: [FARGATE]}
+  extra:
+    container_name: {type: string}
+    container_port: {type: integer, default: 80}
+  require: [name, task_definition]
+
+connections:
+  outbound:
+    - to: aws_subnet
+      intents: [egress_to]
+      compiles: [ecs_network_subnet]
+    - to: aws_security_group
+      intents: [secured_by]
+      compiles: [ecs_security_group]
+    - to: aws_lb_target_group
+      intents: [routes_to]
+      compiles: [ecs_load_balancer]
+
+terraform:
+  resource: aws_ecs_service
+  importFrom: [aws_ecs_service]
+
+replaceOn: [name]

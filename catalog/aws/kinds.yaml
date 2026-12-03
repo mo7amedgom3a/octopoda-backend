@@ -22,6 +22,14 @@ kinds:
     role: primary
   - typeKey: aws_lambda_function
     role: primary
+  - typeKey: aws_ecr_repository
+    role: primary
+  - typeKey: aws_ecs_cluster
+    role: primary
+  - typeKey: aws_ecs_task_definition
+    role: primary
+  - typeKey: aws_ecs_service
+    role: primary
   - typeKey: aws_apigatewayv2_api
     role: primary
   - typeKey: aws_cloudfront_distribution

@@ -61,6 +61,7 @@ providerCategories:
   - {slug: storage, name: Storage, canonical: storage}
   - {slug: databases, name: Databases, canonical: database}
   - {slug: networking-content-delivery, name: Networking & Content Delivery, canonical: networking}
+  - {slug: containers, name: Containers, canonical: compute}
   - {slug: application-integration, name: Application Integration, canonical: integration}
   - {slug: security-identity, name: "Security, Identity & Compliance", canonical: security}
   - {slug: management-tools, name: Management & Governance, canonical: observability}
@@ -72,6 +73,8 @@ services:
   - {slug: route53, name: Amazon Route 53, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/amazon-route-53}
   - {slug: acm, name: AWS Certificate Manager, category: security-identity, iconKey: aws/service/security-identity/aws-certificate-manager}
   - {slug: ec2, name: Amazon EC2, category: compute, iconKey: aws/service/compute/amazon-ec2}
+  - {slug: ecr, name: Amazon Elastic Container Registry, category: containers, iconKey: aws/service/containers/amazon-elastic-container-registry}
+  - {slug: ecs, name: Amazon Elastic Container Service, category: containers, iconKey: aws/service/containers/amazon-elastic-container-service}
   - {slug: lambda, name: AWS Lambda, category: compute, iconKey: aws/service/compute/aws-lambda}
   - {slug: s3, name: Amazon Simple Storage Service, category: storage, iconKey: aws/service/storage/amazon-simple-storage-service}
   - {slug: sqs, name: Amazon Simple Queue Service, category: application-integration, iconKey: aws/service/application-integration/amazon-simple-queue-service}

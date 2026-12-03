@@ -1,0 +1,33 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_ecs_cluster
+  provider: aws
+  service: ecs
+  canonicalKind: container_cluster
+  displayName: ECS cluster
+  description: Logical grouping for ECS services and tasks.
+  icon: aws/service/containers/amazon-elastic-container-service
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 76}
+  fieldOrder: [name]
+  fields:
+    name: {label: Cluster name, placeholder: "octopoda"}
+
+schema:
+  defaults: {name: octopoda}
+  require: [name]
+
+terraform:
+  resource: aws_ecs_cluster
+  importFrom: [aws_ecs_cluster]
+
+replaceOn: [name]

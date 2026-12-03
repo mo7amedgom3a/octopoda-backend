@@ -144,6 +144,26 @@ canonicalKinds:
     name: Key-value database
     description: Managed table with key-based access and optional streams.
     iconKey: aws/service/databases/amazon-dynamodb
+  - id: container_registry
+    category: compute
+    name: Container registry
+    description: Image repository used by a container runtime.
+    iconKey: aws/service/containers/amazon-elastic-container-registry
+  - id: container_cluster
+    category: compute
+    name: Container cluster
+    description: Logical grouping of container services.
+    iconKey: aws/service/containers/amazon-elastic-container-service
+  - id: container_task
+    category: compute
+    name: Container task
+    description: Container and resource definition for a service.
+    iconKey: aws/service/containers/amazon-elastic-container-service
+  - id: container_service
+    category: compute
+    name: Container service
+    description: Long-running container service behind a load balancer.
+    iconKey: aws/service/containers/amazon-elastic-container-service
   - id: database_subnet_group
     category: database
     name: Database subnet group

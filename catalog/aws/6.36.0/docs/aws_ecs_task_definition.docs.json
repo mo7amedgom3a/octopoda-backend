@@ -1,0 +1,13 @@
+{
+  "typeKey": "aws_ecs_task_definition",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "enable_fault_injection": false,
+    "skip_destroy": false,
+    "track_latest": false
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

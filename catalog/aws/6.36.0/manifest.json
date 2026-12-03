@@ -65,6 +65,30 @@
       "file": "aws_dynamodb_table.attributes.json",
       "sha256": "275c36ca1d007382b5f0e26edd00430a60900a279336ca42b17577b6a390ccbe"
     },
+    "aws_ecr_repository": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_ecr_repository.attributes.json",
+      "sha256": "bf6393fdb6b8dc7c7d0d134ee21694d66bb2edde2dd290c61a675ba8b320bdbe"
+    },
+    "aws_ecs_cluster": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_ecs_cluster.attributes.json",
+      "sha256": "618c7cc454812b4c83f2176df21e9be0819bcf646b16bebff4cb6a8b1831fe64"
+    },
+    "aws_ecs_service": {
+      "role": "primary",
+      "providerSchemaVersion": 1,
+      "file": "aws_ecs_service.attributes.json",
+      "sha256": "ff0e2a3d84e6f80d416788267012a93dd29c1537e20a84e38ab476d0853d1a3c"
+    },
+    "aws_ecs_task_definition": {
+      "role": "primary",
+      "providerSchemaVersion": 1,
+      "file": "aws_ecs_task_definition.attributes.json",
+      "sha256": "5e07742f03bafb6d8035835e32370fbe915e2abbfacb3d3dd457d94a5a3ba283"
+    },
     "aws_iam_role": {
       "role": "helper",
       "providerSchemaVersion": 0,

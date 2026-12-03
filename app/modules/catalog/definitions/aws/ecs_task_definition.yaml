@@ -1,0 +1,46 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_ecs_task_definition
+  provider: aws
+  service: ecs
+  canonicalKind: container_task
+  displayName: ECS task definition
+  description: Container and resource definition. Container JSON is authored as a string.
+  icon: aws/service/containers/amazon-elastic-container-service
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 240, height: 76}
+  fieldOrder: [family, cpu, memory, network_mode, container_definitions]
+  fields:
+    family: {label: Family}
+    cpu: {label: CPU units}
+    memory: {label: Memory (MB)}
+    network_mode: {label: Network mode, widget: select}
+    container_definitions: {label: Container definitions (JSON), widget: textarea}
+
+schema:
+  defaults:
+    network_mode: awsvpc
+    requires_compatibilities: [FARGATE]
+    cpu: "256"
+    memory: "512"
+  enums:
+    network_mode: [awsvpc]
+  require: [family, container_definitions]
+
+companions:
+  - {kind: aws_iam_role, handle: "{{handle}}_exec", required: true, hidden: true}
+
+terraform:
+  resource: aws_ecs_task_definition
+  importFrom: [aws_ecs_task_definition]
+
+replaceOn: [family]
