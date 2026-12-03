@@ -34,6 +34,10 @@ kinds:
     role: primary
   - typeKey: aws_dynamodb_table
     role: primary
+  - typeKey: aws_cloudwatch_event_bus
+    role: primary
+  - typeKey: aws_cloudwatch_event_rule
+    role: attachment
 
   # --- companions (created by a primary kind) --------------------------------------------
   - typeKey: aws_iam_role

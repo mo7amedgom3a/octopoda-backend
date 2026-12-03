@@ -37,6 +37,8 @@ KIND_ALIASES: dict[str, str] = {
     "aws_cloudwatch_log_group": "log-group",
     "aws_db_instance": "rds",
     "aws_dynamodb_table": "dynamodb",
+    "aws_cloudwatch_event_bus": "event-bus",
+    "aws_cloudwatch_event_rule": "event-rule",
     "aws_db_parameter_group": "db-parameter-group",
     "aws_db_subnet_group": "db-subnet-group",
     "aws_s3_bucket": "s3",

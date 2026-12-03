@@ -71,6 +71,11 @@ connections:
           - dynamodb:Query
           - dynamodb:Scan
       compiles: [iam_statement, env_ref]
+    - to: aws_cloudwatch_event_bus
+      intents: [publishes_to]
+      iam:
+        publishes_to: [events:PutEvents]
+      compiles: [iam_statement]
     - to: aws_security_group
       intents: [secured_by]
       compiles: [sg_attachment]

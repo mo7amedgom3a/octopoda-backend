@@ -1,0 +1,39 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_cloudwatch_event_bus
+  provider: aws
+  service: events
+  canonicalKind: event_bus
+  displayName: Event bus
+  description: Routed event stream. Rules and targets are compiled from bus edges.
+  icon: aws/service/application-integration/amazon-eventbridge
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 76}
+  fieldOrder: [name, description, event_source_name]
+  fields:
+    name: {label: Name, placeholder: "orders-events"}
+    description: {label: Description}
+    event_source_name: {label: Event source}
+
+connections:
+  inbound:
+    - from: aws_lambda_function
+      intents: [publishes_to]
+      iam:
+        publishes_to: [events:PutEvents]
+      compiles: [iam_statement]
+
+terraform:
+  resource: aws_cloudwatch_event_bus
+  importFrom: [aws_cloudwatch_event_bus]
+
+replaceOn: [name]

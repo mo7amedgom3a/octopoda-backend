@@ -1,0 +1,48 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_cloudwatch_event_rule
+  provider: aws
+  service: events
+  canonicalKind: event_rule
+  displayName: Event rule
+  description: Pattern that selects events and routes them to a target.
+  icon: aws/service/application-integration/amazon-eventbridge
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_cloudwatch_event_bus, via: event_bus_name, required: true}
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 76}
+  fieldOrder: [name, event_pattern, description, state, schedule_expression]
+  fields:
+    name: {label: Rule name, placeholder: "orders-events"}
+    event_pattern: {label: Event pattern, widget: textarea}
+    description: {label: Description}
+    state: {label: State, widget: select}
+    schedule_expression: {label: Schedule}
+
+schema:
+  defaults: {event_pattern: '{"source": ["octopoda"]}'}
+  enums: {state: [ENABLED, DISABLED]}
+  require: [event_pattern]
+
+connections:
+  outbound:
+    - to: aws_lambda_function
+      intents: [triggers]
+      compiles: [event_target, lambda_permission]
+    - to: aws_sqs_queue
+      intents: [triggers]
+      compiles: [event_target, sqs_queue_policy]
+
+terraform:
+  resource: aws_cloudwatch_event_rule
+  importFrom: [aws_cloudwatch_event_rule]
+
+replaceOn: [name]

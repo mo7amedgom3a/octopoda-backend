@@ -11,6 +11,18 @@
       "file": "aws_apigatewayv2_api.attributes.json",
       "sha256": "0dcaedbb21eba0090e1ae9bade17eb823a32247641e59c4e50727ca7c090fe48"
     },
+    "aws_cloudwatch_event_bus": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_cloudwatch_event_bus.attributes.json",
+      "sha256": "09cb58170153a628e502e640dc72f5752c031be15c896c5798e35e2aab842c9a"
+    },
+    "aws_cloudwatch_event_rule": {
+      "role": "attachment",
+      "providerSchemaVersion": 1,
+      "file": "aws_cloudwatch_event_rule.attributes.json",
+      "sha256": "c23abe4427f73f087a605ec1a0a568e0a1991fdbb13b768eecda95584d4d6de6"
+    },
     "aws_cloudwatch_log_group": {
       "role": "helper",
       "providerSchemaVersion": 0,

@@ -104,6 +104,16 @@ canonicalKinds:
     name: Notification topic
     description: Publish/subscribe fan-out topic.
     iconKey: aws/service/application-integration/amazon-simple-notification-service
+  - id: event_bus
+    category: integration
+    name: Event bus
+    description: Routed event stream with rules and targets.
+    iconKey: aws/service/application-integration/amazon-eventbridge
+  - id: event_rule
+    category: integration
+    name: Event rule
+    description: Pattern that selects events and routes them to a target.
+    iconKey: aws/service/application-integration/amazon-eventbridge
   - id: relational_database
     category: database
     name: Relational database

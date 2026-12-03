@@ -66,6 +66,7 @@ _COMPILED = frozenset(
         "lambda_permission",
         "sns_subscription",
         "dynamodb_stream",
+        "event_target",
     }
 )
 
@@ -345,6 +346,11 @@ def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it r
     if component.kind == "aws_dynamodb_table":
         config.setdefault("billing_mode", "PAY_PER_REQUEST")
         _ensure_dynamodb_attributes(config)
+    if component.kind == "aws_cloudwatch_event_bus":
+        config.setdefault("name", component.handle)
+    if component.kind == "aws_cloudwatch_event_rule":
+        config.setdefault("name", component.handle)
+        config.setdefault("event_pattern", '{"source": ["octopoda"]}')
     _apply_parent(component, components, rule, properties, config, rendered)
     _apply_companions(component, components, properties, config, rendered)
     if component.kind == "aws_lambda_function" and _role_of(component, components) is None:
@@ -447,7 +453,7 @@ def _apply_redacted(
         _set_path(config, properties, path, Raw(f"var.{name}"))
 
 
-def _apply_edges(  # noqa: PLR0917, PLR0912 - one branch per compile kind
+def _apply_edges(  # noqa: PLR0917, PLR0912, PLR0915 - one branch per compile kind
     component: _Component,
     components: Mapping[UUID, _Component],
     rule: KindRule,
@@ -497,6 +503,9 @@ def _apply_edges(  # noqa: PLR0917, PLR0912 - one branch per compile kind
             config["stream_enabled"] = True
             config["stream_view_type"] = "NEW_AND_OLD_IMAGES"
             _compile_dynamodb_stream(component, target, components, actions, rendered)
+            applied = True
+        if "event_target" in compiles:
+            _compile_event_target(component, target, rendered)
             applied = True
         if "iam_statement" in compiles:
             role = _role_of(component, components)
@@ -861,6 +870,66 @@ def _compile_dynamodb_stream(
         )
         return
     rendered.iam.setdefault(role.id, set()).update(actions or _DYNAMODB_STREAM_ACTIONS)
+
+
+def _compile_event_target(source: _Component, target: _Component, rendered: _Rendered) -> None:
+    """EventBridge rule → Lambda/SQS target, plus the resource policy."""
+    base = f"{_slug(source.handle)}-{_slug(target.handle)}"
+    target_name = f"{base}-target"
+    if any(extra.name == target_name for extra in rendered.extras):
+        return
+    rendered.extras.append(
+        _Extra(
+            "aws_cloudwatch_event_target",
+            target_name,
+            Body()
+            .attribute("rule", Raw(f"{source.address}.name"))
+            .attribute("event_bus_name", Raw(f"{source.address}.event_bus_name"))
+            .attribute("arn", Raw(f"{target.address}.arn"))
+            .attribute("target_id", target_name),
+            comment=f"octopoda: {source.handle} routes to {target.handle}",
+        )
+    )
+    if target.kind == "aws_lambda_function":
+        permission = f"{base}-invoke"
+        rendered.extras.append(
+            _Extra(
+                "aws_lambda_permission",
+                permission,
+                Body()
+                .attribute("statement_id", permission)
+                .attribute("action", "lambda:InvokeFunction")
+                .attribute("function_name", Raw(f"{target.address}.function_name"))
+                .attribute("principal", "events.amazonaws.com")
+                .attribute("source_arn", Raw(f"{source.address}.arn")),
+            )
+        )
+    elif target.kind == "aws_sqs_queue":
+        policy = f"{base}-policy"
+        rendered.extras.append(
+            _Extra(
+                "aws_sqs_queue_policy",
+                policy,
+                Body()
+                .attribute("queue_url", Raw(f"{target.address}.url"))
+                .attribute("policy", Raw(_event_queue_policy(source, target))),
+            )
+        )
+
+
+def _event_queue_policy(rule: _Component, queue: _Component) -> str:
+    return (
+        "jsonencode({\n"
+        "  Statement = [{\n"
+        '    Action    = "sqs:SendMessage"\n'
+        f'    Condition = {{ ArnEquals = {{ "aws:SourceArn" = {rule.address}.arn }} }}\n'
+        '    Effect    = "Allow"\n'
+        '    Principal = { Service = "events.amazonaws.com" }\n'
+        f"    Resource  = {queue.address}.arn\n"
+        "  }]\n"
+        '  Version = "2012-10-17"\n'
+        "})"
+    )
 
 
 def _compile_event_source_mapping(

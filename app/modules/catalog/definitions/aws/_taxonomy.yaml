@@ -73,6 +73,7 @@ services:
   - {slug: s3, name: Amazon Simple Storage Service, category: storage, iconKey: aws/service/storage/amazon-simple-storage-service}
   - {slug: sqs, name: Amazon Simple Queue Service, category: application-integration, iconKey: aws/service/application-integration/amazon-simple-queue-service}
   - {slug: sns, name: Amazon Simple Notification Service, category: application-integration, iconKey: aws/service/application-integration/amazon-simple-notification-service}
+  - {slug: events, name: Amazon EventBridge, category: application-integration, iconKey: aws/service/application-integration/amazon-eventbridge}
   - {slug: rds, name: Amazon RDS, category: databases, iconKey: aws/service/databases/amazon-rds}
   - {slug: dynamodb, name: Amazon DynamoDB, category: databases, iconKey: aws/service/databases/amazon-dynamodb}
   - {slug: elb, name: Elastic Load Balancing, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/elastic-load-balancing}

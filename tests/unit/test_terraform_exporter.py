@@ -519,6 +519,104 @@ async def test_dynamodb_stream_triggers_lambda(catalog_rules: dict[str, KindRule
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
+async def test_eventbridge_rule_triggers_lambda(catalog_rules: dict[str, KindRule], tmp_path) -> None:
+    bus_id = uuid.uuid5(NAMESPACE, "bus")
+    rule_id = uuid.uuid5(NAMESPACE, "rule")
+    lambda_id = uuid.uuid5(NAMESPACE, "lambda")
+    role_id = uuid.uuid5(NAMESPACE, "role")
+
+    def component(subject, handle, kind, overrides, *, parent=None, owner=None):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": str(parent) if parent else None,
+                "ownedById": str(owner) if owner else None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    components = [
+        component(bus_id, "orders-bus", "aws_cloudwatch_event_bus", {"name": "orders-bus"}),
+        component(
+            rule_id,
+            "orders-rule",
+            "aws_cloudwatch_event_rule",
+            {"name": "orders-rule", "event_pattern": '{"source": ["orders"]}'},
+            parent=bus_id,
+        ),
+        component(
+            lambda_id,
+            "orders-consumer",
+            "aws_lambda_function",
+            {
+                "function_name": "orders-consumer",
+                "runtime": "python3.13",
+                "handler": "app.handler",
+                "role": "orders-consumer-role",
+            },
+        ),
+        component(
+            role_id,
+            "orders-consumer-role",
+            "aws_iam_role",
+            {"assume_role_policy": "{}"},
+            owner=lambda_id,
+        ),
+    ]
+    connections = [
+        RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(rule_id),
+                "toId": str(lambda_id),
+                "intent": "triggers",
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        )
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    text = "\n".join(module.files.values())
+    assert 'resource "aws_cloudwatch_event_target"' in text
+    assert "aws_cloudwatch_event_rule.orders-rule.arn" in text
+    assert '"events.amazonaws.com"' in text
+    assert not [d for d in module.diagnostics if d.code == exporter_module.UNCOMPILED]
+    result = await validate_module(module.files, workdir=tmp_path / "eventbridge")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:

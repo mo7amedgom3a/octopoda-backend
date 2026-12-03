@@ -1,0 +1,18 @@
+{
+  "typeKey": "aws_cloudwatch_event_rule",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "force_destroy": false,
+    "state": "ENABLED"
+  },
+  "enums": {
+    "state": [
+      "DISABLED",
+      "ENABLED",
+      "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}
