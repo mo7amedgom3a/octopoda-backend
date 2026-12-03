@@ -60,6 +60,17 @@ connections:
       iam:
         publishes_to: [sns:Publish]
       compiles: [iam_statement]
+    - to: aws_dynamodb_table
+      intents: [reads_writes]
+      iam:
+        reads_writes:
+          - dynamodb:GetItem
+          - dynamodb:PutItem
+          - dynamodb:UpdateItem
+          - dynamodb:DeleteItem
+          - dynamodb:Query
+          - dynamodb:Scan
+      compiles: [iam_statement, env_ref]
     - to: aws_security_group
       intents: [secured_by]
       compiles: [sg_attachment]

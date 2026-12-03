@@ -1,0 +1,23 @@
+{
+  "typeKey": "aws_dynamodb_table",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "billing_mode": "PROVISIONED",
+    "deletion_protection_enabled": false
+  },
+  "enums": {
+    "stream_view_type": [
+      "KEYS_ONLY",
+      "NEW_IMAGE",
+      "OLD_IMAGE",
+      "NEW_AND_OLD_IMAGES"
+    ],
+    "table_class": [
+      "STANDARD",
+      "STANDARD_INFREQUENT_ACCESS"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

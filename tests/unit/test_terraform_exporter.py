@@ -426,6 +426,99 @@ async def test_sns_fans_out_to_sqs(catalog_rules: dict[str, KindRule], tmp_path)
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
+async def test_dynamodb_stream_triggers_lambda(catalog_rules: dict[str, KindRule], tmp_path) -> None:
+    table_id = uuid.uuid5(NAMESPACE, "table")
+    lambda_id = uuid.uuid5(NAMESPACE, "lambda")
+    role_id = uuid.uuid5(NAMESPACE, "role")
+
+    def component(subject, handle, kind, overrides, owner=None):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": None,
+                "ownedById": str(owner) if owner else None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    components = [
+        component(table_id, "orders", "aws_dynamodb_table", {"name": "orders", "hash_key": "id"}),
+        component(
+            lambda_id,
+            "orders-consumer",
+            "aws_lambda_function",
+            {
+                "function_name": "orders-consumer",
+                "runtime": "python3.13",
+                "handler": "app.handler",
+                "role": "orders-consumer-role",
+            },
+        ),
+        component(
+            role_id,
+            "orders-consumer-role",
+            "aws_iam_role",
+            {"assume_role_policy": "{}"},
+            lambda_id,
+        ),
+    ]
+    connections = [
+        RevisionDocument(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "connection",
+            {
+                "fromId": str(table_id),
+                "toId": str(lambda_id),
+                "intent": "triggers",
+                "actions": [],
+                "protocol": None,
+                "port": None,
+                "config": {},
+                "lifecycle": "active",
+            },
+        )
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=connections,
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    text = "\n".join(module.files.values())
+    table = module.files["dynamodb_table.tf"]
+    assert "stream_enabled   = true" in table
+    assert 'name = "id"' in table
+    assert 'resource "aws_lambda_event_source_mapping"' in text
+    assert "aws_dynamodb_table.orders.stream_arn" in text
+    assert "dynamodb:GetRecords" in text
+    assert not [d for d in module.diagnostics if d.code == exporter_module.UNCOMPILED]
+    result = await validate_module(module.files, workdir=tmp_path / "dynamodb")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:

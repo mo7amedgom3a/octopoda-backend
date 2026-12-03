@@ -32,6 +32,8 @@ kinds:
     role: primary
   - typeKey: aws_db_instance
     role: primary
+  - typeKey: aws_dynamodb_table
+    role: primary
 
   # --- companions (created by a primary kind) --------------------------------------------
   - typeKey: aws_iam_role

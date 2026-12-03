@@ -109,6 +109,11 @@ canonicalKinds:
     name: Relational database
     description: Managed relational database instance.
     iconKey: aws/service/databases/amazon-rds
+  - id: key_value_database
+    category: database
+    name: Key-value database
+    description: Managed table with key-based access and optional streams.
+    iconKey: aws/service/databases/amazon-dynamodb
   - id: database_subnet_group
     category: database
     name: Database subnet group

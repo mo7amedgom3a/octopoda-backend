@@ -35,6 +35,12 @@
       "file": "aws_db_subnet_group.attributes.json",
       "sha256": "3fd55db9ef918f922e62cbd24cb97095060d2c8627e5ff106f6181740e82e512"
     },
+    "aws_dynamodb_table": {
+      "role": "primary",
+      "providerSchemaVersion": 1,
+      "file": "aws_dynamodb_table.attributes.json",
+      "sha256": "275c36ca1d007382b5f0e26edd00430a60900a279336ca42b17577b6a390ccbe"
+    },
     "aws_iam_role": {
       "role": "helper",
       "providerSchemaVersion": 0,

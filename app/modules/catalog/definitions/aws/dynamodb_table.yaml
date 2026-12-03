@@ -1,0 +1,57 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_dynamodb_table
+  provider: aws
+  service: dynamodb
+  canonicalKind: key_value_database
+  displayName: DynamoDB table
+  description: Managed key-value table. A stream can trigger a Lambda consumer.
+  icon: aws/service/databases/amazon-dynamodb
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 220, height: 76}
+  fieldOrder: [name, billing_mode, hash_key, range_key, stream_enabled, stream_view_type, deletion_protection_enabled]
+  fields:
+    name: {label: Table name, placeholder: "orders"}
+    billing_mode: {label: Billing mode, widget: select}
+    hash_key: {label: Partition key}
+    range_key: {label: Sort key}
+    stream_enabled: {label: Stream enabled}
+    stream_view_type: {label: Stream view, widget: select}
+    deletion_protection_enabled: {label: Deletion protection}
+
+schema:
+  defaults: {billing_mode: PAY_PER_REQUEST}
+  enums:
+    billing_mode: [PAY_PER_REQUEST, PROVISIONED]
+    stream_view_type: [KEYS_ONLY, NEW_IMAGE, OLD_IMAGE, NEW_AND_OLD_IMAGES]
+  require: [hash_key]
+
+connections:
+  outbound:
+    - to: aws_lambda_function
+      intents: [triggers]
+      iam:
+        triggers:
+          - dynamodb:DescribeStream
+          - dynamodb:GetRecords
+          - dynamodb:GetShardIterator
+          - dynamodb:ListStreams
+      compiles: [dynamodb_stream, iam_statement]
+  inbound:
+    - from: aws_lambda_function
+      intents: [reads_writes]
+
+terraform:
+  resource: aws_dynamodb_table
+  importFrom: [aws_dynamodb_table]
+
+replaceOn: [name, hash_key, range_key]

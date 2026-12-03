@@ -74,6 +74,7 @@ services:
   - {slug: sqs, name: Amazon Simple Queue Service, category: application-integration, iconKey: aws/service/application-integration/amazon-simple-queue-service}
   - {slug: sns, name: Amazon Simple Notification Service, category: application-integration, iconKey: aws/service/application-integration/amazon-simple-notification-service}
   - {slug: rds, name: Amazon RDS, category: databases, iconKey: aws/service/databases/amazon-rds}
+  - {slug: dynamodb, name: Amazon DynamoDB, category: databases, iconKey: aws/service/databases/amazon-dynamodb}
   - {slug: elb, name: Elastic Load Balancing, category: networking-content-delivery, iconKey: aws/service/networking-content-delivery/elastic-load-balancing}
   - {slug: iam, name: AWS Identity and Access Management, category: security-identity, iconKey: aws/service/security-identity/aws-identity-and-access-management}
   - {slug: logs, name: Amazon CloudWatch, category: management-tools, iconKey: aws/service/management-tools/amazon-cloudwatch}

@@ -65,6 +65,7 @@ _COMPILED = frozenset(
         "http_api_integration",
         "lambda_permission",
         "sns_subscription",
+        "dynamodb_stream",
     }
 )
 
@@ -77,6 +78,16 @@ _REFERENCE_COMPONENT: dict[str, tuple[str, str]] = {
 
 #: What a Lambda needs to consume an SQS queue when the edge carries no explicit actions.
 _SQS_TRIGGER_ACTIONS = frozenset({"sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"})
+
+#: What a Lambda needs to consume a DynamoDB stream when the edge carries no explicit actions.
+_DYNAMODB_STREAM_ACTIONS = frozenset(
+    {
+        "dynamodb:DescribeStream",
+        "dynamodb:GetRecords",
+        "dynamodb:GetShardIterator",
+        "dynamodb:ListStreams",
+    }
+)
 
 _ARN_LEAVES = {"load_balancer_arn", "certificate_arn", "target_group_arn", "role_arn"}
 _NAME_LEAVES = {"db_subnet_group_name", "parameter_group_name"}
@@ -331,6 +342,9 @@ def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it r
     if component.kind == "aws_apigatewayv2_api":
         config.setdefault("name", component.handle)
         config.setdefault("protocol_type", "HTTP")
+    if component.kind == "aws_dynamodb_table":
+        config.setdefault("billing_mode", "PAY_PER_REQUEST")
+        _ensure_dynamodb_attributes(config)
     _apply_parent(component, components, rule, properties, config, rendered)
     _apply_companions(component, components, properties, config, rendered)
     if component.kind == "aws_lambda_function" and _role_of(component, components) is None:
@@ -478,6 +492,11 @@ def _apply_edges(  # noqa: PLR0917, PLR0912 - one branch per compile kind
             applied = True
         if "sns_subscription" in compiles:
             _compile_sns_subscription(component, target, rendered)
+            applied = True
+        if "dynamodb_stream" in compiles:
+            config["stream_enabled"] = True
+            config["stream_view_type"] = "NEW_AND_OLD_IMAGES"
+            _compile_dynamodb_stream(component, target, components, actions, rendered)
             applied = True
         if "iam_statement" in compiles:
             role = _role_of(component, components)
@@ -730,6 +749,20 @@ def _compile_http_api(source: _Component, target: _Component, rendered: _Rendere
     )
 
 
+def _ensure_dynamodb_attributes(config: dict[str, Any]) -> None:
+    """The provider needs an ``attribute`` block for the partition/sort keys."""
+    if config.get("attribute"):
+        return
+    hash_key = config.get("hash_key")
+    if not isinstance(hash_key, str) or not hash_key:
+        return
+    attributes: list[dict[str, str]] = [{"name": hash_key, "type": "S"}]
+    range_key = config.get("range_key")
+    if isinstance(range_key, str) and range_key and range_key != hash_key:
+        attributes.append({"name": range_key, "type": "S"})
+    config["attribute"] = attributes
+
+
 def _compile_sns_subscription(source: _Component, target: _Component, rendered: _Rendered) -> None:
     """Topic → SQS/Lambda subscription, plus the queue policy or Lambda permission."""
     base = f"{_slug(source.handle)}-{_slug(target.handle)}"
@@ -793,6 +826,41 @@ def _sns_queue_policy(topic: _Component, queue: _Component) -> str:
         '  Version = "2012-10-17"\n'
         "})"
     )
+
+
+def _compile_dynamodb_stream(
+    source: _Component,
+    target: _Component,
+    components: Mapping[UUID, _Component],
+    actions: Sequence[str],
+    rendered: _Rendered,
+) -> None:
+    """DynamoDB stream → Lambda: enable the stream and emit the event source mapping."""
+    name = f"{_slug(source.handle)}-{_slug(target.handle)}"
+    if any(extra.name == name for extra in rendered.extras):
+        return
+    rendered.extras.append(
+        _Extra(
+            "aws_lambda_event_source_mapping",
+            name,
+            Body()
+            .attribute("event_source_arn", Raw(f"{source.address}.stream_arn"))
+            .attribute("function_name", Raw(f"{target.address}.arn"))
+            .attribute("starting_position", "LATEST")
+            .attribute("batch_size", 10)
+            .attribute("enabled", True),
+            comment=f"octopoda: {source.handle} stream triggers {target.handle}",
+        )
+    )
+    role = _role_of(target, components)
+    if role is None:
+        rendered.warn(
+            UNCOMPILED,
+            f"{source.handle} → {target.address}: the Lambda has no IAM role for the stream policy",
+            address=source.address,
+        )
+        return
+    rendered.iam.setdefault(role.id, set()).update(actions or _DYNAMODB_STREAM_ACTIONS)
 
 
 def _compile_event_source_mapping(
