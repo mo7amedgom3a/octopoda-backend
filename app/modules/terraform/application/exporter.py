@@ -44,6 +44,10 @@ _COMPANION_ATTRIBUTE: dict[str, tuple[str, str]] = {
     "aws_iam_role": ("role", "arn"),
     "aws_db_subnet_group": ("db_subnet_group_name", "name"),
     "aws_db_parameter_group": ("parameter_group_name", "name"),
+}
+
+#: Owners whose IAM role companion is not called ``role``.
+_COMPANION_ATTRIBUTE_BY_OWNER: dict[str, tuple[str, str]] = {
     "aws_ecs_task_definition": ("execution_role_arn", "arn"),
     "aws_bedrockagent_agent": ("agent_resource_role_arn", "arn"),
     "aws_bedrockagent_knowledge_base": ("role_arn", "arn"),
@@ -462,7 +466,10 @@ def _apply_companions(
     for candidate in components.values():
         if candidate.owned_by_id != component.id or candidate.id == component.id:
             continue
-        mapping = _COMPANION_ATTRIBUTE.get(candidate.kind)
+        mapping = None
+        if candidate.kind == "aws_iam_role":
+            mapping = _COMPANION_ATTRIBUTE_BY_OWNER.get(component.kind)
+        mapping = mapping or _COMPANION_ATTRIBUTE.get(candidate.kind)
         if mapping is not None:
             attribute, target = mapping
             if not properties or attribute in properties:

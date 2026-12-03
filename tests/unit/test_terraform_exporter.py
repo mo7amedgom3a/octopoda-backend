@@ -915,6 +915,107 @@ async def test_fargate_service_gets_network_and_load_balancer(
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
 
 
+async def test_bedrock_and_vector_resources_render(catalog_rules: dict[str, KindRule], tmp_path) -> None:
+    guardrail_id = uuid.uuid5(NAMESPACE, "guardrail")
+    bucket_id = uuid.uuid5(NAMESPACE, "vector-bucket")
+    index_id = uuid.uuid5(NAMESPACE, "vector-index")
+    agent_id = uuid.uuid5(NAMESPACE, "agent")
+    role_id = uuid.uuid5(NAMESPACE, "agent-role")
+
+    def component(subject, handle, kind, overrides, *, parent=None, owner=None):
+        return RevisionDocument(
+            uuid.uuid4(),
+            subject,
+            "component",
+            {
+                "handle": handle,
+                "name": handle,
+                "kind": kind,
+                "canonicalKind": None,
+                "parentId": str(parent) if parent else None,
+                "ownedById": str(owner) if owner else None,
+                "overrides": overrides,
+                "tags": {},
+                "ownership": None,
+                "sourceRefs": [],
+                "extensions": {},
+                "lifecycle": "active",
+            },
+        )
+
+    components = [
+        component(
+            guardrail_id,
+            "orders-guardrail",
+            "aws_bedrock_guardrail",
+            {
+                "name": "orders-guardrail",
+                "blocked_input_messaging": "blocked",
+                "blocked_outputs_messaging": "blocked",
+            },
+        ),
+        component(
+            bucket_id,
+            "vectors",
+            "aws_s3vectors_vector_bucket",
+            {"vector_bucket_name": "octopoda-vectors"},
+        ),
+        component(
+            index_id,
+            "vectors-index",
+            "aws_s3vectors_index",
+            {
+                "index_name": "octopoda-index",
+                "data_type": "float32",
+                "dimension": 1024,
+                "distance_metric": "cosine",
+            },
+            parent=bucket_id,
+        ),
+        component(
+            agent_id,
+            "orders-agent",
+            "aws_bedrockagent_agent",
+            {
+                "agent_name": "orders-agent",
+                "foundation_model": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+            },
+        ),
+        component(
+            role_id,
+            "orders-agent-role",
+            "aws_iam_role",
+            {"assume_role_policy": "{}"},
+            owner=agent_id,
+        ),
+    ]
+    snapshot = VersionSnapshot(
+        version_id=VERSION,
+        architecture_id=ARCH,
+        seq=1,
+        label="v1",
+        graph_revision=1,
+        graph_hash="hash",
+        status="ready",
+        parent_version_id=None,
+        components=components,
+        connections=[],
+    )
+    exporter = TerraformExporter(FakeSnapshots(snapshot), FakeKinds(catalog_rules))
+
+    module = await exporter.render(ORG, ARCH, VERSION)
+
+    assert module is not None
+    text = "\n".join(module.files.values())
+    assert 'resource "aws_bedrock_guardrail"' in text
+    assert 'resource "aws_s3vectors_index"' in text
+    assert "aws_s3vectors_vector_bucket.vectors.vector_bucket_name" in text
+    assert "aws_bedrockagent_agent" in text
+    assert "agent_resource_role_arn" in text
+    result = await validate_module(module.files, workdir=tmp_path / "bedrock")
+    assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
 async def test_resources_are_real_terraform_resource_blocks(
     catalog_rules: dict[str, KindRule],
 ) -> None:
