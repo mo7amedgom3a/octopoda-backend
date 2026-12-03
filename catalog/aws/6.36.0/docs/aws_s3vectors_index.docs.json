@@ -1,0 +1,9 @@
+{
+  "typeKey": "aws_s3vectors_index",
+  "sourceVersion": "6.36.0",
+  "defaults": {},
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

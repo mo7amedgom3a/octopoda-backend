@@ -1,0 +1,42 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrockagent_knowledge_base
+  provider: aws
+  service: bedrock
+  canonicalKind: ai_knowledge_base
+  displayName: Bedrock knowledge base
+  description: Retrieval corpus backed by a vector store and a data source.
+  icon: aws/service/artificial-intelligence/amazon-bedrock
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents: []
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - name
+  - description
+  fields:
+    name:
+      label: Name
+    description:
+      label: Description
+schema:
+  require:
+  - name
+  - role_arn
+companions:
+- kind: aws_iam_role
+  handle: '{{handle}}_role'
+  required: true
+  hidden: true
+connections: {}
+terraform:
+  resource: aws_bedrockagent_knowledge_base
+  importFrom:
+  - aws_bedrockagent_knowledge_base
+replaceOn: []

@@ -38,6 +38,48 @@ kinds:
     role: helper
   - typeKey: aws_secretsmanager_secret
     role: primary
+  - typeKey: aws_s3vectors_vector_bucket
+    role: primary
+  - typeKey: aws_s3vectors_index
+    role: attachment
+  - typeKey: aws_bedrock_guardrail
+    role: primary
+  - typeKey: aws_bedrock_guardrail_version
+    role: helper
+  - typeKey: aws_bedrockagent_agent
+    role: primary
+  - typeKey: aws_bedrockagent_agent_alias
+    role: helper
+  - typeKey: aws_bedrockagent_knowledge_base
+    role: primary
+  - typeKey: aws_bedrockagent_data_source
+    role: attachment
+  - typeKey: aws_bedrock_inference_profile
+    role: primary
+  - typeKey: aws_bedrockagentcore_agent_runtime
+    role: primary
+  - typeKey: aws_bedrockagentcore_agent_runtime_endpoint
+    role: helper
+  - typeKey: aws_bedrockagentcore_gateway
+    role: primary
+  - typeKey: aws_bedrockagentcore_gateway_target
+    role: attachment
+  - typeKey: aws_bedrockagentcore_memory
+    role: primary
+  - typeKey: aws_bedrockagentcore_memory_strategy
+    role: attachment
+  - typeKey: aws_bedrockagentcore_browser
+    role: primary
+  - typeKey: aws_bedrockagentcore_code_interpreter
+    role: primary
+  - typeKey: aws_bedrockagentcore_workload_identity
+    role: helper
+  - typeKey: aws_bedrockagentcore_oauth2_credential_provider
+    role: helper
+  - typeKey: aws_bedrockagentcore_api_key_credential_provider
+    role: helper
+  - typeKey: aws_bedrockagentcore_token_vault_cmk
+    role: helper
   - typeKey: aws_apigatewayv2_api
     role: primary
   - typeKey: aws_cloudfront_distribution

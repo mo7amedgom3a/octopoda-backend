@@ -1,0 +1,29 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrockagentcore_token_vault_cmk
+  provider: aws
+  service: bedrock-agentcore
+  canonicalKind: ai_agent_identity
+  displayName: AgentCore token vault CMK
+  description: Customer-managed KMS key configuration for the token vault.
+  icon: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents: []
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder: []
+  fields: {}
+schema: {}
+companions: []
+connections: {}
+terraform:
+  resource: aws_bedrockagentcore_token_vault_cmk
+  importFrom:
+  - aws_bedrockagentcore_token_vault_cmk
+replaceOn: []

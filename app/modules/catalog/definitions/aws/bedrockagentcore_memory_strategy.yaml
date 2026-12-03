@@ -1,0 +1,50 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrockagentcore_memory_strategy
+  provider: aws
+  service: bedrock-agentcore
+  canonicalKind: ai_agent_memory
+  displayName: AgentCore memory strategy
+  description: Extraction or consolidation strategy for an agent memory.
+  icon: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents:
+  - kind: aws_bedrockagentcore_memory
+    via: memory_id
+    required: true
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - name
+  - type
+  - namespaces
+  fields:
+    name:
+      label: Name
+    type:
+      label: Type
+    namespaces:
+      label: Namespaces
+schema:
+  defaults:
+    type: SEMANTIC
+    namespaces:
+    - default
+  require:
+  - name
+  - memory_id
+  - type
+  - namespaces
+companions: []
+connections: {}
+terraform:
+  resource: aws_bedrockagentcore_memory_strategy
+  importFrom:
+  - aws_bedrockagentcore_memory_strategy
+replaceOn: []

@@ -1,0 +1,46 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrockagent_agent
+  provider: aws
+  service: bedrock
+  canonicalKind: ai_agent
+  displayName: Bedrock agent
+  description: Managed Bedrock agent with a foundation model and execution role.
+  icon: aws/service/artificial-intelligence/amazon-bedrock
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents: []
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - agent_name
+  - foundation_model
+  - instruction
+  fields:
+    agent_name:
+      label: Agent Name
+    foundation_model:
+      label: Foundation Model
+    instruction:
+      label: Instruction
+schema:
+  require:
+  - agent_name
+  - agent_resource_role_arn
+  - foundation_model
+companions:
+- kind: aws_iam_role
+  handle: '{{handle}}_role'
+  required: true
+  hidden: true
+connections: {}
+terraform:
+  resource: aws_bedrockagent_agent
+  importFrom:
+  - aws_bedrockagent_agent
+replaceOn: []

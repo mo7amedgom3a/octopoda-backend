@@ -1,0 +1,9 @@
+{
+  "typeKey": "aws_bedrockagent_data_source",
+  "sourceVersion": "6.36.0",
+  "defaults": {},
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

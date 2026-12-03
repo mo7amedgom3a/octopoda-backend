@@ -1,0 +1,42 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrock_guardrail
+  provider: aws
+  service: bedrock
+  canonicalKind: ai_guardrail
+  displayName: Bedrock guardrail
+  description: Content and topic policy applied to model or agent calls.
+  icon: aws/service/artificial-intelligence/amazon-bedrock
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents: []
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - name
+  - blocked_input_messaging
+  - blocked_outputs_messaging
+  fields:
+    name:
+      label: Name
+    blocked_input_messaging:
+      label: Blocked Input Messaging
+    blocked_outputs_messaging:
+      label: Blocked Outputs Messaging
+schema:
+  require:
+  - name
+  - blocked_input_messaging
+  - blocked_outputs_messaging
+companions: []
+connections: {}
+terraform:
+  resource: aws_bedrock_guardrail
+  importFrom:
+  - aws_bedrock_guardrail
+replaceOn: []

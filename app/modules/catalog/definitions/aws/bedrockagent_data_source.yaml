@@ -1,0 +1,41 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrockagent_data_source
+  provider: aws
+  service: bedrock
+  canonicalKind: ai_knowledge_base
+  displayName: Knowledge base data source
+  description: S3 data source ingested into a knowledge base.
+  icon: aws/service/artificial-intelligence/amazon-bedrock
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents:
+  - kind: aws_bedrockagent_knowledge_base
+    via: knowledge_base_id
+    required: true
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - name
+  - data_source_configuration
+  fields:
+    name:
+      label: Name
+    data_source_configuration:
+      label: Data Source Configuration
+schema:
+  require:
+  - name
+  - knowledge_base_id
+companions: []
+connections: {}
+terraform:
+  resource: aws_bedrockagent_data_source
+  importFrom:
+  - aws_bedrockagent_data_source
+replaceOn: []

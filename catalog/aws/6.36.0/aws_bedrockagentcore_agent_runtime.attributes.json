@@ -1,0 +1,429 @@
+{
+  "typeKey": "aws_bedrockagentcore_agent_runtime",
+  "provider": "aws",
+  "role": "primary",
+  "terraformSource": "hashicorp/aws",
+  "sourceVersion": "6.36.0",
+  "providerSchemaVersion": 0,
+  "description": null,
+  "attributes": {
+    "agent_runtime_arn": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "agent_runtime_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "agent_runtime_name": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "agent_runtime_version": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "description": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "environment_variables": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "lifecycle_configuration": {
+      "tfType": [
+        "list",
+        [
+          "object",
+          {
+            "idle_runtime_session_timeout": "number",
+            "max_lifetime": "number"
+          }
+        ]
+      ],
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "region": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": "Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider…"
+    },
+    "role_arn": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags_all": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "workload_identity_details": {
+      "tfType": [
+        "list",
+        [
+          "object",
+          {
+            "workload_identity_arn": "string"
+          }
+        ]
+      ],
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    }
+  },
+  "blocks": {
+    "agent_runtime_artifact": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {},
+      "blocks": {
+        "code_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "entry_point": {
+              "tfType": [
+                "list",
+                "string"
+              ],
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "runtime": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "code": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {},
+              "blocks": {
+                "s3": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "bucket": {
+                      "tfType": "string",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    },
+                    "prefix": {
+                      "tfType": "string",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    },
+                    "version_id": {
+                      "tfType": "string",
+                      "required": false,
+                      "optional": true,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {}
+                }
+              }
+            }
+          }
+        },
+        "container_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "container_uri": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        }
+      }
+    },
+    "authorizer_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {},
+      "blocks": {
+        "custom_jwt_authorizer": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "allowed_audience": {
+              "tfType": [
+                "set",
+                "string"
+              ],
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "allowed_clients": {
+              "tfType": [
+                "set",
+                "string"
+              ],
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "allowed_scopes": {
+              "tfType": [
+                "set",
+                "string"
+              ],
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "discovery_url": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        }
+      }
+    },
+    "network_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "network_mode": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {
+        "network_mode_config": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "security_groups": {
+              "tfType": [
+                "set",
+                "string"
+              ],
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "subnets": {
+              "tfType": [
+                "set",
+                "string"
+              ],
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        }
+      }
+    },
+    "protocol_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "server_protocol": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "request_header_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "request_header_allowlist": {
+          "tfType": [
+            "set",
+            "string"
+          ],
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "timeouts": {
+      "nesting": "single",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "create": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": "A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as \"30s\" or \"2h45m\". Valid time units are \"s\" (seconds), \"m\" (minutes), \"h\" (hours)."
+        },
+        "delete": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": "A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as \"30s\" or \"2h45m\". Valid time units are \"s\" (seconds), \"m\" (minutes), \"h\" (hours). Setting a timeout for a…"
+        },
+        "update": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": "A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as \"30s\" or \"2h45m\". Valid time units are \"s\" (seconds), \"m\" (minutes), \"h\" (hours)."
+        }
+      },
+      "blocks": {}
+    }
+  },
+  "sourceSha256": "725fae42b25cddd4624e47674c539d918519060dca7990f5b75c60a612999952"
+}

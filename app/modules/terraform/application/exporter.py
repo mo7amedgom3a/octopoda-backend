@@ -45,6 +45,10 @@ _COMPANION_ATTRIBUTE: dict[str, tuple[str, str]] = {
     "aws_db_subnet_group": ("db_subnet_group_name", "name"),
     "aws_db_parameter_group": ("parameter_group_name", "name"),
     "aws_ecs_task_definition": ("execution_role_arn", "arn"),
+    "aws_bedrockagent_agent": ("agent_resource_role_arn", "arn"),
+    "aws_bedrockagent_knowledge_base": ("role_arn", "arn"),
+    "aws_bedrockagentcore_agent_runtime": ("role_arn", "arn"),
+    "aws_bedrockagentcore_gateway": ("role_arn", "arn"),
 }
 
 #: Owner kind → where its security groups live.
@@ -718,6 +722,8 @@ def _parent_reference(via: str, parent_address: str) -> Raw:
 
 
 def _reference_attribute(leaf: str, address: str) -> str:
+    if address.startswith("aws_s3vectors_vector_bucket.") and leaf == "vector_bucket_name":
+        return f"{address}.vector_bucket_name"
     if leaf.endswith("_arn"):
         return f"{address}.arn"
     if leaf.endswith("_name"):

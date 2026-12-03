@@ -1,0 +1,41 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrockagentcore_gateway_target
+  provider: aws
+  service: bedrock-agentcore
+  canonicalKind: ai_agent_gateway
+  displayName: AgentCore gateway target
+  description: Lambda, OpenAPI or MCP target attached to an AgentCore gateway.
+  icon: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents:
+  - kind: aws_bedrockagentcore_gateway
+    via: gateway_identifier
+    required: true
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - name
+  - target_configuration
+  fields:
+    name:
+      label: Name
+    target_configuration:
+      label: Target Configuration
+schema:
+  require:
+  - name
+  - gateway_identifier
+companions: []
+connections: {}
+terraform:
+  resource: aws_bedrockagentcore_gateway_target
+  importFrom:
+  - aws_bedrockagentcore_gateway_target
+replaceOn: []

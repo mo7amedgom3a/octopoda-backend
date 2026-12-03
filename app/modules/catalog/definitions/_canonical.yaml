@@ -15,6 +15,7 @@ canonicalCategories:
   - {id: integration, name: Integration, sortOrder: 50}
   - {id: security, name: Security, sortOrder: 60}
   - {id: observability, name: Observability, sortOrder: 70}
+  - {id: ai, name: Artificial Intelligence, sortOrder: 80}
 
 canonicalKinds:
   - id: virtual_network
@@ -179,6 +180,56 @@ canonicalKinds:
     name: Secret
     description: Secret whose value is supplied outside the graph.
     iconKey: aws/service/security-identity/aws-secrets-manager
+  - id: vector_store
+    category: ai
+    name: Vector store
+    description: Embedding store used by a knowledge base.
+    iconKey: aws/resource/amazon-simple-storage-service/s3-vectors
+  - id: ai_guardrail
+    category: ai
+    name: AI guardrail
+    description: Content and topic policy applied to a model or agent.
+    iconKey: aws/service/artificial-intelligence/amazon-bedrock
+  - id: ai_agent
+    category: ai
+    name: AI agent
+    description: Managed agent or agent runtime.
+    iconKey: aws/service/artificial-intelligence/amazon-bedrock
+  - id: ai_agent_endpoint
+    category: ai
+    name: AI agent endpoint
+    description: Callable alias or endpoint for an agent.
+    iconKey: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  - id: ai_knowledge_base
+    category: ai
+    name: AI knowledge base
+    description: Retrieval corpus and its data source.
+    iconKey: aws/service/artificial-intelligence/amazon-bedrock
+  - id: ai_model_route
+    category: ai
+    name: AI model route
+    description: Inference profile that routes model calls across regions.
+    iconKey: aws/service/artificial-intelligence/amazon-bedrock
+  - id: ai_agent_gateway
+    category: ai
+    name: AI agent gateway
+    description: Managed gateway that exposes agent tools to MCP clients.
+    iconKey: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  - id: ai_agent_memory
+    category: ai
+    name: AI agent memory
+    description: Persistent memory store for agent sessions.
+    iconKey: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  - id: ai_agent_tool
+    category: ai
+    name: AI agent tool
+    description: Managed tool such as a browser or code interpreter.
+    iconKey: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  - id: ai_agent_identity
+    category: ai
+    name: AI agent identity
+    description: Workload identity and outbound credential provider.
+    iconKey: aws/service/artificial-intelligence/amazon-bedrock-agentcore
   - id: database_subnet_group
     category: database
     name: Database subnet group

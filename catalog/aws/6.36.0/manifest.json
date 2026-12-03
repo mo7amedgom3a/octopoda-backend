@@ -17,6 +17,120 @@
       "file": "aws_apigatewayv2_api.attributes.json",
       "sha256": "0dcaedbb21eba0090e1ae9bade17eb823a32247641e59c4e50727ca7c090fe48"
     },
+    "aws_bedrock_guardrail": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrock_guardrail.attributes.json",
+      "sha256": "873a599cf3d2619a98e6ad2b75bd2973c533361c9a7491c4c463d694bf7dd140"
+    },
+    "aws_bedrock_guardrail_version": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrock_guardrail_version.attributes.json",
+      "sha256": "a0d0e6dcdf534e6c9c70544e6e8bf304a1a7d423cd490dbd5802ed5b20219839"
+    },
+    "aws_bedrock_inference_profile": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrock_inference_profile.attributes.json",
+      "sha256": "f0f15f2f79613c50c49d2abbb4766b536898255c6a43b16a2d8935b9c9865e73"
+    },
+    "aws_bedrockagent_agent": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagent_agent.attributes.json",
+      "sha256": "db50e99c7820d0467fcd1ecbae2f4de898feeeef27a8890d1325159555683477"
+    },
+    "aws_bedrockagent_agent_alias": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagent_agent_alias.attributes.json",
+      "sha256": "e8ad269f313dd82499b600d725cf4e0842b16bc02c832bcf22a0394c036214ba"
+    },
+    "aws_bedrockagent_data_source": {
+      "role": "attachment",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagent_data_source.attributes.json",
+      "sha256": "63157731a305c1cc0a165d9c62b54701f2cc2d923f8f1721d942d2337252576b"
+    },
+    "aws_bedrockagent_knowledge_base": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagent_knowledge_base.attributes.json",
+      "sha256": "debd17a836abd5fe073f785aee196450d3211327354f909feb758f1c97136abf"
+    },
+    "aws_bedrockagentcore_agent_runtime": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_agent_runtime.attributes.json",
+      "sha256": "21d7d06c14db8edb20017d1d0d163be88162cc13feb1aae19013c6fdfd7e3ae1"
+    },
+    "aws_bedrockagentcore_agent_runtime_endpoint": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_agent_runtime_endpoint.attributes.json",
+      "sha256": "240cc48889401aa5097a367b906b6cfe7efdfc1e19dc75fe7b718f1252e4a72b"
+    },
+    "aws_bedrockagentcore_api_key_credential_provider": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_api_key_credential_provider.attributes.json",
+      "sha256": "d384ed7e77599c22d0ca7ae3f5253b79f732494f174ba0af1b59f4faa324857b"
+    },
+    "aws_bedrockagentcore_browser": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_browser.attributes.json",
+      "sha256": "cfd3021929a77e720c92ed2695680fcb6e973ed7a057e8b33eda8d753ad2aec0"
+    },
+    "aws_bedrockagentcore_code_interpreter": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_code_interpreter.attributes.json",
+      "sha256": "5fcb34d443d5ce04f506f469199ce17a655b25963115599bb98fe8261788c503"
+    },
+    "aws_bedrockagentcore_gateway": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_gateway.attributes.json",
+      "sha256": "1d1befd73b9ea76b850ecdf3c86c380274fe813f294f0e7e581f3950f127b04b"
+    },
+    "aws_bedrockagentcore_gateway_target": {
+      "role": "attachment",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_gateway_target.attributes.json",
+      "sha256": "969491b3fcc29a03d581720cac31dd59242285ff5e54b6524bcaf09148acabca"
+    },
+    "aws_bedrockagentcore_memory": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_memory.attributes.json",
+      "sha256": "16bf7f0abfca300bd658f8ae2dca4c7efa2a04e1ab8268e01bb4cc75299f4fe1"
+    },
+    "aws_bedrockagentcore_memory_strategy": {
+      "role": "attachment",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_memory_strategy.attributes.json",
+      "sha256": "aea0ebf9809798b428c95b51f90de5f7ca07ca918ee6e2bc83a85f94ec6853a7"
+    },
+    "aws_bedrockagentcore_oauth2_credential_provider": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_oauth2_credential_provider.attributes.json",
+      "sha256": "240bd49dcdf2ffcd1a3f3b75cf668c4b634310e481cb24b6c2809299cc80ca30"
+    },
+    "aws_bedrockagentcore_token_vault_cmk": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_token_vault_cmk.attributes.json",
+      "sha256": "0281d8067d3bf6b3bc9d0afb6174d05b6982cda4f0b3707248620a820e1777cb"
+    },
+    "aws_bedrockagentcore_workload_identity": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_bedrockagentcore_workload_identity.attributes.json",
+      "sha256": "dc072b7056cffae18ead704e1cd40039c1a69e9acf8398a0406c70de5a9d36d4"
+    },
     "aws_cloudfront_distribution": {
       "role": "primary",
       "providerSchemaVersion": 1,
@@ -184,6 +298,18 @@
       "providerSchemaVersion": 0,
       "file": "aws_s3_bucket.attributes.json",
       "sha256": "262cc0e6455b56765f765d8fa4648440dec3da75de622b3399b7dadd35de8a40"
+    },
+    "aws_s3vectors_index": {
+      "role": "attachment",
+      "providerSchemaVersion": 0,
+      "file": "aws_s3vectors_index.attributes.json",
+      "sha256": "c370ae7b1c9ece4d1e25e4e3824fa1f139074c355406c5b15f88f01c5b0dc89b"
+    },
+    "aws_s3vectors_vector_bucket": {
+      "role": "primary",
+      "providerSchemaVersion": 0,
+      "file": "aws_s3vectors_vector_bucket.attributes.json",
+      "sha256": "b6dfa063e654948fdf48fdd8a80f3d4961812ff32321dd2d806cca23d325d23a"
     },
     "aws_secretsmanager_secret": {
       "role": "primary",

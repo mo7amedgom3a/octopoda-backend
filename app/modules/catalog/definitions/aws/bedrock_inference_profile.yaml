@@ -1,0 +1,37 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrock_inference_profile
+  provider: aws
+  service: bedrock
+  canonicalKind: ai_model_route
+  displayName: Bedrock inference profile
+  description: Cross-region routing profile for model inference.
+  icon: aws/service/artificial-intelligence/amazon-bedrock
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents: []
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - name
+  - model_source
+  fields:
+    name:
+      label: Name
+    model_source:
+      label: Model Source
+schema:
+  require:
+  - name
+companions: []
+connections: {}
+terraform:
+  resource: aws_bedrock_inference_profile
+  importFrom:
+  - aws_bedrock_inference_profile
+replaceOn: []

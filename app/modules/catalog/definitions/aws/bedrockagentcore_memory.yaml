@@ -1,0 +1,40 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrockagentcore_memory
+  provider: aws
+  service: bedrock-agentcore
+  canonicalKind: ai_agent_memory
+  displayName: AgentCore memory
+  description: Persistent memory store for agent sessions.
+  icon: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents: []
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - name
+  - event_expiry_duration
+  fields:
+    name:
+      label: Name
+    event_expiry_duration:
+      label: Event Expiry Duration
+schema:
+  defaults:
+    event_expiry_duration: 30
+  require:
+  - name
+  - event_expiry_duration
+companions: []
+connections: {}
+terraform:
+  resource: aws_bedrockagentcore_memory
+  importFrom:
+  - aws_bedrockagentcore_memory
+replaceOn: []

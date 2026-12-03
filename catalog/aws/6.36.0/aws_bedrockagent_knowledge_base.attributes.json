@@ -1,0 +1,1174 @@
+{
+  "typeKey": "aws_bedrockagent_knowledge_base",
+  "provider": "aws",
+  "role": "primary",
+  "terraformSource": "hashicorp/aws",
+  "sourceVersion": "6.36.0",
+  "providerSchemaVersion": 0,
+  "description": null,
+  "attributes": {
+    "arn": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "created_at": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "description": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "failure_reasons": {
+      "tfType": [
+        "list",
+        "string"
+      ],
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "id": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "name": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "region": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": "Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider…"
+    },
+    "role_arn": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "tags_all": {
+      "tfType": [
+        "map",
+        "string"
+      ],
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "updated_at": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    }
+  },
+  "blocks": {
+    "knowledge_base_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "type": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {
+        "kendra_knowledge_base_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "kendra_index_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        },
+        "sql_knowledge_base_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "type": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "redshift_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {},
+              "blocks": {
+                "query_engine_configuration": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "type": {
+                      "tfType": "string",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {
+                    "provisioned_configuration": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {
+                        "cluster_identifier": {
+                          "tfType": "string",
+                          "required": true,
+                          "optional": false,
+                          "computed": false,
+                          "sensitive": false,
+                          "deprecated": false,
+                          "description": null
+                        }
+                      },
+                      "blocks": {
+                        "auth_configuration": {
+                          "nesting": "list",
+                          "minItems": 0,
+                          "maxItems": null,
+                          "attributes": {
+                            "database_user": {
+                              "tfType": "string",
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "type": {
+                              "tfType": "string",
+                              "required": true,
+                              "optional": false,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "username_password_secret_arn": {
+                              "tfType": "string",
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            }
+                          },
+                          "blocks": {}
+                        }
+                      }
+                    },
+                    "serverless_configuration": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {
+                        "workgroup_arn": {
+                          "tfType": "string",
+                          "required": true,
+                          "optional": false,
+                          "computed": false,
+                          "sensitive": false,
+                          "deprecated": false,
+                          "description": null
+                        }
+                      },
+                      "blocks": {
+                        "auth_configuration": {
+                          "nesting": "list",
+                          "minItems": 0,
+                          "maxItems": null,
+                          "attributes": {
+                            "type": {
+                              "tfType": "string",
+                              "required": true,
+                              "optional": false,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "username_password_secret_arn": {
+                              "tfType": "string",
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            }
+                          },
+                          "blocks": {}
+                        }
+                      }
+                    }
+                  }
+                },
+                "query_generation_configuration": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "execution_timeout_seconds": {
+                      "tfType": "number",
+                      "required": false,
+                      "optional": true,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {
+                    "generation_context": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {},
+                      "blocks": {
+                        "curated_query": {
+                          "nesting": "list",
+                          "minItems": 0,
+                          "maxItems": null,
+                          "attributes": {
+                            "natural_language": {
+                              "tfType": "string",
+                              "required": true,
+                              "optional": false,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "sql": {
+                              "tfType": "string",
+                              "required": true,
+                              "optional": false,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            }
+                          },
+                          "blocks": {}
+                        },
+                        "table": {
+                          "nesting": "list",
+                          "minItems": 0,
+                          "maxItems": null,
+                          "attributes": {
+                            "description": {
+                              "tfType": "string",
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "inclusion": {
+                              "tfType": "string",
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "name": {
+                              "tfType": "string",
+                              "required": true,
+                              "optional": false,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            }
+                          },
+                          "blocks": {
+                            "column": {
+                              "nesting": "list",
+                              "minItems": 0,
+                              "maxItems": null,
+                              "attributes": {
+                                "description": {
+                                  "tfType": "string",
+                                  "required": false,
+                                  "optional": true,
+                                  "computed": false,
+                                  "sensitive": false,
+                                  "deprecated": false,
+                                  "description": null
+                                },
+                                "inclusion": {
+                                  "tfType": "string",
+                                  "required": false,
+                                  "optional": true,
+                                  "computed": false,
+                                  "sensitive": false,
+                                  "deprecated": false,
+                                  "description": null
+                                },
+                                "name": {
+                                  "tfType": "string",
+                                  "required": false,
+                                  "optional": true,
+                                  "computed": false,
+                                  "sensitive": false,
+                                  "deprecated": false,
+                                  "description": null
+                                }
+                              },
+                              "blocks": {}
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "storage_configuration": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "type": {
+                      "tfType": "string",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {
+                    "aws_data_catalog_configuration": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {
+                        "table_names": {
+                          "tfType": [
+                            "set",
+                            "string"
+                          ],
+                          "required": true,
+                          "optional": false,
+                          "computed": false,
+                          "sensitive": false,
+                          "deprecated": false,
+                          "description": null
+                        }
+                      },
+                      "blocks": {}
+                    },
+                    "redshift_configuration": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {
+                        "database_name": {
+                          "tfType": "string",
+                          "required": true,
+                          "optional": false,
+                          "computed": false,
+                          "sensitive": false,
+                          "deprecated": false,
+                          "description": null
+                        }
+                      },
+                      "blocks": {}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "vector_knowledge_base_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "embedding_model_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "embedding_model_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {},
+              "blocks": {
+                "bedrock_embedding_model_configuration": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "dimensions": {
+                      "tfType": "number",
+                      "required": false,
+                      "optional": true,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    },
+                    "embedding_data_type": {
+                      "tfType": "string",
+                      "required": false,
+                      "optional": true,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {}
+                }
+              }
+            },
+            "supplemental_data_storage_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {},
+              "blocks": {
+                "storage_location": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "type": {
+                      "tfType": "string",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {
+                    "s3_location": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {
+                        "uri": {
+                          "tfType": "string",
+                          "required": true,
+                          "optional": false,
+                          "computed": false,
+                          "sensitive": false,
+                          "deprecated": false,
+                          "description": null
+                        }
+                      },
+                      "blocks": {}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "storage_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "type": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {
+        "mongo_db_atlas_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "collection_name": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "credentials_secret_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "database_name": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "endpoint": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "endpoint_service_name": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "text_index_name": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "vector_index_name": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "field_mapping": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "metadata_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "text_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "vector_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "neptune_analytics_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "graph_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "field_mapping": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "metadata_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "text_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "opensearch_managed_cluster_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "domain_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "domain_endpoint": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "vector_index_name": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "field_mapping": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "metadata_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "text_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "vector_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "opensearch_serverless_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "collection_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "vector_index_name": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "field_mapping": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "metadata_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "text_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "vector_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "pinecone_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "connection_string": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "credentials_secret_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "namespace": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "field_mapping": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "metadata_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "text_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "rds_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "credentials_secret_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "database_name": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "resource_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "table_name": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "field_mapping": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "custom_metadata_field": {
+                  "tfType": "string",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "metadata_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "primary_key_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "text_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "vector_field": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "redis_enterprise_cloud_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "credentials_secret_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "endpoint": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "vector_index_name": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "field_mapping": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "metadata_field": {
+                  "tfType": "string",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "text_field": {
+                  "tfType": "string",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "vector_field": {
+                  "tfType": "string",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "s3_vectors_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "index_arn": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "index_name": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "vector_bucket_arn": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        }
+      }
+    },
+    "timeouts": {
+      "nesting": "single",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "create": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": "A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as \"30s\" or \"2h45m\". Valid time units are \"s\" (seconds), \"m\" (minutes), \"h\" (hours)."
+        },
+        "delete": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": "A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as \"30s\" or \"2h45m\". Valid time units are \"s\" (seconds), \"m\" (minutes), \"h\" (hours). Setting a timeout for a…"
+        },
+        "update": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": "A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as \"30s\" or \"2h45m\". Valid time units are \"s\" (seconds), \"m\" (minutes), \"h\" (hours)."
+        }
+      },
+      "blocks": {}
+    }
+  },
+  "sourceSha256": "725fae42b25cddd4624e47674c539d918519060dca7990f5b75c60a612999952"
+}

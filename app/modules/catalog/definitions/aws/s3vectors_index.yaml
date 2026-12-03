@@ -1,0 +1,53 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_s3vectors_index
+  provider: aws
+  service: s3vectors
+  canonicalKind: vector_store
+  displayName: S3 Vectors index
+  description: Vector index with a fixed dimension and distance metric.
+  icon: aws/resource/amazon-simple-storage-service/s3-vectors
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents:
+  - kind: aws_s3vectors_vector_bucket
+    via: vector_bucket_name
+    required: true
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - index_name
+  - data_type
+  - dimension
+  - distance_metric
+  fields:
+    index_name:
+      label: Index Name
+    data_type:
+      label: Data Type
+    dimension:
+      label: Dimension
+    distance_metric:
+      label: Distance Metric
+schema:
+  defaults:
+    data_type: float32
+    dimension: 1024
+    distance_metric: cosine
+  require:
+  - index_name
+  - data_type
+  - dimension
+  - distance_metric
+companions: []
+connections: {}
+terraform:
+  resource: aws_s3vectors_index
+  importFrom:
+  - aws_s3vectors_index
+replaceOn: []

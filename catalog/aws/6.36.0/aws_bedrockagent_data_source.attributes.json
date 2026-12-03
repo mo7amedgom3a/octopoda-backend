@@ -1,0 +1,964 @@
+{
+  "typeKey": "aws_bedrockagent_data_source",
+  "provider": "aws",
+  "role": "attachment",
+  "terraformSource": "hashicorp/aws",
+  "sourceVersion": "6.36.0",
+  "providerSchemaVersion": 0,
+  "description": null,
+  "attributes": {
+    "data_deletion_policy": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "data_source_id": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "description": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "id": {
+      "tfType": "string",
+      "required": false,
+      "optional": false,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "knowledge_base_id": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "name": {
+      "tfType": "string",
+      "required": true,
+      "optional": false,
+      "computed": false,
+      "sensitive": false,
+      "deprecated": false,
+      "description": null
+    },
+    "region": {
+      "tfType": "string",
+      "required": false,
+      "optional": true,
+      "computed": true,
+      "sensitive": false,
+      "deprecated": false,
+      "description": "Region where this resource will be [managed](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints). Defaults to the Region set in the [provider…"
+    }
+  },
+  "blocks": {
+    "data_source_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "type": {
+          "tfType": "string",
+          "required": true,
+          "optional": false,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {
+        "confluence_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {},
+          "blocks": {
+            "crawler_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {},
+              "blocks": {
+                "filter_configuration": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "type": {
+                      "tfType": "string",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {
+                    "pattern_object_filter": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {},
+                      "blocks": {
+                        "filters": {
+                          "nesting": "list",
+                          "minItems": 0,
+                          "maxItems": null,
+                          "attributes": {
+                            "exclusion_filters": {
+                              "tfType": [
+                                "set",
+                                "string"
+                              ],
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "inclusion_filters": {
+                              "tfType": [
+                                "set",
+                                "string"
+                              ],
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "object_type": {
+                              "tfType": "string",
+                              "required": true,
+                              "optional": false,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            }
+                          },
+                          "blocks": {}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "source_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "auth_type": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "credentials_secret_arn": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "host_type": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "host_url": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "s3_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "bucket_arn": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "bucket_owner_account_id": {
+              "tfType": "string",
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            },
+            "inclusion_prefixes": {
+              "tfType": [
+                "set",
+                "string"
+              ],
+              "required": false,
+              "optional": true,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {}
+        },
+        "salesforce_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {},
+          "blocks": {
+            "crawler_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {},
+              "blocks": {
+                "filter_configuration": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "type": {
+                      "tfType": "string",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {
+                    "pattern_object_filter": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {},
+                      "blocks": {
+                        "filters": {
+                          "nesting": "list",
+                          "minItems": 0,
+                          "maxItems": null,
+                          "attributes": {
+                            "exclusion_filters": {
+                              "tfType": [
+                                "set",
+                                "string"
+                              ],
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "inclusion_filters": {
+                              "tfType": [
+                                "set",
+                                "string"
+                              ],
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "object_type": {
+                              "tfType": "string",
+                              "required": true,
+                              "optional": false,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            }
+                          },
+                          "blocks": {}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "source_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "auth_type": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "credentials_secret_arn": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "host_url": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "share_point_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {},
+          "blocks": {
+            "crawler_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {},
+              "blocks": {
+                "filter_configuration": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "type": {
+                      "tfType": "string",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {
+                    "pattern_object_filter": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {},
+                      "blocks": {
+                        "filters": {
+                          "nesting": "list",
+                          "minItems": 0,
+                          "maxItems": null,
+                          "attributes": {
+                            "exclusion_filters": {
+                              "tfType": [
+                                "set",
+                                "string"
+                              ],
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "inclusion_filters": {
+                              "tfType": [
+                                "set",
+                                "string"
+                              ],
+                              "required": false,
+                              "optional": true,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            },
+                            "object_type": {
+                              "tfType": "string",
+                              "required": true,
+                              "optional": false,
+                              "computed": false,
+                              "sensitive": false,
+                              "deprecated": false,
+                              "description": null
+                            }
+                          },
+                          "blocks": {}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "source_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "auth_type": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "credentials_secret_arn": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "domain": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "host_type": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "site_urls": {
+                  "tfType": [
+                    "set",
+                    "string"
+                  ],
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "tenant_id": {
+                  "tfType": "string",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "web_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {},
+          "blocks": {
+            "crawler_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "exclusion_filters": {
+                  "tfType": [
+                    "set",
+                    "string"
+                  ],
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "inclusion_filters": {
+                  "tfType": [
+                    "set",
+                    "string"
+                  ],
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "scope": {
+                  "tfType": "string",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "user_agent": {
+                  "tfType": "string",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {
+                "crawler_limits": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "max_pages": {
+                      "tfType": "number",
+                      "required": false,
+                      "optional": true,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    },
+                    "rate_limit": {
+                      "tfType": "number",
+                      "required": false,
+                      "optional": true,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {}
+                }
+              }
+            },
+            "source_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {},
+              "blocks": {
+                "url_configuration": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {},
+                  "blocks": {
+                    "seed_urls": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {
+                        "url": {
+                          "tfType": "string",
+                          "required": false,
+                          "optional": true,
+                          "computed": false,
+                          "sensitive": false,
+                          "deprecated": false,
+                          "description": null
+                        }
+                      },
+                      "blocks": {}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "server_side_encryption_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "kms_key_arn": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": null
+        }
+      },
+      "blocks": {}
+    },
+    "timeouts": {
+      "nesting": "single",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {
+        "create": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": "A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as \"30s\" or \"2h45m\". Valid time units are \"s\" (seconds), \"m\" (minutes), \"h\" (hours)."
+        },
+        "delete": {
+          "tfType": "string",
+          "required": false,
+          "optional": true,
+          "computed": false,
+          "sensitive": false,
+          "deprecated": false,
+          "description": "A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as \"30s\" or \"2h45m\". Valid time units are \"s\" (seconds), \"m\" (minutes), \"h\" (hours). Setting a timeout for a…"
+        }
+      },
+      "blocks": {}
+    },
+    "vector_ingestion_configuration": {
+      "nesting": "list",
+      "minItems": 0,
+      "maxItems": null,
+      "attributes": {},
+      "blocks": {
+        "chunking_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "chunking_strategy": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "fixed_size_chunking_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "max_tokens": {
+                  "tfType": "number",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "overlap_percentage": {
+                  "tfType": "number",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            },
+            "hierarchical_chunking_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "overlap_tokens": {
+                  "tfType": "number",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {
+                "level_configuration": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "max_tokens": {
+                      "tfType": "number",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {}
+                }
+              }
+            },
+            "semantic_chunking_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "breakpoint_percentile_threshold": {
+                  "tfType": "number",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "buffer_size": {
+                  "tfType": "number",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "max_token": {
+                  "tfType": "number",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            }
+          }
+        },
+        "custom_transformation_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {},
+          "blocks": {
+            "intermediate_storage": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {},
+              "blocks": {
+                "s3_location": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "uri": {
+                      "tfType": "string",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {}
+                }
+              }
+            },
+            "transformation": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "step_to_apply": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {
+                "transformation_function": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {},
+                  "blocks": {
+                    "transformation_lambda_configuration": {
+                      "nesting": "list",
+                      "minItems": 0,
+                      "maxItems": null,
+                      "attributes": {
+                        "lambda_arn": {
+                          "tfType": "string",
+                          "required": true,
+                          "optional": false,
+                          "computed": false,
+                          "sensitive": false,
+                          "deprecated": false,
+                          "description": null
+                        }
+                      },
+                      "blocks": {}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parsing_configuration": {
+          "nesting": "list",
+          "minItems": 0,
+          "maxItems": null,
+          "attributes": {
+            "parsing_strategy": {
+              "tfType": "string",
+              "required": true,
+              "optional": false,
+              "computed": false,
+              "sensitive": false,
+              "deprecated": false,
+              "description": null
+            }
+          },
+          "blocks": {
+            "bedrock_data_automation_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "parsing_modality": {
+                  "tfType": "string",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {}
+            },
+            "bedrock_foundation_model_configuration": {
+              "nesting": "list",
+              "minItems": 0,
+              "maxItems": null,
+              "attributes": {
+                "model_arn": {
+                  "tfType": "string",
+                  "required": true,
+                  "optional": false,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                },
+                "parsing_modality": {
+                  "tfType": "string",
+                  "required": false,
+                  "optional": true,
+                  "computed": false,
+                  "sensitive": false,
+                  "deprecated": false,
+                  "description": null
+                }
+              },
+              "blocks": {
+                "parsing_prompt": {
+                  "nesting": "list",
+                  "minItems": 0,
+                  "maxItems": null,
+                  "attributes": {
+                    "parsing_prompt_string": {
+                      "tfType": "string",
+                      "required": true,
+                      "optional": false,
+                      "computed": false,
+                      "sensitive": false,
+                      "deprecated": false,
+                      "description": null
+                    }
+                  },
+                  "blocks": {}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "sourceSha256": "725fae42b25cddd4624e47674c539d918519060dca7990f5b75c60a612999952"
+}

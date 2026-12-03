@@ -1,0 +1,41 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrockagent_agent_alias
+  provider: aws
+  service: bedrock
+  canonicalKind: ai_agent_endpoint
+  displayName: Bedrock agent alias
+  description: Callable alias for a Bedrock agent version.
+  icon: aws/service/artificial-intelligence/amazon-bedrock
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents:
+  - kind: aws_bedrockagent_agent
+    via: agent_id
+    required: true
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - agent_alias_name
+  - agent_id
+  fields:
+    agent_alias_name:
+      label: Agent Alias Name
+    agent_id:
+      label: Agent Id
+schema:
+  require:
+  - agent_alias_name
+  - agent_id
+companions: []
+connections: {}
+terraform:
+  resource: aws_bedrockagent_agent_alias
+  importFrom:
+  - aws_bedrockagent_agent_alias
+replaceOn: []

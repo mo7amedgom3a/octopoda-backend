@@ -1,0 +1,41 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrockagentcore_agent_runtime_endpoint
+  provider: aws
+  service: bedrock-agentcore
+  canonicalKind: ai_agent_endpoint
+  displayName: AgentCore runtime endpoint
+  description: Callable endpoint for an AgentCore runtime.
+  icon: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents:
+  - kind: aws_bedrockagentcore_agent_runtime
+    via: agent_runtime_id
+    required: true
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - name
+  - agent_runtime_id
+  fields:
+    name:
+      label: Name
+    agent_runtime_id:
+      label: Agent Runtime Id
+schema:
+  require:
+  - name
+  - agent_runtime_id
+companions: []
+connections: {}
+terraform:
+  resource: aws_bedrockagentcore_agent_runtime_endpoint
+  importFrom:
+  - aws_bedrockagentcore_agent_runtime_endpoint
+replaceOn: []

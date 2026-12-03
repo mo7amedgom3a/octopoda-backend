@@ -1,0 +1,11 @@
+{
+  "typeKey": "aws_bedrock_guardrail_version",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "skip_destroy": false
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

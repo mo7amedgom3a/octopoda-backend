@@ -1,0 +1,11 @@
+{
+  "typeKey": "aws_bedrockagentcore_token_vault_cmk",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "token_vault_id": "default"
+  },
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

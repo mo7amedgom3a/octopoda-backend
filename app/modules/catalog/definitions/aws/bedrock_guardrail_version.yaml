@@ -1,0 +1,37 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrock_guardrail_version
+  provider: aws
+  service: bedrock
+  canonicalKind: ai_guardrail
+  displayName: Guardrail version
+  description: Immutable version of a guardrail.
+  icon: aws/service/artificial-intelligence/amazon-bedrock
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents:
+  - kind: aws_bedrock_guardrail
+    via: guardrail_arn
+    required: true
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - guardrail_arn
+  fields:
+    guardrail_arn:
+      label: Guardrail Arn
+schema:
+  require:
+  - guardrail_arn
+companions: []
+connections: {}
+terraform:
+  resource: aws_bedrock_guardrail_version
+  importFrom:
+  - aws_bedrock_guardrail_version
+replaceOn: []

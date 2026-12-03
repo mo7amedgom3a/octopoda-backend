@@ -1,0 +1,50 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+metadata:
+  name: aws_bedrockagentcore_gateway
+  provider: aws
+  service: bedrock-agentcore
+  canonicalKind: ai_agent_gateway
+  displayName: AgentCore gateway
+  description: Managed MCP gateway that exposes tools to agents.
+  icon: aws/service/artificial-intelligence/amazon-bedrock-agentcore
+  scopeLevel: region
+placement:
+  container: false
+  allowedParents: []
+ui:
+  shape: node
+  defaultSize:
+    width: 220
+    height: 76
+  fieldOrder:
+  - name
+  - protocol_type
+  - authorizer_type
+  fields:
+    name:
+      label: Name
+    protocol_type:
+      label: Protocol Type
+    authorizer_type:
+      label: Authorizer Type
+schema:
+  defaults:
+    protocol_type: MCP
+    authorizer_type: AWS_IAM
+  require:
+  - name
+  - protocol_type
+  - authorizer_type
+  - role_arn
+companions:
+- kind: aws_iam_role
+  handle: '{{handle}}_role'
+  required: true
+  hidden: true
+connections: {}
+terraform:
+  resource: aws_bedrockagentcore_gateway
+  importFrom:
+  - aws_bedrockagentcore_gateway
+replaceOn: []
