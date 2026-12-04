@@ -40,6 +40,7 @@ class SkillContext:
     sources: list[JsonDict] = field(default_factory=list)
     report: JsonDict = field(default_factory=dict)
     _graph: JsonDict | None = None
+    _repository: JsonDict | None = None
 
     async def call(self, name: str, **arguments: Any) -> JsonDict:
         return await self.tools.call(name, **arguments)
@@ -61,6 +62,31 @@ class SkillContext:
                 result if "error" not in result else {"revision": 0, "components": [], "connections": []}
             )
         return self._graph
+
+    async def inspect_repository(self, url: str) -> JsonDict:
+        """Inspect the requested public repo once and keep only a compact summary in the report."""
+        if self._repository is None:
+            self._repository = await self.call("inspect_github_repository", url=url)
+            if "error" in self._repository:
+                self.report["repositoryError"] = self._repository["error"]
+            else:
+                profile = self._repository.get("profile") or {}
+                summary = {
+                    "fullName": self._repository.get("fullName"),
+                    "url": self._repository.get("url"),
+                    "overview": profile.get("overview"),
+                    "technologies": profile.get("technologies", []),
+                    "frameworks": profile.get("frameworks", []),
+                    "databases": profile.get("databases", []),
+                    "assetDirectories": profile.get("assetDirectories", []),
+                    "filesAnalyzed": [item.get("path") for item in self._repository.get("files", [])],
+                    "warnings": self._repository.get("warnings", []),
+                }
+                self.report["repository"] = summary
+                source = {"title": str(summary["fullName"]), "url": str(summary["url"])}
+                if source not in self.sources:
+                    self.sources.append(source)
+        return self._repository
 
     async def components(self) -> list[JsonDict]:
         return list((await self.graph()).get("components", []))

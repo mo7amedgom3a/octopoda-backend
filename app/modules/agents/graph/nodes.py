@@ -212,14 +212,18 @@ async def iac_specialist(deps: RunDeps, intent: Intent) -> Draft:
     removed = await removal.plan(ctx)
     if removed is not None:
         return removed
-    if not deps.thinker.available("iac"):
+    repository = (
+        await ctx.inspect_repository(intent.repository_url) if intent.repository_url is not None else None
+    )
+    if not deps.thinker.available("iac") or (repository is not None and "error" in repository):
         return await iac.generate(ctx, intent)
     graph = await ctx.graph()
     kinds = (await ctx.call("list_kinds")).get("kinds", [])
     components = graph.get("components", [])
     existing = {item["handle"] for item in components}
     base_prompt = "\n\n".join(
-        (
+        part
+        for part in (
             fence_text(str(graph.get("octo") or ""), label="head.octo"),
             fence_facts(
                 [
@@ -237,8 +241,10 @@ async def iac_specialist(deps: RunDeps, intent: Intent) -> Draft:
                 label="catalog",
                 max_bytes=MAX_CATALOG_BYTES,
             ),
+            fence_facts(repository, label="github_repository") if repository is not None else "",
             f"Request:\n{deps.request.text}",
         )
+        if part
     )
     draft = await deps.thinker.structured(
         OctoDraft, agent="iac", node="design", system=prompt("iac"), user=base_prompt
@@ -530,7 +536,10 @@ async def summarize_node(state: RunState, deps: RunDeps) -> dict[str, Any]:
     facts = {
         "lead": lead,
         "proposalPrepared": bool(proposal),
-        **{key: ctx.report.get(key) for key in ("plan", "notes", "advice", "review", "cost", "verify")},
+        **{
+            key: ctx.report.get(key)
+            for key in ("plan", "notes", "advice", "review", "cost", "verify", "repository")
+        },
     }
     reply = None
     if deps.thinker.available(lead):

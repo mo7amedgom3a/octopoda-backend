@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import pytest
+from langchain_aws import ChatBedrockConverse
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
@@ -15,6 +16,7 @@ from app.core.config import Settings
 from app.modules.agents.application.dto import TerraformDraft
 from app.modules.agents.application.services import TerraformDraftAgent, TerraformDraftError
 from app.modules.agents.infrastructure.llm import (
+    GatewayModelRouter,
     LlmNotConfiguredError,
     build_chat_model,
 )
@@ -150,6 +152,30 @@ def test_build_chat_model_prefers_openrouter_over_gateway() -> None:
     assert chat.openai_api_base == "https://openrouter.ai/api/v1"
     assert chat.model_name == "deepseek/deepseek-v4.1-flash-1017"
     assert chat.openai_api_key is not None and chat.openai_api_key.get_secret_value() == "or-key"
+
+
+def test_model_router_supports_direct_bedrock_models_without_openrouter() -> None:
+    settings = Settings(
+        environment="test",
+        _env_file=None,
+        aws_region="us-west-2",
+        openai_api_key=None,
+        openai_api_base=None,
+        openrouter_api_key=None,
+        cloudflare_api_token=None,
+        cloudflare_account_id=None,
+        cloudflare_gateway_id=None,
+        agents_model_strong="bedrock/anthropic.claude-3-7-sonnet-20250219-v1:0",
+    )
+
+    router = GatewayModelRouter(settings)
+    model = router.model_for("planner")
+
+    assert router.configured
+    assert isinstance(model, ChatBedrockConverse)
+    assert model.model == "anthropic.claude-3-7-sonnet-20250219-v1:0"
+    assert model.region_name == "us-west-2"
+    assert router.model_for("chat") is None
 
 
 def test_build_chat_model_requires_configuration() -> None:

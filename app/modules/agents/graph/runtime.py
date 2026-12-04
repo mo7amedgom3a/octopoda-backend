@@ -1,7 +1,7 @@
 """``LangGraphRuntime``: the production ``AgentRuntime`` (``AGENTS_RUNTIME=langgraph``).
 
-One ``StateGraph`` serves every agent (see ``nodes``). Models come from a ``ModelRouter`` (the
-gateway, per-agent tiers); usage is metered against the run's token budget and returned as
+One ``StateGraph`` serves every agent (see ``nodes``). Models come from a provider router with
+per-agent tiers; usage is metered against the run's token budget and returned as
 ``llm_calls``. With a checkpointer (durable runs) the graph is checkpointed after every node under
 ``thread_id = run id``: a retried activity continues where the crashed one stopped, and the
 ``clarify`` / ``approve`` nodes may interrupt the run to ask the person.

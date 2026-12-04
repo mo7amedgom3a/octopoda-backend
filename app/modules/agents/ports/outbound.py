@@ -105,6 +105,12 @@ class KnowledgeBackend(Protocol):
     async def search(self, query: str, *, limit: int) -> list[JsonDict]: ...
 
 
+class RepositoryBackend(Protocol):
+    """Read-only inspection of a public GitHub repository. Never clones or executes its code."""
+
+    async def inspect(self, url: str) -> JsonDict: ...
+
+
 class SandboxBackend(Protocol):
     """Render a draft (the head, or the graph a proposal would produce) and verify it in the
     sandbox: ``tofu fmt/init/validate`` and optionally Checkov. Read-only: nothing is stored."""
@@ -150,6 +156,7 @@ class ToolBackends:
     knowledge: KnowledgeBackend
     sync: SyncBackend | None = None
     sandbox: SandboxBackend | None = None
+    repository: RepositoryBackend | None = None
 
 
 # --- the runtime seam ------------------------------------------------------------------------------
@@ -249,6 +256,7 @@ __all__ = [
     "GraphBackend",
     "JsonDict",
     "KnowledgeBackend",
+    "RepositoryBackend",
     "RunEmitter",
     "SandboxBackend",
     "SyncBackend",

@@ -11,7 +11,13 @@ from app.modules.agents.application.skills.intent import Intent
 from app.modules.agents.ports.outbound import AgentSpec
 
 #: Read tools every reasoning agent may use to look around.
-READ_TOOLS: tuple[str, ...] = ("get_architecture", "query_components", "list_kinds", "get_kind")
+READ_TOOLS: tuple[str, ...] = (
+    "get_architecture",
+    "inspect_github_repository",
+    "query_components",
+    "list_kinds",
+    "get_kind",
+)
 #: Draft verification in the sandbox (optional, ``AGENTS_SANDBOX_VERIFY``).
 VERIFY_TOOLS: tuple[str, ...] = ("render_terraform", "sandbox_validate")
 #: What finalize uses on behalf of the leading agent.

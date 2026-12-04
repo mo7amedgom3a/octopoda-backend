@@ -14,6 +14,7 @@ TOOL_SCOPES: dict[str, str] = {
     "query_components": "arch:read",
     "list_kinds": "arch:read",
     "get_kind": "arch:read",
+    "inspect_github_repository": "arch:read",
     "parse_dsl": "arch:read",
     "compile_dsl": "arch:read",
     "validate_changes": "arch:read",

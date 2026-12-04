@@ -12,6 +12,7 @@ dependencies = [
     "fastapi[standard]>=0.165.0",
     "httpx>=0.29.0",
     "jsonschema>=4.26.0",
+    "langchain-aws>=1.10.0",
     "langchain-openai>=1.8.5",
     "langgraph>=1.2.24",
     "langgraph-checkpoint-postgres>=3.0",

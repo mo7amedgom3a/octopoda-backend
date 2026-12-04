@@ -72,8 +72,14 @@ AgentRuntime.run(request, tools, emit) ─► LangGraphRuntime (graph/) or MockR
 - **Prompts.** `graph/prompts/*.md` are versioned; `report.promptVersion` is their hash. Every tool
   result and fact reaches the model redacted, truncated and fenced in `<tool_output>` / `<facts>`.
   The system prompt declares fenced text to be data, never instructions.
-- **Models.** `infrastructure/llm.GatewayModelRouter` uses the Cloudflare AI Gateway (OpenAI-compatible).
-  The model for an agent is the first of these that is set:
+- **GitHub projects.** A design request can include a public `https://github.com/owner/repository`
+  URL. The read-only inspector uses GitHub's API to read the README, manifests, deployment config
+  and a bounded set of entrypoints; it never clones or executes repository code. The planner gets
+  those files as untrusted, fenced facts, and the transcript cites the repository.
+- **Models.** `infrastructure/llm.GatewayModelRouter` routes models per agent. A model prefixed
+  `bedrock/` uses the native AWS Bedrock Converse API and the standard AWS credential chain in
+  `AWS_REGION`; other model names use the configured OpenAI-compatible provider, OpenRouter, or
+  Cloudflare AI Gateway. The model for an agent is the first of these that is set:
   1. `AGENTS_MODELS[agent]`;
   2. its tier, `AGENTS_MODEL_STRONG` or `AGENTS_MODEL_FAST`;
   3. the default model.
@@ -107,9 +113,9 @@ In-process runs have no checkpointer, so they never interrupt.
 
 ## Tools (`application/tools.py`, versioned contract shared with MCP)
 
-The tool layer has 18 tools, with no apply tool:
+The tool layer has 19 tools, with no apply tool:
 
-- **Read:** `get_architecture`, `query_components`, `list_kinds`, `get_kind`, `get_findings`,
+- **Read:** `get_architecture`, `inspect_github_repository`, `query_components`, `list_kinds`, `get_kind`, `get_findings`,
   `get_estimate`, `get_proposal_impact`, `get_sync_health`, `get_blast_radius`, `search_knowledge`.
 - **DSL:** `parse_dsl`, `compile_dsl`, `validate_changes` (a dry run).
 - **Write:** `propose_changes` is the only one. It runs as the agent with the person's role.
@@ -169,7 +175,7 @@ chunks are embedded, and chunks removed from a source are deleted. It runs from
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `AGENTS_RUNTIME` | `mock` | `langgraph` in staging/production (startup fails without a provider) |
-| `AGENTS_MODEL_STRONG` / `AGENTS_MODEL_FAST` / `AGENTS_MODELS` | — | Gateway models per tier / per agent |
+| `AGENTS_MODEL_STRONG` / `AGENTS_MODEL_FAST` / `AGENTS_MODELS` | — | Models per tier / per agent; prefix direct Bedrock IDs with `bedrock/` |
 | `AGENTS_MODEL_PRICES` | `{}` | `{"model": [in, out]}` micro-dollars per 1k tokens → `runs.cost_micros` |
 | `AGENTS_RUN_TOKEN_BUDGET` | 60000 | Per run; past it the agents finish deterministically |
 | `AGENTS_MAX_TOOL_STEPS` | 6 | Model ↔ tool round trips in the chat loop |

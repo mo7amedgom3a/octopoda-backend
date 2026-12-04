@@ -45,6 +45,7 @@ from app.modules.agents.application.tool_gateway import ToolGateway
 from app.modules.agents.domain.entities import AgentRun, AgentSession
 from app.modules.agents.domain.value_objects import AgentRunStatus, SessionStatus
 from app.modules.agents.graph.runtime import LangGraphRuntime
+from app.modules.agents.infrastructure.github_repository import GitHubRepositoryInspector
 from app.modules.agents.infrastructure.knowledge import LangChainEmbedder, SqlKnowledgeStore
 from app.modules.agents.infrastructure.knowledge_corpus import builtin_sources, catalog_sources
 from app.modules.agents.infrastructure.llm import GatewayModelRouter, build_embeddings
@@ -1566,6 +1567,7 @@ def build_agent_tool_backends(session: AsyncSession, settings: Settings) -> Tool
         knowledge=build_knowledge_backend(session, settings),
         sync=SyncHealthBackend(build_sync_port(session)),
         sandbox=build_agent_sandbox(session, settings),
+        repository=GitHubRepositoryInspector(),
     )
 
 

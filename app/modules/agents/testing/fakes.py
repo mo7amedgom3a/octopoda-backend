@@ -28,11 +28,16 @@ ALIASES = {
     "vpc": "aws_vpc",
     "subnet": "aws_subnet",
     "lambda": "aws_lambda_function",
+    "iam-role": "aws_iam_role",
+    "log-group": "aws_cloudwatch_log_group",
+    "http-api": "aws_apigatewayv2_api",
+    "cloudfront": "aws_cloudfront_distribution",
     "sqs": "aws_sqs_queue",
     "s3": "aws_s3_bucket",
     "rds": "aws_db_instance",
+    "aurora": "aws_rds_cluster",
+    "aurora-instance": "aws_rds_cluster_instance",
     "db-subnet-group": "aws_db_subnet_group",
-    "log-group": "aws_cloudwatch_log_group",
     "nat": "aws_nat_gateway",
     "lb": "aws_lb",
 }
@@ -61,6 +66,7 @@ class FakeBackends:
     estimate: JsonDict | None = None
     revision: int = 1
     proposals: list[JsonDict] = field(default_factory=list)
+    repository_result: JsonDict | None = None
     #: What ``sandbox_validate`` / ``sandbox_scan`` report (``verifications`` records the calls).
     verify_result: JsonDict = field(
         default_factory=lambda: {"ok": True, "steps": [], "diagnostics": [], "findings": []}
@@ -207,6 +213,16 @@ class FakeBackends:
             }
         ][:limit]
 
+    async def inspect(self, url: str) -> JsonDict:
+        if self.repository_result is None:
+            return {
+                "error": {
+                    "code": "OCTO_AGENT_503_REPOSITORY",
+                    "message": "No repository fixture configured",
+                }
+            }
+        return dict(self.repository_result)
+
     # -- SandboxBackend ------------------------------------------------------------------------
 
     async def render(self, org_id: UUID, architecture_id: UUID, proposal_id: UUID | None) -> JsonDict:
@@ -240,7 +256,14 @@ class FakeBackends:
     def backends(self) -> ToolBackends:
         evidence = _Evidence(self)
         return ToolBackends(
-            graph=self, catalog=self, dsl=self, evidence=evidence, knowledge=self, sync=self, sandbox=self
+            graph=self,
+            catalog=self,
+            dsl=self,
+            evidence=evidence,
+            knowledge=self,
+            sync=self,
+            sandbox=self,
+            repository=self,
         )
 
 

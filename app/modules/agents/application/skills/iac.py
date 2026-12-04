@@ -78,12 +78,119 @@ async def generate(ctx: SkillContext, intent: Intent) -> Draft:
     """The recipe-book path: keyword intent → declarations → ``build``."""
     graph = await ctx.graph()
     revision = int(graph.get("revision", 0))
+    repository = (
+        await ctx.inspect_repository(intent.repository_url) if intent.repository_url is not None else None
+    )
+    if repository is not None and "error" in repository:
+        error = repository["error"]
+        return Draft(
+            AGENT,
+            base_revision=revision,
+            advice=[f"Could not inspect the GitHub repository: {error.get('message', 'unknown error')}"],
+        )
+    if repository is not None:
+        profile = repository.get("profile") or {}
+        technologies = set(profile.get("technologies") or [])
+        if {"Flask", "MySQL"} <= technologies:
+            decls, edges = _flask_mysql_architecture(graph.get("components", []), repository)
+            draft = await build(
+                ctx,
+                decls,
+                edges,
+                detail={"source": "github", "repository": repository.get("fullName")},
+            )
+            draft.data["repository"] = ctx.report.get("repository")
+            draft.advice.extend(
+                [
+                    "Package the unchanged Flask app with a small WSGI-to-Lambda adapter and publish "
+                    "its deployment bundle.",
+                    "Upload the repository's product images to the private S3 bucket and set "
+                    "IMAGE_BASE_URL to the CloudFront URL.",
+                    "Load store.sql into the private MySQL database and provide Flask and database "
+                    "secrets through a secret store.",
+                ]
+            )
+            return draft
+        if intent.builds:
+            return Draft(
+                AGENT,
+                base_revision=revision,
+                advice=[
+                    "I inspected the repository, but the local mock runtime has no infrastructure recipe for "
+                    "this detected stack. Use the model-backed runtime or specify the target services.",
+                ],
+                data={"repository": ctx.report.get("repository")},
+            )
     if not intent.builds:
         return Draft(AGENT, base_revision=revision)
     decls, edges = plan(intent, graph.get("components", []))
     return await build(
         ctx, decls, edges, detail={"wants": sorted(intent.wants), "production": intent.production}
     )
+
+
+def _flask_mysql_architecture(
+    components: list[dict[str, Any]], repository: dict[str, Any]
+) -> tuple[list[Decl], list[Edge]]:
+    """A three-tier AWS baseline for a Flask/MySQL project with public static assets."""
+    full_name = str(repository.get("fullName") or "app-store")
+    repo_name = full_name.rsplit("/", 1)[-1].lower()
+    base = re.sub(r"[^a-z0-9-]+", "-", repo_name).strip("-")[:24] or "app"
+    names = _Handles(components)
+    vpc = names.unique(f"{base}-vpc")
+    private_a = names.unique(f"{base}-private-a")
+    private_b = names.unique(f"{base}-private-b")
+    backend = names.unique(f"{base}-backend")
+    database_group = names.unique(f"{base}-db-subnets")
+    database = names.unique(f"{base}-db")
+    api = names.unique(f"{base}-api")
+    images = names.unique(f"{base}-images")
+    cdn = names.unique(f"{base}-cdn")
+
+    decls = [
+        Decl("vpc", vpc, {"cidr_block": "10.50.0.0/16", "enable_dns_hostnames": True}),
+        Decl("subnet", private_a, {"cidr_block": "10.50.10.0/24", "tier": "private"}, vpc),
+        Decl("subnet", private_b, {"cidr_block": "10.50.11.0/24", "tier": "private"}, vpc),
+        Decl(
+            "lambda",
+            backend,
+            {
+                "function_name": f"{base}-backend",
+                "runtime": "python3.12",
+                "handler": "handler.handler",
+                "memory_size": 1024,
+                "timeout": 30,
+                "environment": [{"variables": {"DB_NAME": "store", "DB_USER": "store"}}],
+            },
+            private_a,
+        ),
+        Decl("db-subnet-group", database_group, {"name": database_group}, private_a),
+        Decl(
+            "rds",
+            database,
+            {
+                "engine": "mysql",
+                "engine_version": "8.0",
+                "instance_class": "db.t4g.medium",
+                "allocated_storage": 20,
+                "storage_encrypted": True,
+                "multi_az": True,
+                "backup_retention_period": 7,
+                "deletion_protection": True,
+            },
+            database_group,
+        ),
+        Decl("http-api", api, {"name": f"{base}-api"}),
+        Decl("s3", images, {"bucket": f"{base}-product-images", "force_destroy": False}),
+        Decl("cloudfront", cdn),
+    ]
+    edges = [
+        Edge(database_group, private_b, "egress_to"),
+        Edge(api, backend, "routes_to"),
+        Edge(backend, database, "reads_writes"),
+        Edge(cdn, images, "routes_to"),
+    ]
+    return decls, edges
 
 
 LAMBDA_ALIASES = frozenset({"lambda", "aws_lambda_function"})

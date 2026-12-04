@@ -23,11 +23,14 @@ _RELIABILITY = re.compile(
     r"\b(reliab\w*|multi[- ]?az|backups?|availability|well[- ]architected|failover|durab\w*)\b"
 )
 _CHANGE = re.compile(
-    r"\b(add|create|build|make|need|set ?up|deploy|introduce|generate|design|implement|harden|fix|reduce|"
-    r"optimi[sz]e|apply|attach|connect|enable|propose|improve|cut)\b"
+    r"\b(add|create|build|make|need|set ?up|deploy|introduce|generate|design|architect\b|suggest|recommend|"
+    r"implement|harden|fix|reduce|optimi[sz]e|apply|attach|connect|enable|propose|improve|cut)\b"
 )
 _QUESTION = re.compile(
     r"^\s*(what|how|why|which|explain|show|list|tell|describe|summar\w*|is|are|does|do|can)\b"
+)
+_GITHUB_URL = re.compile(
+    r"https://(?:www\.)?github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?", re.IGNORECASE
 )
 _BASE = re.compile(r"\bfor (?:the |an? |our |my )?([a-z][a-z0-9-]{1,30})\b")
 _STOP = {
@@ -52,6 +55,7 @@ _STOP = {
 @dataclass(frozen=True, slots=True)
 class Intent:
     text: str
+    repository_url: str | None = None
     wants: frozenset[str] = field(default_factory=frozenset)
     base: str = "app"
     production: bool = False
@@ -64,7 +68,11 @@ class Intent:
     @property
     def builds(self) -> bool:
         """Asks for new resources (the IaC agent has something to generate)."""
-        return bool(self.wants - {"dlq"}) or ("dlq" in self.wants and "queue" in self.wants)
+        return (
+            bool(self.wants - {"dlq"})
+            or ("dlq" in self.wants and "queue" in self.wants)
+            or (self.repository_url is not None and self.change)
+        )
 
 
 def parse(text: str) -> Intent:
@@ -73,9 +81,11 @@ def parse(text: str) -> Intent:
     if "dlq" in wants:
         wants = wants | {"queue"}
     change = bool(_CHANGE.search(lowered))
-    question = bool(_QUESTION.search(lowered)) or (lowered.rstrip().endswith("?") and not change)
+    question = (bool(_QUESTION.search(lowered)) or lowered.rstrip().endswith("?")) and not change
+    repository = _GITHUB_URL.search(text)
     return Intent(
         text=text,
+        repository_url=repository.group(0).rstrip(".,;:!?)]}\"'") if repository else None,
         wants=wants,
         base=_base(lowered),
         production=bool(_PRODUCTION.search(lowered)),
@@ -83,7 +93,7 @@ def parse(text: str) -> Intent:
         cost=bool(_COST.search(lowered)),
         reliability=bool(_RELIABILITY.search(lowered)) or "dlq" in wants,
         change=change,
-        question=question and not (change and not _QUESTION.search(lowered)),
+        question=question,
     )
 
 

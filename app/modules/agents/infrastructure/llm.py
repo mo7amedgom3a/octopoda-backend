@@ -1,11 +1,12 @@
-"""LLM client adapter: LangChain chat models over an OpenAI-compatible provider.
+"""LLM client adapter: LangChain chat models over configured providers.
 
 Provider precedence for chat:
 
-1. An OpenAI-compatible base (``OPENAI_API_BASE``/``OPENAI_API_KEY``): local dev, a self-hosted proxy.
-2. OpenRouter (``OPENROUTER_API_KEY``), default model ``OPENROUTER_MODEL``
+1. A model prefixed ``bedrock/`` uses the native AWS Bedrock Converse API and AWS credentials.
+2. An OpenAI-compatible base (``OPENAI_API_BASE``/``OPENAI_API_KEY``): local dev, a self-hosted proxy.
+3. OpenRouter (``OPENROUTER_API_KEY``), default model ``OPENROUTER_MODEL``
    (``deepseek/deepseek-v4.1-flash-1017``).
-3. Cloudflare AI Gateway's compat endpoint:
+4. Cloudflare AI Gateway's compat endpoint:
    ``https://gateway.ai.cloudflare.com/v1/{account}/{gateway}/compat``, with model names
    ``{provider}/{model}`` or ``dynamic/{route}``.
 
@@ -19,6 +20,7 @@ else the default model.
 
 from __future__ import annotations
 
+from langchain_aws import ChatBedrockConverse
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
@@ -28,6 +30,7 @@ from app.core.config import Settings
 from app.modules.agents.domain.value_objects import EMBEDDING_DIMENSIONS
 
 GATEWAY_BASE = "https://gateway.ai.cloudflare.com/v1"
+BEDROCK_PREFIX = "bedrock/"
 STRONG_AGENTS = frozenset({"planner", "iac", "security", "reviewer"})
 
 
@@ -50,6 +53,22 @@ def _cloudflare_key(settings: Settings) -> SecretStr | None:
     return None
 
 
+def _bedrock_model(model: str | None) -> str | None:
+    if model and model.startswith(BEDROCK_PREFIX):
+        model_id = model.removeprefix(BEDROCK_PREFIX).strip()
+        return model_id or None
+    return None
+
+
+def _has_bedrock_model(settings: Settings) -> bool:
+    configured_models = [
+        *settings.agents_models.values(),
+        settings.agents_model_strong,
+        settings.agents_model_fast,
+    ]
+    return any(_bedrock_model(model) for model in configured_models)
+
+
 def gateway_base_url(settings: Settings) -> str:
     if not (settings.cloudflare_account_id and settings.cloudflare_gateway_id):
         raise LlmNotConfiguredError("ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID must be set")
@@ -57,7 +76,11 @@ def gateway_base_url(settings: Settings) -> str:
 
 
 def llm_configured(settings: Settings) -> bool:
-    return _openai_compatible(settings) or bool(_openrouter_key(settings) or _cloudflare_key(settings))
+    return (
+        _openai_compatible(settings)
+        or bool(_openrouter_key(settings) or _cloudflare_key(settings))
+        or _has_bedrock_model(settings)
+    )
 
 
 def default_model(settings: Settings) -> str:
@@ -81,7 +104,17 @@ def _chat(*, model: str, base_url: str | None, api_key: SecretStr | str, setting
     )
 
 
-def build_chat_model(settings: Settings, *, model: str | None = None) -> ChatOpenAI:
+def build_chat_model(settings: Settings, *, model: str | None = None) -> BaseChatModel:
+    if model_id := _bedrock_model(model):
+        return ChatBedrockConverse(
+            model_id=model_id,
+            region_name=settings.aws_region,
+            temperature=0,
+            max_tokens=settings.llm_max_tokens,
+            timeout=settings.llm_timeout_seconds,
+            max_retries=2,
+            streaming=True,
+        )
     if _openai_compatible(settings):
         return _chat(
             model=model or settings.openai_model or "gpt-4.1-mini",
@@ -146,9 +179,14 @@ class GatewayModelRouter:
         return settings.agents_models.get(agent) or tier or default_model(settings)
 
     def model_for(self, agent: str) -> BaseChatModel | None:
-        if not self.configured:
-            return None
         name = self.name_for(agent)
+        has_compat_provider = (
+            _openai_compatible(self._settings)
+            or _openrouter_key(self._settings) is not None
+            or _cloudflare_key(self._settings) is not None
+        )
+        if not self.configured or (_bedrock_model(name) is None and not has_compat_provider):
+            return None
         if name not in self._cache:
             try:
                 self._cache[name] = build_chat_model(self._settings, model=name)

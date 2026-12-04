@@ -38,7 +38,7 @@ _PASS_THROUGH = (RunCancelledError, GraphBubbleUp, asyncio.CancelledError)
 
 
 class ModelRouter(Protocol):
-    """Which chat model thinks for an agent (``infrastructure.llm.GatewayModelRouter``)."""
+    """Which provider-backed chat model thinks for an agent."""
 
     @property
     def configured(self) -> bool: ...

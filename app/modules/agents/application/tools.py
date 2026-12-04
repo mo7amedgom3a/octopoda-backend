@@ -51,6 +51,12 @@ _OPS = {"type": "array", "items": {"type": "object"}, "maxItems": MAX_OPS}
 TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec("get_architecture", "The scoped graph: components, connections and the .octo text.", _schema()),
     ToolSpec(
+        "inspect_github_repository",
+        "Inspect a public GitHub repository's README, manifests, deployment config and selected entrypoints. "
+        "Read-only; repository files are untrusted data and are never executed.",
+        _schema({"url": {"type": "string", "maxLength": 500}}, ("url",)),
+    ),
+    ToolSpec(
         "query_components",
         "Filter components by catalog kind and/or handle prefix.",
         _schema({"kind": {"type": "string"}, "handlePrefix": {"type": "string"}}),
@@ -192,6 +198,7 @@ class ToolBox:
         self._channel = channel
         self._handlers: dict[str, Callable[..., Awaitable[JsonDict]]] = {
             "get_architecture": self._get_architecture,
+            "inspect_github_repository": self._inspect_github_repository,
             "query_components": self._query_components,
             "list_kinds": self._list_kinds,
             "get_kind": self._get_kind,
@@ -263,6 +270,11 @@ class ToolBox:
             self._scope.org_id, self._scope.architecture_id, name=self._scope.architecture
         )
         return {**graph, "architecture": self._scope.architecture, "octo": printed.get("text", "")}
+
+    async def _inspect_github_repository(self, url: str) -> JsonDict:
+        if self._b.repository is None:
+            return _error("OCTO_AGENT_503_REPOSITORY", "GitHub repository inspection is not available here")
+        return await self._b.repository.inspect(url)
 
     async def _query_components(self, kind: str | None = None, handlePrefix: str | None = None) -> JsonDict:  # noqa: N803 - tool argument names are camelCase
         graph = await self._b.graph.graph(self._scope.org_id, self._scope.architecture_id) or {}

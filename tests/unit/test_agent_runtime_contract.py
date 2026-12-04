@@ -7,6 +7,7 @@ satisfy the contract through the deterministic skills (provider down, or out of 
 from collections.abc import Callable
 
 import pytest
+from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.modules.agents.graph.runtime import LangGraphRuntime
@@ -63,3 +64,21 @@ def test_langgraph_runtime_is_unconfigured_without_a_provider() -> None:
     )
     runtime = LangGraphRuntime(GatewayModelRouter(settings))
     assert runtime.configured is False
+
+
+def test_production_langgraph_accepts_a_direct_bedrock_model() -> None:
+    settings = Settings(
+        _env_file=None,
+        environment="production",
+        auth_jwt_secret=SecretStr("test-secret"),
+        agents_runtime="langgraph",
+        agents_model_strong="bedrock/anthropic.claude-3-7-sonnet-20250219-v1:0",
+        openai_api_key=None,
+        openai_api_base=None,
+        openrouter_api_key=None,
+        cloudflare_api_token=None,
+        cloudflare_account_id=None,
+        cloudflare_gateway_id=None,
+    )
+
+    assert GatewayModelRouter(settings).configured

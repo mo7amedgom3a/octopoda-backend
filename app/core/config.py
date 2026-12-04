@@ -210,10 +210,18 @@ class Settings(BaseSettings):
         gateway = bool(
             self.cloudflare_account_id and self.cloudflare_gateway_id and self.cloudflare_api_token
         )
-        if not (openai or gateway):
+        bedrock = any(
+            model and model.startswith("bedrock/") and model.removeprefix("bedrock/").strip()
+            for model in [
+                *self.agents_models.values(),
+                self.agents_model_strong,
+                self.agents_model_fast,
+            ]
+        )
+        if not (openai or gateway or bedrock):
             raise ValueError(
-                "AGENTS_RUNTIME=langgraph needs OPENAI_API_BASE/OPENAI_API_KEY, OPENROUTER_API_KEY or "
-                "ACCOUNT_ID + CLOUDFLARE_GATEWAY_ID + CLOUDFLARE_API_TOKEN"
+                "AGENTS_RUNTIME=langgraph needs an OpenAI-compatible provider, OpenRouter, "
+                "Cloudflare AI Gateway, or an AGENTS_MODEL_* value prefixed with bedrock/"
             )
         return self
 

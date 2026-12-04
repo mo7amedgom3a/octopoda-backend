@@ -35,7 +35,7 @@ LimitParam = Annotated[int, Query(ge=1, le=MAX_LIMIT, description="Page size")]
     "/agents",
     response_model=schemas.AgentCatalogOut,
     response_model_by_alias=True,
-    summary="Available agents, their tools and the active runtime (mock until LangGraph lands)",
+    summary="Available agents, their tools and the active agent runtime",
 )
 async def list_agents(_principal: PrincipalDep, service: AgentServiceDep) -> schemas.AgentCatalogOut:
     return schemas.AgentCatalogOut.of(*service.catalog())

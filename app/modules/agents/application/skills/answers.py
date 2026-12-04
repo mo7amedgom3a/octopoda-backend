@@ -74,6 +74,16 @@ async def review_only(ctx: SkillContext) -> str | None:
 
 def summary_text(drafts: list[Draft], proposal: str | None, report: dict[str, Any]) -> str:
     lines: list[str] = []
+    repository = report.get("repository")
+    if isinstance(repository, dict):
+        technologies = [
+            str(item) for item in repository.get("technologies", [])[:6] if isinstance(item, str)
+        ]
+        stack = ", ".join(technologies) or "not determined"
+        lines.append(
+            f"**Repository analysis:** inspected `{repository.get('fullName', 'GitHub repository')}`; "
+            f"detected {stack}."
+        )
     for draft in drafts:
         data = draft.data
         if draft.agent == "security" and data.get("bySeverity"):
