@@ -1,12 +1,19 @@
 # `mcp` module
 
-> **Status (1 Dec 2026): live.** `POST /v1/mcp` serves MCP over Streamable HTTP (JSON-RPC 2.0,
-> stateless): `initialize`, `ping`, `tools/list` filtered by token scopes, `tools/call`. Tools come
-> from the agents tool layer through `agents.ports.inbound.AgentToolsPort`, so there is one
-> allowlist and no apply tool. Each tool needs one scope (`domain/value_objects.TOOL_SCOPES`) and
-> an `architectureId`. Calls are audited (`mcp.tool_call`), recorded in `agents.tool_calls`,
-> rate-limited per caller and can be switched off (`MCP_DISABLED_TOOLS`). `GET /v1/mcp/tools` is
-> the manifest. `server.py` / `tools.py` are unused stubs. Handoff:
+> **Status (4 Dec 2026): live, token-first.** `POST /v1/mcp` serves MCP over Streamable HTTP
+> (JSON-RPC 2.0, stateless) in **two protocol eras**: the modern `2026-07-28` revision
+> (`server/discover`, per-request `_meta`, `MCP-Protocol-Version`/`Mcp-Method`/`Mcp-Name`, typed
+> results) and legacy `initialize` handshakes down to `2024-11-05`. Tools come from the agents tool
+> layer through `agents.ports.inbound.AgentToolsPort`, so there is one allowlist and no apply tool;
+> `list_architectures` is answered here because it is not scoped to one architecture. Each tool
+> needs one scope (`domain/value_objects.TOOL_SCOPES`); every architecture tool also needs an
+> `architectureId`. Calls are audited (`mcp.tool_call`), recorded in `agents.tool_calls`,
+> rate-limited per caller (Redis-shared, in-process fallback) and can be switched off server-wide
+> (`MCP_DISABLED_TOOLS`) or per token (`disabledTools`). `propose_changes` retries replay the first
+> proposal for an hour (`core.idempotency_keys`). `GET /v1/mcp/tools` is the manifest and
+> `GET /v1/mcp/setup` is the client setup catalog (absolute endpoint + copyable recipes). Auth is a bearer `oct_…` token — org-wide (admin) or self-serve personal (engineer);
+> OAuth is **not built yet** (see [docs/mcp/oauth.md](../../../../docs/mcp/oauth.md)). Client guides:
+> [docs/mcp/](../../../../docs/mcp/README.md). Handoff:
 > [adel-agents-handoff.md](../../../../docs/backlog/adel-agents-handoff.md).
 
 Owns the **MCP server** that exposes the warehouse to external agents (Claude Code, Cursor,

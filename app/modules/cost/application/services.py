@@ -15,11 +15,26 @@ from app.modules.cost.application.errors import (
     UnsupportedRegionError,
 )
 from app.modules.cost.application.rate_cards import RateCard
+from app.modules.cost.application.scenario import (
+    DEFAULT_RANGE,
+    DEFAULT_TORNADO,
+    GLOBAL,
+    ScenarioRequest,
+    ScenarioResult,
+    apply_scenario,
+    run_scenario,
+)
+from app.modules.cost.application.scenario_changes import (
+    AppliedScenario,
+    ScenarioChanges,
+    resolve_changes,
+    resolve_service,
+)
 from app.modules.cost.domain.estimate import CostEstimate
-from app.modules.cost.domain.inputs import ConnectionSpec, CostInput, ServiceSpec
-from app.modules.cost.domain.repositories import SkuRepository
+from app.modules.cost.domain.inputs import ConnectionSpec, CostInput, ServiceSpec, UsageAssumptions
+from app.modules.cost.domain.repositories import PriceBook, SkuRepository, UsageAssumptionRepository
 from app.modules.cost.domain.value_objects import UsageProfileName
-from app.modules.cost.ports.outbound import ArchitectureGraphDTO, ArchitectureGraphSource
+from app.modules.cost.ports.outbound import ArchitectureGraphDTO, ArchitectureGraphSource, ScenarioProposer
 from app.shared.authz import ActorContext, Role, Scope, role_at_least
 from app.shared.vocabulary import Intent, Provider
 
@@ -39,6 +54,17 @@ def require_read(actor: ActorContext, project_id: UUID) -> None:
         return
     if not actor.has_scope(Scope.ARCH_READ):
         raise ForbiddenError("This action requires the arch:read scope", code=ERROR_FORBIDDEN)
+
+
+def require_write(actor: ActorContext, project_id: UUID) -> None:
+    """Applying a scenario saves assumptions and proposes a change: an engineer's action."""
+    require_read(actor, project_id)
+    if actor.role is not None:
+        if not role_at_least(actor.role, Role.ENGINEER):
+            raise ForbiddenError("This action requires the engineer role or higher", code=ERROR_FORBIDDEN)
+        return
+    if not actor.has_scope(Scope.ARCH_WRITE):
+        raise ForbiddenError("This action requires the arch:write scope", code=ERROR_FORBIDDEN)
 
 
 def _gb(value: Any) -> Decimal | None:
@@ -74,6 +100,7 @@ def graph_to_input(
             id=n.id,
             type_key=n.kind,
             name=n.name or n.handle,
+            handle=n.handle,
             parent_id=n.parent_id if n.parent_id in kept else None,
             owner_id=n.owner_id if n.owner_id in kept else None,
             config=dict(n.config),
@@ -111,11 +138,23 @@ class SyncReport:
 class CostService:
     """Implements ``CostPort``."""
 
-    def __init__(self, skus: SkuRepository, graphs: ArchitectureGraphSource | None = None) -> None:
+    def __init__(
+        self,
+        skus: SkuRepository,
+        graphs: ArchitectureGraphSource | None = None,
+        *,
+        assumptions: UsageAssumptionRepository | None = None,
+        proposer: ScenarioProposer | None = None,
+    ) -> None:
         self._skus = skus
         self._graphs = graphs
+        self._assumptions = assumptions
+        self._proposer = proposer
 
     async def estimate(self, data: CostInput) -> CostEstimate:
+        return run_estimate(data, await self._book(data))
+
+    async def _book(self, data: CostInput) -> PriceBook:
         if data.provider not in SUPPORTED_PROVIDERS:
             raise CostInputError(
                 f"Provider '{data.provider.value}' is not priced yet (supported: aws)",
@@ -130,7 +169,7 @@ class CostService:
             if not known:
                 raise PricesNotLoadedError(data.provider.value)
             raise UnsupportedRegionError(missing, known)
-        return run_estimate(data, book)
+        return book
 
     async def priced_regions(self, provider: Provider) -> frozenset[str] | None:
         """``PricedRegions``: ``None`` for a provider that is not priced at all."""
@@ -147,11 +186,40 @@ class CostService:
         architecture_id: UUID,
         provider: Provider,
         region: str,
-        profile: UsageProfileName = UsageProfileName.GROWTH,
+        profile: UsageProfileName | None = None,
         usage_overrides: Mapping[str, Any] | None = None,
         service_usage: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> CostEstimate:
+        """Price the live graph with the saved usage assumptions; request values win over them."""
         require_read(actor, project_id)
+        _, data = await self._architecture_input(
+            org_id,
+            architecture_id,
+            provider=provider,
+            region=region,
+            profile=profile,
+            usage_overrides=usage_overrides,
+            service_usage=service_usage,
+        )
+        return await self.estimate(data)
+
+    async def usage_assumptions(self, architecture_id: UUID) -> UsageAssumptions | None:
+        """The saved assumptions (``None`` when nothing was applied yet); evidence prices with them."""
+        if self._assumptions is None:
+            return None
+        return await self._assumptions.get(str(architecture_id))
+
+    async def _architecture_input(
+        self,
+        org_id: UUID,
+        architecture_id: UUID,
+        *,
+        provider: Provider,
+        region: str,
+        profile: UsageProfileName | None,
+        usage_overrides: Mapping[str, Any] | None,
+        service_usage: Mapping[str, Mapping[str, Any]] | None,
+    ) -> tuple[ArchitectureGraphDTO, CostInput]:
         if self._graphs is None:
             raise RuntimeError("CostService was built without an ArchitectureGraphSource")
         graph = await self._graphs.load(org_id, architecture_id)
@@ -159,15 +227,128 @@ class CostService:
             raise NotFoundError("Architecture not found", code=ERROR_NOT_FOUND)
         if not graph.nodes:
             raise CostInputError("The architecture has no components to price")
+        saved = await self.usage_assumptions(architecture_id)
+        merged_usage: dict[str, dict[str, Any]] = {
+            key: dict(value) for key, value in (saved.service_usage if saved else {}).items()
+        }
+        for key, value in (service_usage or {}).items():
+            merged_usage[key] = {**merged_usage.get(key, {}), **dict(value)}
         data = graph_to_input(
             graph,
             provider=provider,
             region=region,
-            profile=profile,
-            usage_overrides=usage_overrides or {},
-            service_usage=service_usage or {},
+            profile=profile or (saved.profile if saved else UsageProfileName.GROWTH),
+            usage_overrides={**(saved.usage_overrides if saved else {}), **dict(usage_overrides or {})},
+            service_usage=merged_usage,
         )
-        return await self.estimate(data)
+        return graph, data
+
+    # --- scenarios (what-if levers) -------------------------------------------------------------
+
+    async def cost_scenario(
+        self,
+        actor: ActorContext,
+        *,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        provider: Provider,
+        region: str,
+        profile: UsageProfileName | None = None,
+        changes: ScenarioChanges | None = None,
+        sensitivity: Sequence[tuple[str, str]] = (),
+        tornado: bool = False,
+        tornado_limit: int = DEFAULT_TORNADO,
+        include_range: bool = False,
+        range_factors: tuple[Decimal, Decimal] = DEFAULT_RANGE,
+    ) -> ScenarioResult:
+        """Baseline vs the scenario's lever values, plus the requested analyses (nothing is saved)."""
+        require_read(actor, project_id)
+        graph, data = await self._architecture_input(
+            org_id,
+            architecture_id,
+            provider=provider,
+            region=region,
+            profile=profile,
+            usage_overrides=None,
+            service_usage=None,
+        )
+        resolved = resolve_changes(graph, data, changes or ScenarioChanges())
+        request = ScenarioRequest(
+            service_levers=resolved.service_levers,
+            global_levers=resolved.global_levers,
+            sensitivity=tuple(
+                (resolve_service(graph, service) if service else GLOBAL, key) for service, key in sensitivity
+            ),
+            tornado=tornado,
+            tornado_limit=tornado_limit,
+            range=include_range,
+            range_factors=range_factors,
+        )
+        return run_scenario(data, await self._book(data), request)
+
+    async def apply_scenario(
+        self,
+        actor: ActorContext,
+        *,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        provider: Provider,
+        region: str,
+        changes: ScenarioChanges,
+        profile: UsageProfileName | None = None,
+        title: str | None = None,
+    ) -> AppliedScenario:
+        """Usage levers are saved as the architecture's assumptions; config levers become a proposal."""
+        require_write(actor, project_id)
+        graph, data = await self._architecture_input(
+            org_id,
+            architecture_id,
+            provider=provider,
+            region=region,
+            profile=profile,
+            usage_overrides=None,
+            service_usage=None,
+        )
+        resolved = resolve_changes(graph, data, changes)
+        saved = False
+        if resolved.usage_changed or profile is not None:
+            if self._assumptions is None:
+                raise RuntimeError("CostService was built without a UsageAssumptionRepository")
+            current = await self.usage_assumptions(architecture_id)
+            service_usage = {k: dict(v) for k, v in (current.service_usage if current else {}).items()}
+            for service_id, values in resolved.usage_by_service.items():
+                service_usage[service_id] = {**service_usage.get(service_id, {}), **values}
+            await self._assumptions.save(
+                str(org_id),
+                UsageAssumptions(
+                    architecture_id=str(architecture_id),
+                    profile=data.profile,
+                    usage_overrides={**data.usage_overrides, **resolved.global_levers},
+                    service_usage=service_usage,
+                ),
+            )
+            saved = True
+        proposal = None
+        if resolved.config_ops:
+            if self._proposer is None:
+                raise RuntimeError("CostService was built without a ScenarioProposer")
+            before = run_estimate(data, await self._book(data))
+            after = run_estimate(
+                apply_scenario(data, resolved.service_levers, resolved.global_levers), await self._book(data)
+            )
+            delta = (after.total_micros - before.total_micros) / 1_000_000
+            proposal = await self._proposer.propose(
+                actor,
+                org_id,
+                architecture_id,
+                base_revision=graph.revision,
+                title=title or resolved.title(),
+                rationale=f"Cost scenario: {delta:+,.2f} USD/month. " + "; ".join(resolved.summary()),
+                ops=resolved.config_ops,
+            )
+        return AppliedScenario(assumptions_saved=saved, proposal=proposal)
 
     async def sync_rate_cards(self, cards: Sequence[RateCard]) -> SyncReport:
         """Upsert every card's SKUs and record where they came from (idempotent)."""

@@ -116,6 +116,10 @@ class FakeOrchestrator:
         self.started: list[tuple[UUID, str, int]] = []
         self.signals: list[tuple[str, WorkspaceSignal]] = []
         self.written: list[tuple[str, dict[str, str]]] = []
+        self.connected = True
+
+    async def engine_connected(self) -> bool:
+        return self.connected
 
     async def start_lifecycle(
         self, workspace: Workspace, *, workspace_public_id: str, ttl_seconds: int
@@ -301,6 +305,16 @@ async def test_unavailable_orchestrator_is_503() -> None:
     ws = await _create(svc, _actor())
     with pytest.raises(UnavailableError):
         await svc.launch(ws)
+
+
+async def test_no_engine_polling_is_503_before_any_row() -> None:
+    orchestrator = FakeOrchestrator()
+    orchestrator.connected = False  # nothing polls the execution queue (e.g. a laptop stack)
+    svc, repo, _, _ = _service(orchestrator=orchestrator)
+    with pytest.raises(UnavailableError) as raised:
+        await _create(svc, _actor())
+    assert raised.value.code == "OCTO_EXEC_503_NO_ENGINE"
+    assert repo.rows == {} and orchestrator.started == []
 
 
 # --- terminal tickets --------------------------------------------------------------------------

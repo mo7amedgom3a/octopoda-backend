@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import idempotency as keys
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, OctopodaError
 from app.core.ids import IdPrefix, decode, encode
+from app.modules.agents.application import requirements as reqs
 from app.modules.agents.application.launcher import workflow_id
 from app.modules.agents.application.runner import RunTicket, request_cancel
 from app.modules.agents.application.tools import SANDBOX_TOOLS, TOOL_SPECS
@@ -49,6 +50,7 @@ ERROR_NOT_WAITING = "OCTO_AGENT_409_NOT_INTERRUPTED"
 ERROR_NO_SANDBOX = "OCTO_AGENT_409_NO_SANDBOX"
 ERROR_IDEMPOTENCY = "OCTO_AGENT_409_IDEMPOTENCY_MISMATCH"
 ERROR_INPUT = "OCTO_AGENT_422_INPUT"
+ERROR_ANSWERS = "OCTO_AGENT_422_ANSWERS"
 ERROR_CURSOR = "OCTO_AGENT_422_CURSOR"
 MAX_TEXT = 8_000
 HISTORY_TURNS = 12
@@ -67,6 +69,7 @@ class ArchitectureScope:
     project_id: UUID
     architecture_id: UUID
     slug: str
+    region: str | None = None  # where it deploys (VPC endpoint names, AZs)
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,7 +160,11 @@ class AgentService:
             architecture_id=scope.architecture_id,
             user_id=_user_id(actor),
             client=client[:64],
-            state={"title": (title or "").strip()[:200] or None, "architecture": scope.slug},
+            state={
+                "title": (title or "").strip()[:200] or None,
+                "architecture": scope.slug,
+                **({"region": scope.region} if scope.region else {}),
+            },
         )
         await self._sessions.insert(agent_session)
         return agent_session
@@ -165,6 +172,10 @@ class AgentService:
     async def load_session(self, session_id: UUID) -> AgentSession | None:
         """Tenancy-free lookup for the composition root."""
         return await self._sessions.get(session_id)
+
+    async def messages(self, session_id: UUID, *, limit: int) -> list[AgentMessage]:
+        """Tenancy-free: the newest ``limit`` messages, oldest first (the composition root)."""
+        return await self._messages.list_for_session(session_id, limit=limit)
 
     async def load_run(self, run_id: UUID) -> AgentRun | None:
         return await self._runs.get(run_id)
@@ -309,6 +320,11 @@ class AgentService:
         )
         agent_session.updated_at = utcnow()
         await self._sessions.update(agent_session)
+        run_context = dict(clean_context)
+        if isinstance(agent_session.state.get("requirements"), dict):
+            run_context["requirements"] = agent_session.state["requirements"]  # answered earlier
+        if agent_session.state.get("region"):
+            run_context["region"] = agent_session.state["region"]
         ticket = RunTicket(
             run_id=run.id,
             requested_by=actor,
@@ -324,7 +340,7 @@ class AgentService:
                     }
                     for message in history
                 ),
-                context=clean_context,
+                context=run_context,
                 run_id=str(run.id),
             ),
         )
@@ -338,19 +354,25 @@ class AgentService:
         *,
         answer: str | None,
         approve: bool | None,
+        answers: dict[str, Any] | None = None,
+        note: str | None = None,
     ) -> tuple[AgentRun, dict[str, Any]]:
-        """Answer an interrupted run (a question or an approval). Returns the run, running again,
+        """Answer an interrupted run: a question, an approval, or the choices of a ``choices``
+        interrupt (validated against the options it offered). Returns the run, running again,
         and the resume payload the launcher hands to the graph."""
         require_use(actor)
         _visible(actor, agent_session.project_id, "Run")
         if run.status != AgentRunStatus.INTERRUPTED:
             raise ConflictError("This run is not waiting for an answer", code=ERROR_NOT_WAITING)
-        text = (answer or "").strip()
-        if len(text) > MAX_TEXT or (not text and approve is None):
-            raise AgentInputError(f"Send an answer (1..{MAX_TEXT} characters) or approve")
-        payload: dict[str, Any] = {"answer": text}
-        if approve is not None:
-            payload["approve"] = approve
+        if answers is not None:
+            payload, text = _choice_payload(dict((run.report or {}).get("interrupt") or {}), answers, note)
+        else:
+            text = (answer or "").strip()
+            if len(text) > MAX_TEXT or (not text and approve is None):
+                raise AgentInputError(f"Send an answer (1..{MAX_TEXT} characters) or approve")
+            payload = {"answer": text}
+            if approve is not None:
+                payload["approve"] = approve
         await self._messages.append(
             AgentMessage(
                 org_id=agent_session.org_id,
@@ -384,6 +406,24 @@ class AgentService:
         return run
 
 
+def _choice_payload(
+    pending: dict[str, Any], answers: dict[str, Any], note: str | None
+) -> tuple[dict[str, Any], str]:
+    if pending.get("kind") != "choices":
+        raise AgentInputError("This question takes a text answer, not choices", code=ERROR_ANSWERS)
+    try:
+        clean = reqs.validate_answers(pending, answers)
+    except reqs.AnswerError as exc:
+        raise AgentInputError(str(exc), code=ERROR_ANSWERS, paths=["answers"]) from exc
+    labels = reqs.answer_labels(pending, clean)
+    extra = (note or "").strip()[:1000]
+    payload: dict[str, Any] = {"answers": clean, "answer": "; ".join(labels)}
+    if extra:
+        payload["note"] = extra
+    text = "\n".join([*labels, *([f"Note: {extra}"] if extra else [])]) or "Answered"
+    return payload, text
+
+
 def _cursor_key(cursor: str | None) -> CursorKey | None:
     if not cursor:
         return None
@@ -406,7 +446,8 @@ def _agent(value: str | None) -> str:
 
 
 def _context(context: dict[str, Any] | None) -> dict[str, Any]:
-    """Only known keys survive: ``proposalId`` (public ``prp_…``) for the reviewer."""
+    """Only known keys survive: ``proposalId`` (public ``prp_…``) for the reviewer and the
+    assessor, ``onboarding`` (``{id}``) for a design from the bound repository."""
     if not context:
         return {}
     clean: dict[str, Any] = {}
@@ -416,6 +457,12 @@ def _context(context: dict[str, Any] | None) -> dict[str, Any]:
             clean["proposalId"] = str(decode(proposal, IdPrefix.PROPOSAL))
         except ValueError as exc:
             raise AgentInputError("context.proposalId must be a proposal id (prp_…)") from exc
+    onboarding = context.get("onboarding")
+    if onboarding is not None:
+        # Repository onboarding (git_integration G2): design from the *bound* repository.
+        if not isinstance(onboarding, dict) or not isinstance(onboarding.get("id"), str):
+            raise AgentInputError("context.onboarding must be {id: 'onb_…'}")
+        clean["onboarding"] = {"id": onboarding["id"][:64]}
     return clean
 
 

@@ -16,6 +16,12 @@ placement:
   allowedParents:
     - {kind: aws_subnet, via: vpc_config.subnet_ids}
 
+
+network:
+  scope: region
+  summary: Runs outside any VPC by default; attach it to private subnets only to reach private resources (a database, an instance).
+  reach: Inside a VPC it reaches private resources through security-group references and the internet only through a NAT gateway.
+
 ui:
   shape: node
   defaultSize: {width: 220, height: 76}

@@ -21,8 +21,10 @@ def sandbox_child_input(plan: dict[str, Any], params: dict[str, Any]) -> dict[st
         "user": params["actor"],
         "idempotency_key": f"scan-{run_id}",
         "ttl_seconds": int(params["ttl_seconds"]),
-        "image_key": "scanner",
-        "profile": "small",
+        # A planned agent draft needs the provider mirror (``workbench``) and room for the AWS
+        # provider during plan (``medium``); every other scan is the scanner on ``small``.
+        "image_key": "workbench" if plan.get("image_key") == "workbench" else "scanner",
+        "profile": "medium" if plan.get("image_key") == "workbench" else "small",
         "files": plan["files"],
         "commands": plan["commands"],
         "execution_task_queue": params["execution_task_queue"],

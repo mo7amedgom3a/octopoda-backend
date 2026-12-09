@@ -1,10 +1,12 @@
 """ORM models for the cost module (Postgres schema ``cost``).
 
-Both tables are global (no ``org_id``): public list prices are the same for every tenant.
+``skus`` and ``price_sources`` are global (no ``org_id``): public list prices are the same for
+every tenant. ``usage_assumptions`` is per architecture (one row each).
 """
 
 from datetime import date, datetime
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
@@ -55,3 +57,17 @@ class PriceSourceRow(IdMixin, TimestampsMixin, Base):
     checksum: Mapped[str] = mapped_column(sa.String(64))
     sku_count: Mapped[int] = mapped_column(sa.Integer())
     fetched_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+
+class UsageAssumptionRow(TimestampsMixin, Base):
+    __tablename__ = "usage_assumptions"
+    __table_args__ = (
+        index("usage_assumptions", "org_id"),
+        {"schema": SCHEMA},
+    )
+
+    architecture_id: Mapped[UUID] = mapped_column(sa.Uuid(), primary_key=True)
+    org_id: Mapped[UUID] = mapped_column(sa.Uuid())
+    profile: Mapped[str] = mapped_column(sa.String(16))
+    usage_overrides: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    service_usage: Mapped[dict[str, Any]] = mapped_column(JSONB)

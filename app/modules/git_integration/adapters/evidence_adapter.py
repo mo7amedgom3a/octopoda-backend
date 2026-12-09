@@ -27,6 +27,7 @@ class EvidenceRepoScanner:
         actor: ActorRef,
         files: dict[str, str],
         source_addresses: dict[str, str],
+        trigger: str = "repo-sync",
     ) -> ScanResult:
         outcome = await self._scanner.scan(
             SourceScanRequest(
@@ -37,6 +38,7 @@ class EvidenceRepoScanner:
                 files=files,
                 include_plan=True,
                 source_addresses=source_addresses,
+                trigger=trigger,
             )
         )
         return ScanResult(

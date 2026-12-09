@@ -8,64 +8,20 @@ with line numbers and are repaired by dropping the offending added lines.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from typing import Any
 
+from app.modules.agents.application.skills import network_access
+from app.modules.agents.application.skills import placement as places
 from app.modules.agents.application.skills.base import Draft, SkillContext
+from app.modules.agents.application.skills.decls import Decl, Edge, fmt_attr
 from app.modules.agents.application.skills.intent import Intent
 
 AGENT = "iac"
 MAX_REPAIRS = 3
 DLQ_RETENTION = 1_209_600  # 14 days
-_BARE = re.compile(r"[A-Za-z0-9_./:@*-]+")
-_NUMERIC = re.compile(r"-?\d+(\.\d+)?")
 _TOP_EDGE = re.compile(r"^\S+\s+->\s")
-
-
-@dataclass(slots=True)
-class Decl:
-    alias: str
-    handle: str
-    attrs: dict[str, Any] = field(default_factory=dict)
-    parent: str | None = None
-    owner: str | None = None  # the `of <owner>` companion clause
-    was: str | None = None  # the `was <old-handle>` rename clause
-
-    def line(self) -> str:
-        parts = [self.alias, self.handle]
-        if self.owner:
-            parts += ["of", self.owner]
-        if self.was:
-            parts += ["was", self.was]
-        parts += [fmt_attr(key, value) for key, value in sorted(self.attrs.items())]
-        return " ".join(parts)
-
-
-@dataclass(frozen=True, slots=True)
-class Edge:
-    source: str
-    target: str
-    intent: str
-
-    def line(self) -> str:
-        return f"{self.source} -> {self.target} : {self.intent}"
-
-
-def fmt_attr(key: str, value: Any) -> str:
-    if value is True:
-        return key
-    if value is False:
-        return f"{key}=false"
-    if isinstance(value, (int, float)):
-        return f"{key}={value}"
-    if isinstance(value, str):
-        if _BARE.fullmatch(value) and not _NUMERIC.fullmatch(value) and value not in {"true", "false"}:
-            return f"{key}={value}"
-        return f"{key}={json.dumps(value)}"
-    return f"{key}={json.dumps(value, separators=(',', ':'))}"
 
 
 #: A model's second try: given the compile errors, return corrected declarations (or ``None``).
@@ -92,7 +48,8 @@ async def generate(ctx: SkillContext, intent: Intent) -> Draft:
         profile = repository.get("profile") or {}
         technologies = set(profile.get("technologies") or [])
         if {"Flask", "MySQL"} <= technologies:
-            decls, edges = _flask_mysql_architecture(graph.get("components", []), repository)
+            sizing = (ctx.report.get("requirements") or {}).get("sizing")
+            decls, edges = _flask_mysql_architecture(graph.get("components", []), repository, sizing)
             draft = await build(
                 ctx,
                 decls,
@@ -110,6 +67,14 @@ async def generate(ctx: SkillContext, intent: Intent) -> Draft:
                     "secrets through a secret store.",
                 ]
             )
+            if sizing:
+                draft.notes.append(
+                    f"Sized {sizing.get('tier')} for the stated requirements: "
+                    + "; ".join(
+                        (ctx.report.get("requirements") or {}).get("labels") or ["recommended defaults"]
+                    )
+                )
+                draft.advice.extend(str(note) for note in sizing.get("notes") or [])
             return draft
         if intent.builds:
             return Draft(
@@ -130,9 +95,15 @@ async def generate(ctx: SkillContext, intent: Intent) -> Draft:
 
 
 def _flask_mysql_architecture(
-    components: list[dict[str, Any]], repository: dict[str, Any]
+    components: list[dict[str, Any]],
+    repository: dict[str, Any],
+    sizing: dict[str, Any] | None = None,
 ) -> tuple[list[Decl], list[Edge]]:
-    """A three-tier AWS baseline for a Flask/MySQL project with public static assets."""
+    """A three-tier AWS baseline for a Flask/MySQL project with public static assets.
+
+    With ``sizing`` (the person's requirements, ``application.requirements``) the database is
+    Aurora MySQL Serverless v2 sized to the tier: it pauses when idle on the lean tier and gets a
+    reader in a second AZ on the resilient one. Without it, the original RDS MySQL baseline."""
     full_name = str(repository.get("fullName") or "app-store")
     repo_name = full_name.rsplit("/", 1)[-1].lower()
     base = re.sub(r"[^a-z0-9-]+", "-", repo_name).strip("-")[:24] or "app"
@@ -141,12 +112,14 @@ def _flask_mysql_architecture(
     private_a = names.unique(f"{base}-private-a")
     private_b = names.unique(f"{base}-private-b")
     backend = names.unique(f"{base}-backend")
+    backend_sg = names.unique(f"{base}-backend-sg")
     database_group = names.unique(f"{base}-db-subnets")
     database = names.unique(f"{base}-db")
     api = names.unique(f"{base}-api")
     images = names.unique(f"{base}-images")
     cdn = names.unique(f"{base}-cdn")
 
+    memory = int(sizing.get("lambda_memory") or 1024) if sizing else 1024
     decls = [
         Decl("vpc", vpc, {"cidr_block": "10.50.0.0/16", "enable_dns_hostnames": True}),
         Decl("subnet", private_a, {"cidr_block": "10.50.10.0/24", "tier": "private"}, vpc),
@@ -158,27 +131,35 @@ def _flask_mysql_architecture(
                 "function_name": f"{base}-backend",
                 "runtime": "python3.12",
                 "handler": "handler.handler",
-                "memory_size": 1024,
+                "memory_size": memory,
                 "timeout": 30,
                 "environment": [{"variables": {"DB_NAME": "store", "DB_USER": "store"}}],
             },
             private_a,
         ),
+        # A function in a VPC needs a security group (`vpc_config.security_group_ids` is required).
+        Decl("sg", backend_sg, {"name": backend_sg, "description": f"{base} backend function"}, vpc),
         Decl("db-subnet-group", database_group, {"name": database_group}, private_a),
-        Decl(
-            "rds",
-            database,
-            {
-                "engine": "mysql",
-                "engine_version": "8.0",
-                "instance_class": "db.t4g.medium",
-                "allocated_storage": 20,
-                "storage_encrypted": True,
-                "multi_az": True,
-                "backup_retention_period": 7,
-                "deletion_protection": True,
-            },
-            database_group,
+        *(
+            _aurora(database, database_group, sizing, names)
+            if sizing
+            else [
+                Decl(
+                    "rds",
+                    database,
+                    {
+                        "engine": "mysql",
+                        "engine_version": "8.0",
+                        "instance_class": "db.t4g.medium",
+                        "allocated_storage": 20,
+                        "storage_encrypted": True,
+                        "multi_az": True,
+                        "backup_retention_period": 7,
+                        "deletion_protection": True,
+                    },
+                    database_group,
+                )
+            ]
         ),
         Decl("http-api", api, {"name": f"{base}-api"}),
         Decl("s3", images, {"bucket": f"{base}-product-images", "force_destroy": False}),
@@ -187,10 +168,55 @@ def _flask_mysql_architecture(
     edges = [
         Edge(database_group, private_b, "egress_to"),
         Edge(api, backend, "routes_to"),
+        Edge(backend, backend_sg, "secured_by"),
         Edge(backend, database, "reads_writes"),
         Edge(cdn, images, "routes_to"),
     ]
     return decls, edges
+
+
+def _aurora(database: str, group: str, sizing: dict[str, Any], names: _Handles) -> list[Decl]:
+    scaling: dict[str, Any] = {
+        "min_capacity": float(sizing.get("aurora_min_acu", 0.5)),
+        "max_capacity": float(sizing.get("aurora_max_acu", 2)),
+    }
+    if sizing.get("auto_pause_seconds"):
+        scaling["seconds_until_auto_pause"] = int(sizing["auto_pause_seconds"])
+    cluster = Decl(
+        "aurora",
+        database,
+        {
+            "cluster_identifier": database,
+            "engine": "aurora-mysql",
+            "engine_mode": "provisioned",
+            "database_name": "store",
+            "master_username": "store",
+            "manage_master_user_password": True,
+            "storage_encrypted": True,
+            "backup_retention_period": int(sizing.get("backup_days") or 7),
+            "deletion_protection": bool(sizing.get("deletion_protection")),
+            "serverlessv2_scaling_configuration": [scaling],
+        },
+        group,
+    )
+    instances = [
+        Decl(
+            "aurora-instance",
+            names.unique(f"{database}-writer"),
+            {"instance_class": "db.serverless", "engine": "aurora-mysql"},
+            database,
+        )
+    ]
+    if sizing.get("reader"):
+        instances.append(
+            Decl(
+                "aurora-instance",
+                names.unique(f"{database}-reader"),
+                {"instance_class": "db.serverless", "engine": "aurora-mysql"},
+                database,
+            )
+        )
+    return [cluster, *instances]
 
 
 LAMBDA_ALIASES = frozenset({"lambda", "aws_lambda_function"})
@@ -278,6 +304,10 @@ async def build(
     revision = int(graph.get("revision", 0))
     existing = {str(item["handle"]) for item in graph.get("components", []) if item.get("handle")}
     decls, skipped = _prepare_declarations(decls, existing)
+    # Where each networked resource goes (subnet tier, AZ, VPC) and what secures it.
+    placing = _Placing(ctx, graph)
+    decls, edges, misplaced = await placing.place(decls, edges)
+    skipped += misplaced
     await ctx.step(
         "plan",
         AGENT,
@@ -316,7 +346,8 @@ async def build(
             asked = signature
             revised = await revise(errors, decls, edges)
             if revised is not None and (revised[0] or revised[1]):
-                decls, edges = revised
+                # Place the revision afresh: a model revision tends to drop what placement added.
+                decls, edges, _ = await placing.place(*placing.strip(*revised))
                 patched, added = patch(text, decls, edges, lines_of)
                 continue
         stripped = strip_unknown_keys(patched, errors, decls)
@@ -339,8 +370,12 @@ async def build(
             data={"diagnostics": result.get("diagnostics", [])},
         )
     kept = [decl for decl in decls if decl.line().strip() in {line.strip() for line in added}]
+    where = {item["handle"]: item for item in placing.placed}
     notes = [
-        f"Add `{decl.alias} {decl.handle}`" + (f" in `{decl.parent}`" if decl.parent else "") for decl in kept
+        f"Add `{decl.alias}` {places.describe(where[decl.handle])} — {where[decl.handle]['why']}"
+        if decl.handle in where
+        else f"Add `{decl.alias} {decl.handle}`" + (f" in `{decl.parent}`" if decl.parent else "")
+        for decl in kept
     ]
     notes += [
         f"Connect `{edge.source}` → `{edge.target}` ({edge.intent})" for edge in edges if edge.line() in added
@@ -353,6 +388,39 @@ async def build(
         base_revision=int(result.get("baseRevision", revision)),
         data={"octoPatch": [decl.line() for decl in kept] + [e.line() for e in edges if e.line() in added]},
     )
+
+
+class _Placing:
+    """Placement for one build: re-runnable on a model revision without duplicating its additions."""
+
+    def __init__(self, ctx: SkillContext, graph: dict[str, Any]) -> None:
+        self._ctx = ctx
+        self._graph = graph
+        self._created: set[str] = set()
+        self.placed: list[dict[str, Any]] = []
+
+    async def place(self, decls: list[Decl], edges: list[Edge]) -> tuple[list[Decl], list[Edge], list[str]]:
+        own = {decl.handle for decl in decls}
+        decls, edges, self.placed, advice = places.resolve(
+            decls,
+            edges,
+            self._graph,
+            choices=self._ctx.report.get("placementChoices"),
+            region=str(self._ctx.request.context.get("region") or "") or None,
+        )
+        self._created |= {decl.handle for decl in decls} - own
+        if self.placed:
+            self._ctx.report["placement"] = self.placed[:20]  # this design round's decisions
+            await self._ctx.step(
+                "placement", AGENT, placed=[places.describe(item) for item in self.placed][:10]
+            )
+        return decls, edges, advice
+
+    def strip(self, decls: list[Decl], edges: list[Edge]) -> tuple[list[Decl], list[Edge]]:
+        """The model's own declarations: what placement added last time is added again."""
+        kept = [decl for decl in decls if decl.handle not in self._created]
+        links = [e for e in edges if e.source not in self._created and e.target not in self._created]
+        return kept, links
 
 
 class _Handles:
@@ -373,11 +441,19 @@ def plan(intent: Intent, components: list[dict[str, Any]]) -> tuple[list[Decl], 
     wants = intent.wants
     decls: list[Decl] = []
     subnet = _pick_subnet(components)
-    if ("function" in wants or "database" in wants) and subnet is None:
+    vpc = _vpc_of(subnet, components)
+    if ({"function", "database", "server"} & wants) and subnet is None:
         network = _network(intent, names)
         decls += network
-        subnet = network[1].handle
+        vpc, subnet = network[0].handle, network[1].handle
     function = _function(intent, names, subnet) if "function" in wants else None
+    # No parent: placement picks the subnet (tier, AZ) and the security group from the topology.
+    server = _server(intent, names) if "server" in wants else None
+    guard = (
+        Decl("sg", names.unique(f"{function.handle}-sg"), {"description": f"{function.handle} function"}, vpc)
+        if function is not None and function.parent is not None and vpc is not None
+        else None
+    )
     queues = _queues(intent, names) if "queue" in wants else []
     bucket = (
         Decl(
@@ -389,8 +465,13 @@ def plan(intent: Intent, components: list[dict[str, Any]]) -> tuple[list[Decl], 
         else None
     )
     database = _database(intent, names, subnet) if "database" in wants and subnet is not None else []
-    decls += [item for item in (function, *queues, bucket, *database) if item is not None]
+    decls += [item for item in (function, guard, server, *queues, bucket, *database) if item is not None]
     edges: list[Edge] = []
+    if function is not None and guard is not None:
+        # A function in a VPC needs a security group (`vpc_config.security_group_ids` is required).
+        edges.append(Edge(function.handle, guard.handle, "secured_by"))
+    if server is not None and database:
+        edges.append(Edge(server.handle, database[-1].handle, "reads_writes"))
     if function is not None:
         if queues:
             edges.append(Edge(queues[0].handle, function.handle, "triggers"))
@@ -429,6 +510,23 @@ def _function(intent: Intent, names: _Handles, subnet: str | None) -> Decl:
     if intent.production or intent.cost:
         attrs["architectures"] = ["arm64"]
     return Decl("lambda", names.unique(f"{intent.base}-fn"), attrs, parent=subnet)
+
+
+#: EC2 resolves this SSM parameter to the latest Amazon Linux 2023 AMI of the region at launch.
+AL2023_AMI = network_access.AL2023_AMI
+
+
+def _server(intent: Intent, names: _Handles) -> Decl:
+    bastion = bool(re.search(r"\b(bastion|jump ?box)\b", intent.text.lower()))
+    attrs: dict[str, Any] = {
+        "ami": AL2023_AMI,
+        "instance_type": "t3.small" if intent.production else "t3.micro",
+        "associate_public_ip_address": bastion,
+        "monitoring": intent.production,
+        "metadata_options": [{"http_tokens": "required", "http_endpoint": "enabled"}],
+        "root_block_device": [{"encrypted": True, "volume_type": "gp3", "volume_size": 20}],
+    }
+    return Decl("ec2", names.unique(f"{intent.base}-{'bastion' if bastion else 'server'}"), attrs)
 
 
 def _queues(intent: Intent, names: _Handles) -> list[Decl]:
@@ -556,6 +654,14 @@ def repair(text: str, errors: list[dict[str, Any]], added: set[str]) -> tuple[st
         ]
         removed |= {line.strip() for line in lines if line.strip() in added} - {line.strip() for line in kept}
     return "\n".join(kept), removed
+
+
+def _vpc_of(subnet: str | None, components: list[dict[str, Any]]) -> str | None:
+    """The handle of the VPC an existing subnet lives in."""
+    by_id = {str(item.get("id")): item for item in components}
+    found = next((item for item in components if item.get("handle") == subnet), None)
+    parent = by_id.get(str(found.get("parentId"))) if found is not None else None
+    return str(parent["handle"]) if parent is not None and parent.get("kind") == "aws_vpc" else None
 
 
 def _pick_subnet(components: list[dict[str, Any]]) -> str | None:

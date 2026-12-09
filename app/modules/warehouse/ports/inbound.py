@@ -15,6 +15,7 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from app.shared.authz import ActorContext
+from app.shared.vocabulary import ActorRef
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +155,46 @@ class WarehousePort(Protocol):
 
     async def proposal_preview(self, org_id: UUID, proposal_id: UUID) -> ProposalPreviewDTO | None:
         """Plan a proposal against the current head without applying it (impact pricing)."""
+
+    async def preview_ops(
+        self, org_id: UUID, architecture_id: UUID, ops: Sequence[dict[str, Any]]
+    ) -> GraphDTO | None:
+        """The graph ``ops`` would produce on the current head (dry run; ``None`` = invalid)."""
+
+    async def open_proposals(
+        self, org_id: UUID, architecture_id: UUID, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """``[{id, title, baseRevision, ops, createdBy, createdAt}]``, newest first."""
+
+
+@dataclass(frozen=True, slots=True)
+class ImportAcceptDTO:
+    """The outcome of a system accept of a repository import (git auto-apply)."""
+
+    applied: bool
+    version_id: UUID | None = None
+    revision: int | None = None
+    #: why it was not applied: 'not-found' | 'not-open' | 'forbidden' | 'conflict' | 'rejected'
+    reason: str | None = None
+    message: str | None = None
+    paths: tuple[str, ...] = ()
+
+
+class ImportAcceptPort(Protocol):
+    """Apply a repository import without a person: the one apply path outside the warehouse UI.
+
+    Only an open ``terraform-import`` proposal, only as a ``system`` actor; a change that overlaps
+    platform edits made since ``since_revision`` is refused as a conflict (never merged)."""
+
+    async def accept_import(
+        self,
+        org_id: UUID,
+        architecture_id: UUID,
+        proposal_id: UUID,
+        *,
+        actor: ActorRef,
+        since_revision: int | None,
+    ) -> ImportAcceptDTO: ...
 
 
 @dataclass(frozen=True, slots=True)

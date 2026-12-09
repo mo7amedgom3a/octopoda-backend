@@ -16,6 +16,38 @@ placement:
   allowedParents:
     - {kind: aws_db_subnet_group, via: db_subnet_group_name}
 
+
+network:
+  summary: Lives in private subnets through its DB subnet group (one subnet per AZ).
+  reach: Callers reach the engine port only through a security-group reference (the database's group allows the caller's group), never a CIDR.
+  questions:
+    - id: tier
+      prompt: Where should the Aurora cluster live?
+      why: Decides whether anything outside the VPC can ever reach it.
+      options:
+        - id: private
+          label: Private subnets (recommended)
+          effect: No public endpoint. Only resources inside the VPC whose security group is allowed can connect; nothing on the internet can reach it.
+          recommended: true
+        - id: public
+          label: Publicly accessible
+          effect: Sets publicly_accessible and needs public subnets; the endpoint resolves to a public IP and is one security-group mistake away from the internet. Avoid for real data.
+    - id: access
+      prompt: Who needs to connect to the database?
+      why: A private database is reachable only from inside the VPC, so each client needs a path.
+      when: {tier: private}
+      options:
+        - id: app-only
+          label: Only the application (recommended)
+          effect: The database's security group allows the engine port from the application's security group only (a security-group reference). No person connects directly.
+          recommended: true
+        - id: admin-ssm
+          label: Application + admins via Session Manager
+          effect: Also lets admins tunnel with SSM port forwarding through an instance in the VPC; no inbound port is opened to the internet.
+        - id: admin-bastion
+          label: Application + admins via a bastion
+          effect: Adds a public bastion host; the database allows the engine port from the bastion's group. One more server to patch and watch.
+
 ui:
   shape: node
   defaultSize: {width: 240, height: 76}

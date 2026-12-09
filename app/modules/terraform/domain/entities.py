@@ -1,5 +1,6 @@
-"""Terraform entities: import jobs (plan.json → change set), export jobs (graph → HCL) and
-per-file ownership used by the sync loop. Artifacts (plans, bundles) live in S3."""
+"""Terraform entities: import jobs (plan.json → change set), export jobs (graph → HCL),
+generation plans (how the graph becomes Terraform, reviewed before it is used) and per-file
+ownership used by the sync loop. Artifacts (plans, bundles) live in S3."""
 
 from datetime import datetime
 from typing import Any
@@ -7,6 +8,7 @@ from uuid import UUID
 
 from pydantic import Field
 
+from app.modules.terraform.domain.generation_spec import PlanStatus, TerraformGenerationSpec
 from app.modules.terraform.domain.value_objects import (
     Coverage,
     ExportTarget,
@@ -16,6 +18,7 @@ from app.modules.terraform.domain.value_objects import (
     ManagedBy,
     SourceFile,
     UnmappedResource,
+    ValidationReport,
 )
 from app.shared.clock import utcnow
 from app.shared.entity import Entity
@@ -62,6 +65,29 @@ class ExportJob(Entity):
     requested_by: ActorRef
     created_at: datetime = Field(default_factory=utcnow)
     finished_at: datetime | None = None
+
+
+class TerraformPlan(Entity):
+    """A generation spec for one architecture, written against one graph revision.
+
+    ``draft`` until a person approves it, ``superseded`` once another plan is approved (or a newer
+    draft replaces it). The approved plan shapes the Terraform people see and export; it is
+    *stale* (computed, not stored) while the head's revision is past ``base_revision``.
+    """
+
+    org_id: UUID
+    architecture_id: UUID
+    base_revision: int
+    spec: TerraformGenerationSpec = Field(default_factory=TerraformGenerationSpec)
+    status: PlanStatus = PlanStatus.DRAFT
+    summary: str | None = None
+    validation: ValidationReport | None = None
+    run_id: UUID | None = None  # the agent run that wrote it, when an agent did
+    created_by: ActorRef
+    approved_by: ActorRef | None = None
+    approved_at: datetime | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
 
 
 class FileOwnership(Entity):

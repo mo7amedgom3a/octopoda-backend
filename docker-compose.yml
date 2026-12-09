@@ -15,10 +15,15 @@ x-backend: &backend
     REDIS_URL: redis://redis:6379/0
     TEMPORAL_HOST: temporal:7233
     TEMPORAL_NAMESPACE: default
-    S3_ENDPOINT_URL: http://localstack:4566
+    # Artifacts default to the local filesystem (`ARTIFACTS_DIR`). Point S3_ENDPOINT_URL at
+    # `localstack:4566` (profile `aws`) only when that service is running: an unreachable
+    # endpoint makes every scan wait on boto3 retries.
   volumes:
     - ./app:/app/app
     - ./migrations:/app/migrations
+    - ./skills:/app/skills:ro
+    # The mock repository source serves these fixtures (`provider: "mock"`).
+    - ./examples:/app/examples:ro
     - ./secrets:/run/secrets:ro
   restart: unless-stopped
 

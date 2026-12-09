@@ -203,6 +203,9 @@ class ScanPlan:
     commands: tuple[SandboxCommand, ...]
     addresses: dict[str, str]
     source_addresses: dict[str, str]
+    #: The sandbox image: ``scanner`` (HCL tools, no providers) or ``workbench`` (also an offline
+    #: provider mirror, so ``init``/``validate``/``plan`` run). Remote backends honour it.
+    image_key: str = "scanner"
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -219,6 +222,7 @@ class ScanPlan:
             "commands": [command.to_payload() for command in self.commands],
             "addresses": dict(self.addresses),
             "source_addresses": dict(self.source_addresses),
+            "image_key": self.image_key,
         }
 
     @classmethod
@@ -239,6 +243,7 @@ class ScanPlan:
             source_addresses={
                 str(key): str(value) for key, value in (data.get("source_addresses") or {}).items()
             },
+            image_key=str(data.get("image_key") or "scanner"),
         )
 
 

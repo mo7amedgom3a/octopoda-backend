@@ -1,21 +1,103 @@
 # `git_integration` module
 
-> **Status: phase 1 implemented (1 Dec 2026) — mocked repository sync.** Plan and decisions:
-> [PLAN.md](PLAN.md). Phase 2 (GitHub App webhooks, posting the PR comment) is designed, not built.
+> **Status: phase 2 implemented (5 Dec 2026) — GitHub App, scoped sync, PR comment, repository
+> analyst. Phase 3 (two-way sync) in progress (8 Dec 2026): reconcile import, ledger, export.** Plan and decisions: [PLAN.md](PLAN.md). Operator guide:
+> [docs/git/github-app.md](../../../../docs/git/github-app.md).
 
-### What is live (phase 1)
+### What is live
 
 | Piece | Where |
 | --- | --- |
-| Mock repo source: `octopoda-examples/<dir>` → `examples/<dir>` (Terraform files only, content-SHA "commit") | `infrastructure/mock_source.py` (`RepoSource` port — the GitHub App source plugs in here) |
-| Binding (admin): `POST/GET/DELETE /v1/architectures/{a}/git/repository`; `GET /v1/git/sources` | `application/services.py`, migration `0008` (`git.repositories.architecture_id`) |
-| Sync: `POST /v1/architectures/{a}/git/syncs` (Idempotency-Key, 202), `GET …/git/syncs`, `GET /v1/orgs/{org}/git/syncs/{id}` | `application/runner.py` — fetch → **one sandbox pass** (scanners on the repo HCL + credential-free `terraform plan`) → `PlanImportPort.import_plan` (proposal) → diff + cost delta → `ci_syncs.report` |
-| PR comment markdown (what phase 2 posts): `GET /v1/orgs/{org}/git/syncs/{id}/comment` | `domain/report.py` (pure renderer, verdict, component diff) |
-| PR comment for a version range: `GET /v1/architectures/{a}/pr-comment?from=&to=` (`ver_…`, `3` or `v3`) → `{markdown, report}`; no binding needed | `application/range_comment.py`: versions (`VersionLookup` + snapshots) → component/connection diff by handle; evidence `FindingsDeltaPort` → new/fixed; latest estimate per version → cost |
-| Sync Health `github` adapter ("Git repository"), audit `git.repository_connected/disconnected`, `git.sync_started/finished`, events `git.sync.completed/failed` | |
+| **GitHub App**: install URL with a signed single-use state, setup callback, installations and the repository picker (`GET /v1/orgs/{org}/git/installations`, `…/{id}/repositories`), App JWT → cached installation tokens | `application/services.py`, `application/install_state.py`, `infrastructure/github/client.py` |
+| **Signed webhooks**: `POST /v1/adapters/github/events` (HMAC-SHA256, delivery-id dedupe, size cap, per-installation limit) dispatching `push`, `pull_request`, `installation`, `installation_repositories` | `api/router.py`, `application/webhooks.py`, `domain/webhooks.py` |
+| Repository scope: `rootPath` (the Terraform root), `rootPaths` (watched folders), `branches` (globs); one binding per architecture; migration `0015` | `domain/entities.py`, `application/policy.py` |
+| Sync: `POST /v1/architectures/{a}/git/syncs` (Idempotency-Key, 202), `GET …/git/syncs`, `GET /v1/orgs/{org}/git/syncs/{id}` | `application/runner.py` — fetch → **A9 analyst** → **one sandbox pass** (scanners + credential-free plan) → `PlanImportPort.import_plan` (proposal) → diff + cost → fix PR → PR comment → `ci_syncs.report` |
+| **PR comment**: posted/updated in place per pull request (content-hash idempotent) through the App; the markdown preview is `GET /v1/orgs/{org}/git/syncs/{id}/comment` | `application/publisher.py`, `domain/report.py` |
+| **Fix PR**: corrections the analyst made become one commit on `octopoda/repo-fix-…` and a PR against the default branch; never pushes the base branch | `infrastructure/github/client.py` (`commit_files`, `open_pull_request`), `application/publisher.py` |
+| **PR monitoring**: `pull_request` events keep `git.pull_requests` in step (head, merged, closed, merge commit) and re-sync the head; merged PRs sync the base branch; `GET /v1/orgs/{org}/git/pull-requests` | `application/webhooks.py`, `api/router.py` |
+| Repository source: `octopoda-examples/<dir>` fixtures (mock) or the App's tarball (bounded extraction: no links, no traversal) | `infrastructure/mock_source.py`, `infrastructure/github/source.py` |
+| PR comment for a version range: `GET /v1/architectures/{a}/pr-comment?from=&to=` | `application/range_comment.py` |
+| Sync Health `github` adapter ("Git repository"), audit `git.*`, events `git.sync.completed/failed` | |
 
-A failed plan still stores the scanner findings; cost/diff failures are report notes, not failures.
-Repo-scan findings are evidence with `version_id = null` (run trigger `repo-sync`).
+### Phase 3: two-way sync (8 Dec 2026, in progress)
+
+| Piece | Where |
+| --- | --- |
+| **Infra inventory** of a repository (Terraform/OpenTofu, CloudFormation, SAM, CDK, Pulumi, Serverless, k8s, Helm, compose, Dockerfile, CI) plus the app profile; a repo with no Terraform syncs as `import: skipped(no-terraform)` | `app/shared/repo_inventory.py`, `application/runner.py` |
+| **Agents read the bound repo through the App** (`RepoSnapshotPort`), not public HTTP | `application/snapshots.py`, `agents/adapters/bound_repository_adapter.py` |
+| **Reconcile import** (add/update/remove/edges; matched by `octopoda:component` tag → export address → sourceRef → kind+handle; removals scoped to the root) with an **export baseline** (three-way merge) | `terraform/application/reconcile.py` |
+| Two plan roots per sync: the hand-written root (read-only input, no merge base) and the **managed folder** `<root>/octopoda/` (merge base: `export_baseline`) | `application/runner.py` (`split_managed`) |
+| **Ledger and cursor** (migration `0018`): binding settings (`managed_path`, `auto_push`, `auto_apply`, `sync_branch`), `last_imported_sha`, `last_exported_*`, `export_baseline`/`pending_baseline`, `git.sync_links`, `git.onboardings`, `versions.source_commit` | `domain/entities.py`, `infrastructure/` |
+| **Export** (platform → git): render (module layout, approved spec) → credential-free plan (a failing plan blocks the push) → one commit on the sync branch, folder replaced exactly → rolling PR. A sweeper (`GIT_EXPORT_ENABLED`, off by default) or `POST /v1/architectures/{a}/git/exports` ("Push now", 202). | `application/export.py` |
+| State and settings: `GET /v1/architectures/{a}/git/state` (`in_sync`, `platform_ahead`, `git_ahead`, `diverged`, `unlinked`), `PATCH /v1/architectures/{a}/git/repository` (admin) | `application/sync_state.py`, `application/services.py` |
+
+The two-way sync rests on four invariants:
+
+- The export writes only under the managed folder (path guard). It never touches the default branch and never force-pushes: an open sync PR is fast-forwarded, otherwise a fresh `…/v<seq>` branch is cut.
+- An open sync PR's baseline is `pending_baseline`. It becomes the merge base only when the PR merges (webhook). Reconciling `main` against an unmerged export would read the platform's new components as "removed in git".
+- A version that came from git (`source_commit`) is never pushed back.
+- Our own sync PR is not synced: its content is the platform's render, already planned before the push.
+
+**Auto-apply (G6).** After a sync of the watched default branch, each root's import proposal is
+accepted as the system (`git-auto-apply`), through the warehouse's `ImportAcceptPort`. That port
+takes only an open `terraform-import` proposal, and only from a system actor. The version gets
+`source_commit` and an `in` ledger link, so it is never pushed back.
+
+A change is **held** for a person when:
+
+- auto-apply is off for the binding;
+- it is not the default branch;
+- it is the binding's first import;
+- the sync found a critical finding;
+- it removes more than `GIT_AUTO_APPLY_MAX_REMOVALS` (10) components or makes more than `GIT_AUTO_APPLY_MAX_OPS` (150) changes.
+
+It is a **conflict** (state `diverged`, event `git.sync.conflict`, never merged) when it touches a
+path the platform changed after the newest revision git is known to hold (the last export or the
+last applied commit). The PR comment says which of these happened.
+
+The export renders only what the managed folder owns. Components imported from another root are
+that code's, so they are left out. A version made only of those counts as exported, with nothing
+pushed.
+
+**Onboarding (G2).** `POST /v1/architectures/{a}/git/onboarding` (engineer+, Idempotency-Key,
+202) and `GET …/git/onboarding` (the latest) take a newly bound repository from "connected" to
+"a proposal with an assessment". The runner is `application/onboarding.py`, in process. It
+records each step in `report.steps` and emits `git.onboarding.updated`.
+
+1. **Snapshot and detect.** The App tarball gives the inventory.
+2. **Import or design.**
+   - If the bound root has Terraform, the first sync runs. Its reconcile import is the proposal.
+     It is held, because a first import is never auto-applied.
+   - Otherwise a `planner` run designs from the bound repository. It gets `context.onboarding`,
+     reads the repository through the App, and uses other IaC as design input. A run that stops at
+     the requirement choices leaves the onboarding `waiting`. Answering them in the agent panel
+     resumes the same run, and the next `GET` carries the onboarding on.
+3. **Assess.** An `assess` run (A6+) scans the head and the proposal in the sandbox, then points
+   the security, cost and reliability specialists at the proposal's graph. It returns `assessment`:
+   - `security`: findings by severity, introduced, blocking, fixes
+   - `cost`: current, proposed and delta, plus levers
+   - `reliability`
+   - `review`: a verdict of `ok`, `attention` or `blocked`
+
+   A failed assessment is reported in `assessment.skipped`. It does not fail the onboarding.
+4. **Report.** `otherIac` lists the non-Terraform stacks found and how each was used.
+
+The agent runs act as the person who started the onboarding: their role and scopes, snapshotted
+in `created_by`. Nothing is applied: a person accepts the proposal. One onboarding runs per
+architecture at a time; a second `POST` while one is in flight returns it.
+
+The studio (G7, `octopoda-front/src/features/git`) shows:
+- the onboarding as steps, with the infrastructure found and the assessment;
+- the two-way state, the rolling sync PR, the auto-push and auto-apply toggles, and "Push now";
+- a git-conflict notice on the proposal a merge conflicted on;
+- commit chips on versions;
+- a Sync health page with the git timeline.
+
+A held auto-apply names the proposals that wait for review (`autoApply.pending`).
+
+A failed plan still stores the scanner findings; cost/diff/comment/pull-request failures are report
+notes, not failures. Repo-scan findings are evidence with `version_id = null` (run trigger
+`repo-sync`). The analyst is optional (`AGENTS_REPO_ANALYST`) and skipped without a model.
 
 Owns the **GitHub loop**: connect a repository, receive CI/webhook events, trigger imports,
 comment on pull requests with the architecture impact, and open PRs from accepted proposals.
@@ -71,8 +153,11 @@ Product references: [GI-1…GI-5](../../../../docs/product_context/06-prd-v3.md)
 - **Does not push to `main`/default branch.** Only a proposal branch/PR; the human merges.
 - **Does not act as the CI runner.** It receives results and opens PRs through the GitHub API.
 - **Does not support GitLab in the MVP** (P2 parity).
-- **Does not store webhook secrets in plaintext** in the database/UI; use the platform secret
-  store or a scoped secret reference.
+- **Does not store webhook secrets in plaintext** in the database/UI; the App secret and private
+  key live in the deployment environment.
+- **Does not let the analyst escape the checkout.** Commands are argv (no shell) from an allowlist;
+  writes are limited to `.tf`/`.tfvars`/`.hcl` inside the watched folders; no network, no cloud
+  credentials, bounded outputs; repository text is data, never instructions.
 - **Does not resolve architecture conflicts.** It displays them and links to the change
   set/proposal.
 - **Does not own versions.** It links a commit SHA and requests a version; `versions` owns it.
@@ -126,19 +211,24 @@ sequenceDiagram
 
 | Path | Purpose | Status |
 | --- | --- | --- |
-| `module.py` | `ModuleSpec` (workflows not registered yet) | wired |
-| `api/router.py` | Empty router | empty |
-| `api/schemas.py` | Webhook/PR request/response | stub |
-| `application/services.py` | Connection, webhook, PR comment, proposal PR | stub |
-| `application/commands.py`, `queries.py`, `dto.py` | Intents/reads/outputs | stub |
-| `domain/entities.py` | Connection, delivery, PR, comment | implemented |
-| `domain/value_objects.py` | Repo ref, commit SHA, signature, PR number | implemented |
-| `domain/repositories.py` | Connection/delivery/PR repositories | stub |
-| `ports/inbound.py` | Git facade | stub |
-| `ports/outbound.py` | Terraform/warehouse/evidence/versions/sync/GitHub API/storage | stub |
-| `infrastructure/` | Persistence, GitHub client | stub |
-| `workflows/` | Webhook/PR workflows + activities | stub |
-| `adapters/` | Module adapters | empty |
+| `module.py` | `ModuleSpec` (webhook dispatch is in-process today) | wired |
+| `api/router.py` | Bind, syncs, comment, installations, picker, webhook, pull requests | implemented |
+| `api/schemas.py` | Public request/response shapes (camelCase) | implemented |
+| `application/services.py` | Installation, binding, sync, comment, PR list | implemented |
+| `application/webhooks.py` | Verify/dedupe/dispatch, PR tracking | implemented |
+| `application/runner.py` | The sync job: fetch → analyst → scan/plan → import → impact → fix PR → comment | implemented |
+| `application/publisher.py` | PR comment (idempotent) and fix PR | implemented |
+| `application/install_state.py` | Signed, single-use install state | implemented |
+| `application/policy.py` | Roles, root/branch normalization | implemented |
+| `domain/entities.py` | Installation, repository, delivery, sync, pull request, comment | implemented |
+| `domain/webhooks.py` | Signature, event parsing, touched paths | implemented |
+| `domain/report.py` | Comment/PR body renderers, verdicts, diffs | implemented |
+| `domain/repositories.py` | `GitStore` protocol | implemented |
+| `ports/outbound.py` | Repo source, GitHub read/write, analyst, scanner, importer, graph/cost reader, publisher | implemented |
+| `infrastructure/github/` | App client (JWT, tokens, comments, commits, PRs), tarball source | implemented |
+| `infrastructure/repositories.py` | SQL store | implemented |
+| `adapters/` | evidence, terraform, warehouse, versions, agents (analyst), rate limit | implemented |
+| `workflows/` | Temporal workflows (not used: the sync runs in-process) | stub |
 
 ## Public contract (target)
 
@@ -192,18 +282,24 @@ Outbound ports:
 
 ## Planned API
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `POST` | `/v1/adapters/github/events` | GitHub webhook (HMAC, no org in path) |
-| `POST` | `/v1/orgs/{orgId}/projects/{projectId}/git/connect` | Connect/bind repo |
-| `GET` | `/v1/orgs/{orgId}/projects/{projectId}/git` | Connection status |
-| `DELETE` | `/v1/orgs/{orgId}/projects/{projectId}/git` | Disconnect |
-| `POST` | `/v1/orgs/{orgId}/proposals/{proposalId}/pull-request` | Open a proposal PR |
-| `POST` | `/v1/ci/results` | CI action result upload (or via webhook) |
-| `POST` | `/v1/orgs/{orgId}/architectures/{a}/exports/{exportId}/pr` | Attach an export to a PR (P1) |
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/v1/adapters/github/events` | HMAC only | GitHub webhook: 202 accepted/ignored/duplicate, 401 bad signature, 404 not configured, 413, 429 |
+| `GET` | `/v1/git/setup` | signed state | App setup callback → 302 back to the studio |
+| `POST` | `/v1/architectures/{a}/git/connect-url` | admin | App install URL with a signed single-use state |
+| `GET` | `/v1/orgs/{org}/git/installations` | admin | the org's installations and how many repositories are bound |
+| `GET` | `/v1/orgs/{org}/git/installations/{id}/repositories` | admin | the picker (server-minted installation token) |
+| `POST/GET/DELETE` | `/v1/architectures/{a}/git/repository` | admin / read | bind (provider, installation, fullName, rootPath, rootPaths, branches), read, unbind |
+| `GET` | `/v1/git/sources` | read | providers that can be bound (GitHub lists per installation) |
+| `POST` | `/v1/architectures/{a}/git/syncs` | engineer+ | pull now (`Idempotency-Key`, 202) |
+| `GET` | `/v1/architectures/{a}/git/syncs` | read | sync history (cursor) |
+| `GET` | `/v1/orgs/{org}/git/syncs/{id}` | read | one sync: steps, plan, import, findings, cost, agent, fix PR |
+| `GET` | `/v1/orgs/{org}/git/syncs/{id}/comment` | read | the markdown the App posts |
+| `GET` | `/v1/architectures/{a}/pr-comment?from=&to=` | read | comment between two versions |
+| `GET` | `/v1/orgs/{org}/git/pull-requests` | read | PRs Octopoda opened/tracked, with state and version link |
 
-Webhook path must be public but signature-verified, rate-limited and size-limited. Never put a
-secret in the query string.
+The webhook path is public but signature-verified, deduplicated, rate-limited and size-limited.
+No secret is ever put in a query string.
 
 ## Events and workflows
 
@@ -279,20 +375,21 @@ enforce every rule. Design: [data model](../../../docs/data-model.md); columns:
 
 ## Open questions / next steps
 
-1. **GitHub App vs CI action:** product mentions both. Decide the primary flow; the action is
-   simpler for MVP and avoids broad app permissions.
-2. **Webhook secrets storage:** platform secret manager vs per-connection encrypted secret; no
-   plaintext.
-3. **Repo binding cardinality:** one per project (current product model) vs per architecture.
-4. **PR comment ownership:** action posts vs backend posts. Backend posting needs a token with
-   `pull_request:write`; action posting keeps it in customer CI.
-5. **Merge→version timing:** is the version created when the change set is accepted, or only
-   after merge? Product says merge creates a version linked to the commit; reconcile with the
-   warehouse version flow.
-6. **GitLab:** P2; keep provider port abstract.
-7. **Monorepo roots:** multiple Terraform roots per repo; model as multiple `RepoBinding`s or a
-   list of roots. Decide.
-8. **Large artifacts:** upload to S3 with signed URLs rather than webhook body.
+1. ~~**GitHub App vs CI action:**~~ **answered** — the App is the primary flow (phase 2); a CI
+   action could post to the same endpoints later.
+2. ~~**Webhook secrets storage:**~~ **answered** — one App-level secret in the deployment env; no
+   per-tenant secret is stored.
+3. ~~**Repo binding cardinality:**~~ **answered** — one binding per architecture (migration `0008`),
+   one root per binding with extra watched folders.
+4. ~~**PR comment ownership:**~~ **answered** — the backend posts through the App.
+5. **Merge→version timing:** the merge triggers a sync of the base branch; the version link is set
+   when the resulting proposal is applied (or the head version when the import shows no changes).
+   Auto-apply on merge is deliberately not implemented.
+6. **GitLab:** P2; the provider port stays abstract.
+7. ~~**Monorepo roots:**~~ **answered** — `rootPath` + `rootPaths` on one binding.
+8. **Large artifacts:** still using bounded tarballs (40 MB cap); an S3 hand-off is a later step.
+9. **Persistent analyst sessions:** the sandbox is re-materialized per command on hosted backends;
+   a long-lived session is a later optimisation (see PLAN).
 
 ## Related
 

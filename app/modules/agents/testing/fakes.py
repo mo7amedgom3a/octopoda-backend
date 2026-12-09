@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
@@ -40,6 +40,16 @@ ALIASES = {
     "db-subnet-group": "aws_db_subnet_group",
     "nat": "aws_nat_gateway",
     "lb": "aws_lb",
+    "ec2": "aws_instance",
+    "sg": "aws_security_group",
+    "sg-rule": "aws_security_group_rule",
+    "igw": "aws_internet_gateway",
+    "route-table": "aws_route_table",
+    "route": "aws_route",
+    "route-association": "aws_route_table_association",
+    "ec2-connect": "aws_ec2_instance_connect_endpoint",
+    "vpc-endpoint": "aws_vpc_endpoint",
+    "instance-profile": "aws_iam_instance_profile",
 }
 KIND_ALIAS = {kind: alias for alias, kind in ALIASES.items()}
 _EDGE = re.compile(r"^\s*(\S+)\s+->\s+(\S+)\s*:\s*(\S+)")
@@ -67,11 +77,18 @@ class FakeBackends:
     revision: int = 1
     proposals: list[JsonDict] = field(default_factory=list)
     repository_result: JsonDict | None = None
+    #: The architecture's bound repository (``BoundRepositoryBackend.describe``); ``None`` → unbound.
+    bound_result: JsonDict | None = None
     #: What ``sandbox_validate`` / ``sandbox_scan`` report (``verifications`` records the calls).
     verify_result: JsonDict = field(
         default_factory=lambda: {"ok": True, "steps": [], "diagnostics": [], "findings": []}
     )
     verifications: list[JsonDict] = field(default_factory=list)
+    verify_results: list[JsonDict] = field(default_factory=list)
+    #: What ``propose_changes`` answers instead of creating (e.g. a stale-revision error), once each.
+    propose_errors: list[JsonDict] = field(default_factory=list)
+    #: ``proposal_graph`` answers: proposal id → ``{revision, components, connections}``.
+    proposal_graphs: dict[str, JsonDict] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         by_handle = {item["handle"]: item for item in self.components}
@@ -90,6 +107,11 @@ class FakeBackends:
             "components": list(self.components),
             "connections": list(self.connections),
         }
+
+    async def proposal_graph(self, org_id: UUID, architecture_id: UUID, proposal_id: UUID) -> JsonDict | None:
+        """``proposal_graphs[str(proposal_id)]`` (a test seeds what the proposal would produce)."""
+        found = self.proposal_graphs.get(str(proposal_id))
+        return {**found, "proposalId": str(proposal_id)} if found is not None else None
 
     async def validate(self, org_id: UUID, architecture_id: UUID, ops: Any) -> JsonDict:
         known = {item["id"] for item in self.components}
@@ -110,6 +132,8 @@ class FakeBackends:
     async def propose(
         self, actor: ActorContext, org_id: UUID, architecture_id: UUID, **draft: Any
     ) -> JsonDict:
+        if self.propose_errors:
+            return {"error": dict(self.propose_errors.pop(0))}
         key = draft.get("idempotency_key")
         for existing in self.proposals:
             if key is not None and existing.get("idempotency_key") == key:
@@ -234,6 +258,12 @@ class FakeBackends:
             "diagnostics": [],
         }
 
+    async def changes(self, org_id: UUID, architecture_id: UUID, proposal_id: UUID) -> JsonDict:
+        return {
+            "changes": [{"path": "modules/compute/main.tf", "status": "modified", "added": 12, "removed": 0}],
+            "files": 6,
+        }
+
     async def verify(
         self,
         actor: ActorContext,
@@ -245,13 +275,32 @@ class FakeBackends:
         scan: bool,
         run_id: UUID | None = None,
         on_started: Callable[[], Awaitable[None]] | None = None,
+        ops: Sequence[JsonDict] | None = None,
+        plan: bool = False,
     ) -> JsonDict:
         self.verifications.append(
-            {"proposalId": str(proposal_id) if proposal_id else None, "scan": scan, "runId": run_id}
+            {
+                "proposalId": str(proposal_id) if proposal_id else None,
+                "scan": scan,
+                "runId": run_id,
+                "ops": len(ops) if ops is not None else None,
+                "plan": plan,
+            }
         )
         if on_started is not None:
             await on_started()
-        return dict(self.verify_result)
+        if self.verify_results:  # scripted verdicts, one per call (a failing draft, then a fix)
+            return dict(self.verify_results.pop(0))
+        result = dict(self.verify_result)
+        if scan and not result.get("findings") and "error" not in result:
+            # A scan finds what the world's evidence says is wrong (pinned to handles, like Checkov).
+            handles = {item["id"]: item["handle"] for item in self.components}
+            result["findings"] = [
+                {**item, "handle": handles.get(str(item.get("componentId")))}
+                for item in self.findings
+                if not item.get("orphaned")
+            ]
+        return result
 
     def backends(self) -> ToolBackends:
         evidence = _Evidence(self)
@@ -264,7 +313,11 @@ class FakeBackends:
             sync=self,
             sandbox=self,
             repository=self,
+            bound_repository=self,
         )
+
+    async def describe(self, org_id: UUID, architecture_id: UUID) -> JsonDict | None:
+        return None if self.bound_result is None else dict(self.bound_result)
 
 
 @dataclass(slots=True)

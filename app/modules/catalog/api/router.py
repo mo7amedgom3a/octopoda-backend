@@ -125,6 +125,7 @@ def _summary(kind: KindDTO) -> KindSummaryOut:
         icon_key=kind.icon_key,
         icon_url=kind.icon_url,
         required_attrs=kind.required_attrs,
+        network_scope=(hints.get("network") or {}).get("scope"),
         shape=hints.get("shape"),
         default_size=hints.get("defaultSize"),
         color=hints.get("color"),
@@ -136,6 +137,7 @@ def _detail(kind: KindDTO) -> KindOut:
         **_summary(kind).model_dump(),
         defaults=kind.defaults,
         ui_hints=kind.ui_hints,
+        network=kind.network,
         allowed_parents=kind.allowed_parents,
         parents=[
             KindParentOut(kind=parent.kind, via=parent.via, required=parent.required)

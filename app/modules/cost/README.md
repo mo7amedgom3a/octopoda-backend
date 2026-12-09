@@ -101,6 +101,30 @@ service's `usage`.
 Placement for a plain list without parents can go in `config`: `subnet_tier`,
 `availability_zone`, `vpc_id`.
 
+## Cost levers and scenarios
+
+A **lever** (`application/levers.py`) is one input a handler or hidden rule reads, so turning it
+moves the price exactly as the engine computes it. **Config** levers are Terraform attributes
+(`instance_type`, `root_block_device.0.volume_size`, `multi_az`, `desired_count`…). **Usage**
+levers are workload assumptions (`count`, `requests_per_month`, `avg_duration_ms`…). Enum options
+(instance types and classes, EBS types) are listed from the price book for the region with their
+unit price. The table per kind is `LEVERS`; the estimate-wide workload levers are `GLOBAL_LEVERS`.
+
+`application/scenario.py` runs a what-if on top of one loaded price book (pure, ~20 ms for a small
+architecture): baseline vs scenario, a **sensitivity** curve per requested lever (≤ 6 levers ×
+≤ 12 points, current value always included, log-spaced for volumes), a **tornado** (each lever
+alone at the neighbouring option / half–double / off–on, sorted by swing; levers that only mirror
+the workload value are skipped) and a **range** (every workload volume ×0.5 and ×2 by default).
+
+**Apply** (`scenario_changes.py`) splits the changes: config levers become `component.update` ops
+on `/overrides/<top-level attribute>` in a **proposal** (origin `cost`) that a person accepts;
+usage levers are saved in `cost.usage_assumptions`. The live estimate and evidence snapshots both
+read the saved assumptions (profile, workload, per-component usage), so they price the same
+workload. Request values still win over saved ones.
+
+ECS: a task definition is priced × the summed `desired_count` of the services that run it
+(matched by handle, family or id); `aws_ecs_service` itself has no separate charge.
+
 ## Rate cards
 
 Prices live in `rate_cards/<provider>/<service>.yaml`; the format is in
@@ -187,19 +211,23 @@ and reseed. To add a service, add a card, a handler in `application/handlers/`, 
 
 ```
 module.py                  ModuleSpec (router, workflow, activity, schedule hook)
-api/                       router.py (3 routes), schemas.py (camelCase)
+api/                       router.py (5 routes), schemas.py (camelCase)
 application/
   engine.py                validate → handlers → hidden rules → totals
   services.py              CostService (implements CostPort), graph_to_input, rate-card sync
   scope.py                 PricingScope: charge / charge_pooled / gap / assume / note
   graph_context.py         placement + edges over the input
   usage.py                 profiles + resolution
+  levers.py                cost levers per kind (config/usage), options from the price book
+  scenario.py              what-if: breakdown, sensitivity, tornado, range
+  scenario_changes.py      client lever values → validated levers, proposal ops, usage assumptions
   handlers/, hidden/       pricing logic (one file per family / rule)
   rate_cards.py            YAML → Sku; price_book.py: MemoryPriceBook
   ingest/                  aws_mappers.py (offer → mapper, EXPECTED), assembler.py, service.py
 domain/                    entities (Sku, PriceTier, PriceSource), inputs, estimate, pricing math
 ports/inbound.py           CostPort; ports/outbound.py: ArchitectureGraphSource, PriceListSource
-adapters/warehouse_adapter.py   WarehousePort.get_graph → public ids, overrides ← injected
+adapters/warehouse_adapter.py   WarehousePort.get_graph → public ids, overrides ← injected;
+                           WarehouseScenarioProposer (scenario config levers → proposal)
 infrastructure/            models (schema "cost"), mappers, SqlSkuRepository, aws_pricing.py (httpx)
 workflows/                 PricingIngestWorkflow, ingest_aws_offer activity, schedule.py
 rate_cards/aws/*.yaml      version-controlled prices
@@ -211,10 +239,14 @@ rate_cards/aws/*.yaml      version-controlled prices
 | --- | --- | --- |
 | `POST` | `/v1/cost/estimates` | Price a plain list: `{defaultRegion, profile, usageOverrides, services[], connections[]}` |
 | `POST` | `/v1/architectures/{architecture}/cost-estimate` | Price the live graph: `{profile, region?, usageOverrides, serviceUsage}` (`serviceUsage` keyed by `cmp_…` id or handle) |
+| `POST` | `/v1/architectures/{architecture}/cost-scenario` | What-if: `{profile?, region?, changes: {services: {<cmp id or handle>: {<lever>: value}}, global: {<lever>: value}}, sensitivity: [{serviceId?, lever}], tornado, tornadoLimit, range, rangeFactors}` → baseline, scenario, per-service levers, analyses. Nothing is saved |
+| `POST` | `/v1/architectures/{architecture}/cost-scenario/apply` | `{changes, profile?, title?}`: usage levers → saved assumptions, config levers → a proposal (`proposalId`) |
 | `GET` | `/v1/cost/profiles` | Usage presets |
 
-The architecture route needs the viewer role or the `arch:read` scope, and respects token project
-pinning. Errors: `OCTO_COST_INVALID_INPUT` (422), `OCTO_COST_UNSUPPORTED_REGION` (422),
+The architecture routes need the viewer role or the `arch:read` scope (apply: engineer or
+`arch:write`), and respect token project pinning. Lever keys inside `changes` are the engine's
+names (`instance_type`), not camel-cased; an unknown lever or out-of-range value is a 422 whose
+`paths` names it. Errors: `OCTO_COST_INVALID_INPUT` (422), `OCTO_COST_UNSUPPORTED_REGION` (422),
 `OCTO_COST_UNSUPPORTED_PROVIDER` (422), `OCTO_COST_PRICES_NOT_LOADED` (503).
 
 ## Data ownership
@@ -223,6 +255,7 @@ pinning. Errors: `OCTO_COST_INVALID_INPUT` (422), `OCTO_COST_UNSUPPORTED_REGION`
 | --- | --- | --- |
 | `cost.skus` | `Sku` | Global (no `org_id`); unique on provider, service_code, region, sku_code, purchase_option; GIN on `attributes` |
 | `cost.price_sources` | `PriceSource` | One row per rate card / bulk file; checksum + effective date |
+| `cost.usage_assumptions` | `UsageAssumptionRecord` | One row per architecture (`org_id` indexed): profile, workload overrides, per-component usage. Migration `0016_cost_usage_assumptions` |
 
 Migration `0005_cost_pricing` created these tables and dropped the unused `catalog.prices` and
 `catalog.price_dimensions`.

@@ -1,0 +1,27 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_iam_instance_profile
+  provider: aws
+  service: iam
+  canonicalKind: instance_profile
+  displayName: IAM instance profile
+  description: Gives an EC2 instance its IAM role (e.g. for Systems Manager).
+  icon: aws/service/security-identity/aws-identity-and-access-management
+  scopeLevel: global
+
+placement:
+  container: false
+  allowedParents: []
+
+ui:
+  shape: node
+  defaultSize: {width: 180, height: 64}
+  fieldOrder: [name]
+
+terraform:
+  resource: aws_iam_instance_profile
+  importFrom: [aws_iam_instance_profile]
+
+replaceOn: [name, name_prefix, path]

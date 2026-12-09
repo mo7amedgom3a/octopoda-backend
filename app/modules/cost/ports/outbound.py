@@ -3,6 +3,8 @@
 - :class:`ArchitectureGraphSource`: a stored architecture's components and connections, read
   through the warehouse's inbound port. Ids arrive already rendered as public ids
   (``cmp_…``/``edg_…``) so estimate lines can point straight at canvas nodes.
+- :class:`ScenarioProposer`: turns a cost scenario's config levers into a warehouse proposal (a
+  person still accepts it; cost never writes the graph).
 - :class:`PriceListSource`: a provider's public price list, streamed row by row (AWS Price List
   bulk CSV today). Implemented in ``infrastructure/aws_pricing.py``.
 """
@@ -43,6 +45,26 @@ class ArchitectureGraphDTO:
 
 class ArchitectureGraphSource(Protocol):
     async def load(self, org_id: UUID, architecture_id: UUID) -> ArchitectureGraphDTO | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ProposalRefDTO:
+    proposal_id: UUID
+    change_set_id: UUID
+
+
+class ScenarioProposer(Protocol):
+    async def propose(
+        self,
+        actor: Any,
+        org_id: UUID,
+        architecture_id: UUID,
+        *,
+        base_revision: int,
+        title: str,
+        rationale: str,
+        ops: list[dict[str, Any]],
+    ) -> ProposalRefDTO | None: ...
 
 
 @dataclass(frozen=True, slots=True)

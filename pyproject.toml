@@ -160,6 +160,11 @@ layers = [
     "ports",
     "domain",
 ]
+# A9's adapter wraps the graph's model-call seam (Thinker: routing, metering, repair retry) for a
+# loop that is not part of the graph. It is the one deliberate adapter -> graph crossing; moving the
+# seam down to `application/` would drag the versioned system prompt with it.
+unmatched_ignore_imports_alerting = "none"
+ignore_imports = ["app.modules.agents.adapters.repo_thinker_adapter -> app.modules.agents.graph.models"]
 
 [[tool.importlinter.contracts]]
 name = "Domain layers are pure (no web, ORM, workflow or LLM frameworks)"

@@ -78,10 +78,11 @@ class LocalSandbox:
                 return SandboxResult(commands=(), error=str(exc))
             results: list[CommandResult] = []
             for command in plan.commands:
-                results.append(await self._run_one(root, command))
+                results.append(await self.run_in(root, command))
         return SandboxResult(commands=tuple(results))
 
-    async def _run_one(self, root: Path, command: SandboxCommand) -> CommandResult:
+    async def run_in(self, root: Path, command: SandboxCommand) -> CommandResult:
+        """Run one command inside an existing directory (a session keeps its own root)."""
         try:
             cwd = await asyncio.to_thread(_safe_path, root, command.cwd or ".")
             env = await asyncio.to_thread(_environment, root, command)

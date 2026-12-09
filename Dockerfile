@@ -33,6 +33,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY pyproject.toml uv.lock alembic.ini ./
 COPY migrations ./migrations
 COPY app ./app
+COPY skills ./skills
+COPY examples ./examples
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 

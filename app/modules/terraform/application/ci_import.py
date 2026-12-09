@@ -12,11 +12,13 @@ import hashlib
 import json
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.session import session_scope
-from app.modules.terraform.application.runner import ImportRunner
+from app.modules.terraform.application.reconcile import ExportBaseline
+from app.modules.terraform.application.runner import ImportRunner, ReconcileOptions
 from app.modules.terraform.domain.entities import ImportJob
 from app.modules.terraform.domain.repositories import ImportJobRepository
 from app.modules.terraform.domain.value_objects import (
@@ -77,8 +79,16 @@ class CiPlanImporter:
                 inserted = await jobs.insert(job)
                 job = inserted or await jobs.get_by_key(request.org_id, request.idempotency_key) or job
                 await session.commit()
+        summary: dict[str, Any] | None = None
         if job.status not in {JobStatus.SUCCEEDED, JobStatus.QUARANTINED, JobStatus.FAILED}:
-            await self._runner.run(job.id, document=request.document)
+            options = (
+                ReconcileOptions(
+                    root=request.root_path or ".", baseline=ExportBaseline.from_dict(request.baseline)
+                )
+                if request.reconcile
+                else None
+            )
+            summary = await self._runner.run(job.id, document=request.document, reconcile=options)
         async with self._sessions() as session:
             finished = await self._jobs(session).get(job.id)
             assert finished is not None  # noqa: S101 - created above
@@ -96,6 +106,10 @@ class CiPlanImporter:
             change_set_id=finished.change_set_id,
             proposal_id=proposal_id,
             error=finished.error,
+            in_sync=request.reconcile
+            and finished.status is JobStatus.SUCCEEDED
+            and finished.change_set_id is None,
+            reconcile=summary,
         )
 
 

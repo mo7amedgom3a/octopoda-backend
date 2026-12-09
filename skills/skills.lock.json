@@ -1,0 +1,89 @@
+{
+  "files": {
+    "vendor/hashicorp/terraform/LICENSE": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
+    "vendor/hashicorp/terraform/refactor-module/SKILL.md": "da0b9f3599ed0e513a92b57f0c0ff3fad3168ba461215a9197ebbffe4e0d538f",
+    "vendor/hashicorp/terraform/terraform-policy/README.md": "b3ac71f0598946e45402543e69c1fbf444d5d862daab47958064b978288e5e25",
+    "vendor/hashicorp/terraform/terraform-policy/SKILL.md": "4453d30dac3bd15829b73246e2464b6bfa92dd0601a11843bc2269c6f9cc7090",
+    "vendor/hashicorp/terraform/terraform-policy/examples/README.md": "0907dc196a012f58e24d4bc1a375eda48f89faa75fa0b2786b479981f68372e7",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/cloudfront-associated-with-waf/README.md": "0db50b97832ed541f947993d4a50eeb2e45ed0091e295751b72bfcc5892ff6f1",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/cloudfront-associated-with-waf/cloudfront-associated-with-waf.policy.hcl": "32462493a912bbc2351f61bbe9b7976dffdd72666bb729075ed83a1689dd4570",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/cloudfront-associated-with-waf/cloudfront-associated-with-waf.sentinel": "03ef3243452ebcca6c25555063bd6eb3047a5d2d88016d06b72298888c88c581",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/cloudtrail-server-side-encryption-enabled/README.md": "b4b775bc4adfd498d5873b7bf07d3ad3769c288a21517e2f7b94de8db429a932",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/cloudtrail-server-side-encryption-enabled/cloudtrail-server-side-encryption-enabled.policy.hcl": "afc4804e1ea5fc0aafb3f27c63c26750f2e562d45de081a1daa49dfdea7661ea",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/cloudtrail-server-side-encryption-enabled/cloudtrail-server-side-encryption-enabled.sentinel": "bf012527a3c855817c3778185fbebdac001d148ef619b6a8500f693bd06d36b0",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/dms-endpoint-should-be-ssl-configured/README.md": "f37a8e2393365ac3a9a40796be98c0b6318fae8667eaa89202740133bda613f9",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/dms-endpoint-should-be-ssl-configured/dms-endpoint-should-be-ssl-configured.policy.hcl": "0b16fb23e36b29f61e62beb0059ac04f9dbdf51bf476b04e397f67b9cc6ccdf9",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/dms-endpoint-should-be-ssl-configured/dms-endpoint-should-be-ssl-configured.sentinel": "bb7576142e5b2754966f0127d24cc5b23e34a7549cbb7a2881a31897d6c8e0ce",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/dms-endpoints-should-use-ssl/README.md": "43d445514b6886006d8270fe08c06f7276c2524fb0d9dc69135ff01a89dc4d7a",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/dms-endpoints-should-use-ssl/dms-endpoints-should-use-ssl.policy.hcl": "5c9e145e43371414202350ba3171f515549080d38403ae2564061271c2240f32",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/dms-endpoints-should-use-ssl/dms-endpoints-should-use-ssl.sentinel": "7413174edc2683a4f704746a504373f0a983eb78a2c7e1a2de952732e4ba0fd2",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/ec2-network-acl-should-have-subnet-ids/README.md": "2da9954728e4a2e059c84ee724be973c651d285526055eafd00c6e641684d241",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/ec2-network-acl-should-have-subnet-ids/ec2-network-acl-should-have-subnet-ids.policy.hcl": "093fd998d51c5a30b17bca6efdbaf67e5cdc3c931a31bf8b0a428780c9282b15",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/ec2-network-acl-should-have-subnet-ids/ec2-network-acl-should-have-subnet-ids.sentinel": "6f9065377faa7ac0afbbbe0a963efdbe859af051321126978c07a46e87d0b727",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/ec2-vpc-default-security-group-no-traffic/README.md": "cae1492ca0990f9ca92f5740aed54ff582deb6b4d9885a9f50d07115c348d322",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/ec2-vpc-default-security-group-no-traffic/ec2-vpc-default-security-group-no-traffic.policy.hcl": "8c4f7842a455e45e57b59cfb518afe91371c4ea3db0c0afe6c0760bad65af3b8",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/ec2-vpc-default-security-group-no-traffic/ec2-vpc-default-security-group-no-traffic.sentinel": "a67323d87286c336fc178392ee2e3faa03f5491976ace28c5b33577608ccdd3c",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/efs-access-point-should-enforce-user-identity/README.md": "ea22ae2c5cd8acf1b76d230cfa104f334ed04f302d768245617f1d791ca00ef1",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/efs-access-point-should-enforce-user-identity/efs-access-point-should-enforce-user-identity.policy.hcl": "d60d2ab084e705cde148d5e8f80ca9d16286097b20bd96fc25cad6e19ad9b241",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/efs-access-point-should-enforce-user-identity/efs-access-point-should-enforce-user-identity.sentinel": "f7ba102efad526bff51958531d7ad69835a98222587bf7a397702ee083537fca",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticache-redis-replication-group-encryption-at-transit-enabled/README.md": "9d211dc3d9bf4020c7ec009ecbbc32a29f671fbb2eddee9564d2188b3628c210",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticache-redis-replication-group-encryption-at-transit-enabled/elasticache-redis-replication-group-encryption-at-transit-enabled.policy.hcl": "aa00818be52c1ead85ae628df2dbaedeb70ba824933b737d4a78f5b280791fb7",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticache-redis-replication-group-encryption-at-transit-enabled/elasticache-redis-replication-group-encryption-at-transit-enabled.sentinel": "460c04567ae62949e97b377af7b830ad6f4c3824ece1437666cfa5490147fb77",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticsearch-encrypted-at-rest/README.md": "2f332ce9d7af5a9038876c9ed96e217cda8c9bd16b2fe98fb829a8563b699361",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticsearch-encrypted-at-rest/elasticsearch-encrypted-at-rest.policy.hcl": "1466b60bfadaeafda97834ec07fd09a35bd051eaaddd597f862f733c1e65096e",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticsearch-encrypted-at-rest/elasticsearch-encrypted-at-rest.sentinel": "1769ea7859bb2a2d48604fe44842ef5f37215c9a839c941211d84f478877e2d6",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticsearch-https-required/README.md": "b291b58730e73afebd478f76946fe0cbe65df6c776a46ab52c15fa174a3aae55",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticsearch-https-required/elasticsearch-https-required.policy.hcl": "eabe03b5210307569b82a3fbfbfbc54135f5d391bc9d13ab948124164c09dadf",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticsearch-https-required/elasticsearch-https-required.sentinel": "91366427ef59439651aba66fb5398d3d945da28b1df57753760230eab1ba834a",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticsearch-in-vpc-only/README.md": "71ece548a3e2a1a1ba1649c8d8a047f8467022ca58cbeb277dd8fecb737e20b1",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticsearch-in-vpc-only/elasticsearch-in-vpc-only.policy.hcl": "1a7ddfa5382743cf45c6d53a6555ddd88a4ebda4cbaedc44a3c2e7d822265477",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/elasticsearch-in-vpc-only/elasticsearch-in-vpc-only.sentinel": "523e3196f1041c654649b32201b73462297f247d1a6769bb6afeef4573b1c23f",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/eventbridge-custom-event-bus-should-have-attached-policy/README.md": "fa63a88da88b4eb2840547f3d9993f1545d18b7606f0f5380a646d7d6e21d25b",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/eventbridge-custom-event-bus-should-have-attached-policy/eventbridge-custom-event-bus-should-have-attached-policy.policy.hcl": "ccccf9909353fbaed54e4ddd399d6933c2b67c8e204208ade28e12f9a63531e7",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/eventbridge-custom-event-bus-should-have-attached-policy/eventbridge-custom-event-bus-should-have-attached-policy.sentinel": "00702067c7b0a0469bda3ddb207466b418dd70532169accf20c1a9d6f599d05b",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/s3-block-public-access-bucket-level/README.md": "928a996543a9a11d5ec9400f7fe614958a1ae9750fd9a69ef302194262203e7e",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/s3-block-public-access-bucket-level/s3-block-public-access-bucket-level.policy.hcl": "ac6e9becbb43a34c06703706c02ebcdd3d5b8d7b45a946b2415048cd26407189",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/s3-block-public-access-bucket-level/s3-block-public-access-bucket-level.sentinel": "7afc9dd94c8914659b05b35e1b84e474d775784d6b0f5184fd2266988760e705",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/s3-bucket-should-have-object-lock-enabled/README.md": "c52fdde16a7a427e8bd55764376c327879d6ab791005f329d9427838ec638eb0",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/s3-bucket-should-have-object-lock-enabled/s3-bucket-should-have-object-lock-enabled.policy.hcl": "35df8b69cc62bc5be1caf762aaeb92e15b6306549e025969e43b1963229197a0",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/s3-bucket-should-have-object-lock-enabled/s3-bucket-should-have-object-lock-enabled.sentinel": "a76cd0917aae100ccd8d8c46d4bf1ae49c6b3243dc21bba7e1766966834f0f13",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/secretsmanager-auto-rotation-enabled-check/README.md": "32a7172f87d6c84e23e4e9e26a494b934a9e2ea93de58c36e275d5d63a5b82f0",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/secretsmanager-auto-rotation-enabled-check/secretsmanager-auto-rotation-enabled-check.policy.hcl": "4abb6f1fbc8f718db8201648c5ca4bf28538bf1dad77ee0711ced0c28d07ea9b",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/secretsmanager-auto-rotation-enabled-check/secretsmanager-auto-rotation-enabled-check.sentinel": "aed6232049c0ffd8258c5514be998bdf73b806c0403099d1c7aab270aa0c41ec",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/step-functions-state-machine-logging-enabled/README.md": "f92554ddc004848690d47a9982816b46076f9cc34fb8d719f04be32c6ea3069a",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/step-functions-state-machine-logging-enabled/step-functions-state-machine-logging-enabled.policy.hcl": "02694155f2590d63c471718f225edb2e2c55632c81bbd2e1d806c75b4ec09b97",
+    "vendor/hashicorp/terraform/terraform-policy/examples/conversion/step-functions-state-machine-logging-enabled/step-functions-state-machine-logging-enabled.sentinel": "ca2325e425f1c39409233c60e2d5feb23aa1a2222c285c18b316d8fb77259c83",
+    "vendor/hashicorp/terraform/terraform-policy/references/tfpolicy-author.md": "bad1ba47dcc7370ac0e0abe0105d278458bcd4ab11068c25b31f2d9f089e0d08",
+    "vendor/hashicorp/terraform/terraform-policy/references/tfpolicy-test.md": "78c320029de17d5b558673eb6ed738769f2b11f3a3cae2354b2f343c3725b43e",
+    "vendor/hashicorp/terraform/terraform-policy/references/verified-syntax.md": "49d3a45d62fa218f90e35c561d3412eda57c6a8212ef814d9866ca58ebead23c",
+    "vendor/hashicorp/terraform/terraform-style-guide/SECURITY.md": "3dc8ffa10139e9772c5c102fee6377f66f5167bd043a7c43e6e5df682dc75f92",
+    "vendor/hashicorp/terraform/terraform-style-guide/SKILL.md": "3a5c2e06a1daa07600d03f48328d1479284e7a9d59d66b2663693ca972080e22",
+    "vendor/hashicorp/terraform/terraform-test/SKILL.md": "bba613c50727af9a8e47e690b0e16a4093f0239afec495016e016b5152c9a598",
+    "vendor/hashicorp/terraform/terraform-test/references/CI_CD.md": "88fdffa4d3b8f361c570cb7c0df90a44380c70eb4471b3e27d552f32820179c8",
+    "vendor/hashicorp/terraform/terraform-test/references/EXAMPLES.md": "e57ef65b6c6545e00f7dc6106c71d44d29e819923ea8e0040efb38fbfbc60f50",
+    "vendor/hashicorp/terraform/terraform-test/references/MOCK_PROVIDERS.md": "788a9fcb988df8a207c1251fd971a11d1cd59b6b8e4023907b00a0fee976c001"
+  },
+  "hashicorp/agent-skills": {
+    "commit": "5e30fa5c867ba6777c37e4206babfd08049c396f",
+    "license": "MPL-2.0",
+    "path": "vendor/hashicorp/terraform",
+    "skills": {
+      "refactor-module": {
+        "lifecycle_status": "active",
+        "version": "0.0.1"
+      },
+      "terraform-policy": {
+        "lifecycle_status": "active",
+        "version": "0.1.0"
+      },
+      "terraform-style-guide": {
+        "lifecycle_status": "active",
+        "version": null
+      },
+      "terraform-test": {
+        "lifecycle_status": "active",
+        "version": "0.0.2"
+      }
+    }
+  }
+}

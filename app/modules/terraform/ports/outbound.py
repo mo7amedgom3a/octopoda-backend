@@ -86,6 +86,10 @@ class WarehouseProposals(Protocol):
 
     async def proposal_for_change_set(self, org_id: UUID, change_set_id: UUID) -> ProposalRefDTO | None: ...
 
+    async def head_snapshot(self, org_id: UUID, architecture_id: UUID) -> "VersionSnapshot | None":
+        """The live head as documents (with ``sourceRefs``/``injected``), for reconcile."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class RevisionDocument:
@@ -119,6 +123,11 @@ class DraftGraphs(Protocol):
     async def head(self, org_id: UUID, architecture_id: UUID) -> VersionSnapshot | None: ...
 
     async def proposal(self, org_id: UUID, proposal_id: UUID) -> VersionSnapshot | None: ...
+
+    async def ops(
+        self, org_id: UUID, architecture_id: UUID, ops: Sequence[dict[str, Any]]
+    ) -> VersionSnapshot | None:
+        """The graph ``ops`` would produce on the head (``None`` = they do not validate)."""
 
 
 class VersionSnapshots(Protocol):

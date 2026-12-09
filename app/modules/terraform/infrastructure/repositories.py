@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db.mapping import to_entity, to_row
 from app.core.events.models import OutboxEventRow
 from app.core.ids import IdPrefix, encode
-from app.modules.terraform.domain.entities import ExportJob, ImportJob
+from app.modules.terraform.domain.entities import ExportJob, ImportJob, TerraformPlan
+from app.modules.terraform.domain.generation_spec import PlanStatus
 from app.modules.terraform.infrastructure import models as m
 from app.shared.clock import utcnow
 from app.shared.pagination import CursorKey
@@ -212,3 +213,93 @@ class SqlExportJobRepository:
 
 
 __all__ = ["SqlExportJobRepository", "SqlImportJobRepository"]
+
+
+_OPEN = (PlanStatus.DRAFT, PlanStatus.APPROVED)
+
+
+class SqlTerraformPlanRepository:
+    """Generation plans. "At most one approved plan per architecture" is kept by the service,
+    which supersedes the others in the same transaction as an approval."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def insert(self, plan: TerraformPlan) -> TerraformPlan:
+        self._session.add(to_row(plan, m.TerraformPlanRow))
+        await self._session.flush()
+        return plan
+
+    async def get(self, org_id: UUID, plan_id: UUID) -> TerraformPlan | None:
+        row = await self._session.scalar(
+            sa.select(m.TerraformPlanRow).where(
+                m.TerraformPlanRow.org_id == org_id, m.TerraformPlanRow.id == plan_id
+            )
+        )
+        return to_entity(TerraformPlan, row) if row is not None else None
+
+    async def update(self, plan: TerraformPlan) -> TerraformPlan:
+        plan.updated_at = utcnow()
+        applied = to_row(plan, m.TerraformPlanRow)
+        values = {
+            column.key: getattr(applied, column.key)
+            for column in m.TerraformPlanRow.__table__.columns
+            if column.key not in {"id", "org_id", "created_at"}
+        }
+        await self._session.execute(
+            sa.update(m.TerraformPlanRow)
+            .where(m.TerraformPlanRow.org_id == plan.org_id, m.TerraformPlanRow.id == plan.id)
+            .values(values)
+        )
+        await self._session.flush()
+        return plan
+
+    async def latest(self, org_id: UUID, architecture_id: UUID) -> TerraformPlan | None:
+        return await self._first(org_id, architecture_id, _OPEN)
+
+    async def approved(self, org_id: UUID, architecture_id: UUID) -> TerraformPlan | None:
+        return await self._first(org_id, architecture_id, (PlanStatus.APPROVED,))
+
+    async def supersede_others(
+        self, org_id: UUID, architecture_id: UUID, keep: UUID, *, drafts_only: bool = False
+    ) -> int:
+        statuses = (PlanStatus.DRAFT,) if drafts_only else _OPEN
+        result = await self._session.execute(
+            sa.update(m.TerraformPlanRow)
+            .where(
+                m.TerraformPlanRow.org_id == org_id,
+                m.TerraformPlanRow.architecture_id == architecture_id,
+                m.TerraformPlanRow.id != keep,
+                m.TerraformPlanRow.status.in_(statuses),
+            )
+            .values(status=PlanStatus.SUPERSEDED, updated_at=utcnow())
+        )
+        await self._session.flush()
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def find(self, org_id: UUID, architecture_id: UUID, *, limit: int) -> list[TerraformPlan]:
+        rows = await self._session.scalars(
+            sa.select(m.TerraformPlanRow)
+            .where(
+                m.TerraformPlanRow.org_id == org_id,
+                m.TerraformPlanRow.architecture_id == architecture_id,
+            )
+            .order_by(m.TerraformPlanRow.created_at.desc(), m.TerraformPlanRow.id.desc())
+            .limit(limit)
+        )
+        return [to_entity(TerraformPlan, row) for row in rows]
+
+    async def _first(
+        self, org_id: UUID, architecture_id: UUID, statuses: tuple[PlanStatus, ...]
+    ) -> TerraformPlan | None:
+        row = await self._session.scalar(
+            sa.select(m.TerraformPlanRow)
+            .where(
+                m.TerraformPlanRow.org_id == org_id,
+                m.TerraformPlanRow.architecture_id == architecture_id,
+                m.TerraformPlanRow.status.in_(statuses),
+            )
+            .order_by(m.TerraformPlanRow.created_at.desc(), m.TerraformPlanRow.id.desc())
+            .limit(1)
+        )
+        return to_entity(TerraformPlan, row) if row is not None else None

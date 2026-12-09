@@ -42,8 +42,12 @@ class IdPrefix(StrEnum):
     WORKSPACE = "ws"
     AUDIT_EVENT = "aud"
     SYNC_ATTEMPT = "syn"
+    GIT_INSTALLATION = "git"
+    PULL_REQUEST = "pr"
     AGENT_RUN = "agr"
     TOOL_CALL = "tcl"
+    TERRAFORM_PLAN = "tfp"
+    ONBOARDING = "onb"
 
 
 def encode(prefix: IdPrefix, value: UUID) -> str:

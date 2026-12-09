@@ -8,8 +8,9 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db.base import Base
-from app.core.db.mixins import CreatedAtMixin, IdMixin, TenantMixin
+from app.core.db.mixins import CreatedAtMixin, IdMixin, TenantMixin, TimestampsMixin
 from app.core.db.types import JSONB, index, str_enum
+from app.modules.terraform.domain.generation_spec import PlanStatus
 from app.modules.terraform.domain.value_objects import (
     ExportTarget,
     IacFormat,
@@ -72,6 +73,26 @@ class ExportJobRow(IdMixin, TenantMixin, CreatedAtMixin, Base):
     workflow_id: Mapped[str | None] = mapped_column(sa.String(255))
     requested_by: Mapped[dict[str, Any]] = mapped_column(JSONB)
     finished_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+
+class TerraformPlanRow(IdMixin, TenantMixin, TimestampsMixin, Base):
+    __tablename__ = "plans"
+    __table_args__ = (
+        index("plans", "org_id", "architecture_id", "created_at"),
+        index("plans", "architecture_id", "status"),
+        {"schema": SCHEMA},
+    )
+
+    architecture_id: Mapped[UUID] = mapped_column(sa.Uuid())
+    base_revision: Mapped[int] = mapped_column(sa.Integer())
+    spec: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    status: Mapped[PlanStatus] = mapped_column(str_enum(PlanStatus, length=16))
+    summary: Mapped[str | None] = mapped_column(sa.Text())
+    validation: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    run_id: Mapped[UUID | None] = mapped_column(sa.Uuid())
+    created_by: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    approved_by: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    approved_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
 
 class FileOwnershipRow(IdMixin, TenantMixin, Base):

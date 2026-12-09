@@ -31,7 +31,7 @@ from app.modules.agents.domain.value_objects import EMBEDDING_DIMENSIONS
 
 GATEWAY_BASE = "https://gateway.ai.cloudflare.com/v1"
 BEDROCK_PREFIX = "bedrock/"
-STRONG_AGENTS = frozenset({"planner", "iac", "security", "reviewer"})
+STRONG_AGENTS = frozenset({"planner", "iac", "security", "reviewer", "terraform"})
 
 
 class LlmNotConfiguredError(RuntimeError):
@@ -91,26 +91,36 @@ def default_model(settings: Settings) -> str:
     return settings.llm_model
 
 
-def _chat(*, model: str, base_url: str | None, api_key: SecretStr | str, settings: Settings) -> ChatOpenAI:
+def _chat(
+    *,
+    model: str,
+    base_url: str | None,
+    api_key: SecretStr | str,
+    settings: Settings,
+    max_tokens: int | None = None,
+) -> ChatOpenAI:
     return ChatOpenAI(
         model=model,
         base_url=base_url,
         api_key=api_key if isinstance(api_key, SecretStr) else SecretStr(api_key),
         temperature=0,
-        max_completion_tokens=settings.llm_max_tokens,
+        max_completion_tokens=max_tokens or settings.llm_max_tokens,
         timeout=settings.llm_timeout_seconds,
         max_retries=2,
         stream_usage=True,
     )
 
 
-def build_chat_model(settings: Settings, *, model: str | None = None) -> BaseChatModel:
+def build_chat_model(
+    settings: Settings, *, model: str | None = None, max_tokens: int | None = None
+) -> BaseChatModel:
+    """``max_tokens`` overrides ``LLM_MAX_TOKENS`` (an agent with a long structured answer)."""
     if model_id := _bedrock_model(model):
         return ChatBedrockConverse(
             model_id=model_id,
             region_name=settings.aws_region,
             temperature=0,
-            max_tokens=settings.llm_max_tokens,
+            max_tokens=max_tokens or settings.llm_max_tokens,
             timeout=settings.llm_timeout_seconds,
             max_retries=2,
             streaming=True,
@@ -121,6 +131,7 @@ def build_chat_model(settings: Settings, *, model: str | None = None) -> BaseCha
             base_url=settings.openai_api_base,
             api_key=settings.openai_api_key or "not-required",
             settings=settings,
+            max_tokens=max_tokens,
         )
     if openrouter_key := _openrouter_key(settings):
         return _chat(
@@ -128,6 +139,7 @@ def build_chat_model(settings: Settings, *, model: str | None = None) -> BaseCha
             base_url=settings.openrouter_base_url,
             api_key=openrouter_key,
             settings=settings,
+            max_tokens=max_tokens,
         )
     if settings.cloudflare_api_token is None:
         raise LlmNotConfiguredError("OPENROUTER_API_KEY or CLOUDFLARE_API_TOKEN must be set")
@@ -136,6 +148,7 @@ def build_chat_model(settings: Settings, *, model: str | None = None) -> BaseCha
         base_url=gateway_base_url(settings),
         api_key=settings.cloudflare_api_token,
         settings=settings,
+        max_tokens=max_tokens,
     )
 
 
@@ -167,7 +180,7 @@ class GatewayModelRouter:
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
-        self._cache: dict[str, BaseChatModel] = {}
+        self._cache: dict[tuple[str, int | None], BaseChatModel] = {}
 
     @property
     def configured(self) -> bool:
@@ -187,12 +200,14 @@ class GatewayModelRouter:
         )
         if not self.configured or (_bedrock_model(name) is None and not has_compat_provider):
             return None
-        if name not in self._cache:
+        max_tokens = self._settings.agents_max_tokens.get(agent)
+        key = (name, max_tokens)
+        if key not in self._cache:
             try:
-                self._cache[name] = build_chat_model(self._settings, model=name)
+                self._cache[key] = build_chat_model(self._settings, model=name, max_tokens=max_tokens)
             except LlmNotConfiguredError:
                 return None
-        return self._cache[name]
+        return self._cache[key]
 
 
 __all__ = [

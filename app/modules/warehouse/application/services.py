@@ -23,7 +23,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import ConflictError, NotFoundError, OctopodaError
+from app.core.errors import ConflictError, ForbiddenError, NotFoundError, OctopodaError
 from app.core.ids import IdPrefix, decode, encode
 from app.modules.warehouse.application import policy
 from app.modules.warehouse.application.dto import (
@@ -91,7 +91,7 @@ from app.shared.authz import ActorContext
 from app.shared.clock import utcnow
 from app.shared.pagination import CursorKey, clamp_limit, decode_cursor, encode_cursor
 from app.shared.sync import NullSyncReporter, SyncComponent, SyncFinish, SyncOutcome, SyncReporter, SyncStart
-from app.shared.vocabulary import Severity
+from app.shared.vocabulary import ActorType, Severity
 
 #: Bumped when the stored revision document changes shape; versions read it back.
 SCHEMA_VERSION = "1"
@@ -357,6 +357,14 @@ class ChangeSetService:
         )
         if plan is None:
             raise _rejected_error(validation)
+        base_revision = request.base_revision
+        if base_revision < current:
+            # The head moved while the caller (an agent run, an import) was working. Its ops still
+            # validate on the head; they carry over unless they touch a path written since.
+            overlaps = await self._overlaps(scope.org_id, scope.architecture_id, plan, base_revision)
+            if overlaps:
+                raise _stale_error(base_revision, current, overlaps)
+            base_revision = current
 
         live = await self._graph.load_live_graph(scope.org_id, scope.architecture_id)
         now = utcnow()
@@ -364,7 +372,7 @@ class ChangeSetService:
             org_id=scope.org_id,
             project_id=scope.project_id,
             architecture_id=scope.architecture_id,
-            base_revision=request.base_revision,
+            base_revision=base_revision,
             origin=request.origin,
             actor_type=actor.actor.type,
             actor_id=actor.actor.id,
@@ -443,26 +451,67 @@ class ChangeSetService:
         policy.require_person_writer(actor)
         change_set = await self._proposal_change_set(proposal)
         policy.ensure_project_visible(actor, change_set.project_id)
+        return await self._accept(actor, proposal, change_set)
+
+    async def accept_import(
+        self, actor: ActorContext, proposal: Proposal, *, since_revision: int | None
+    ) -> ApplyResult:
+        """Accept a repository import as the system (git auto-apply), never anything else.
+
+        Only an open ``terraform-import`` proposal qualifies: a person's, an agent's or a canvas
+        change always waits for a person. On top of the stale check every accept makes, nothing it
+        touches may have changed since ``since_revision`` (the platform edits git has not seen yet,
+        i.e. since the last export): such an overlap is returned as a conflict, never merged.
+        """
+        if actor.actor.type is not ActorType.SYSTEM:
+            raise ForbiddenError("Only the system accepts imports on its own", code=codes.ERROR_FORBIDDEN)
+        change_set = await self._proposal_change_set(proposal)
+        if change_set.origin is not ChangeOrigin.IMPORT or change_set.source.component != "terraform-import":
+            raise ForbiddenError(
+                "Only a repository import can be applied without a person", code=codes.ERROR_FORBIDDEN
+            )
+        if since_revision is not None and since_revision < change_set.base_revision:
+            current = await self._current_revision(change_set.org_id, change_set.architecture_id)
+            plan, _validation = await self._validator.run(
+                org_id=change_set.org_id,
+                architecture_id=change_set.architecture_id,
+                ops=change_set.ops,
+                revision=current + 1,
+            )
+            overlaps = (
+                await self._overlaps(change_set.org_id, change_set.architecture_id, plan, since_revision)
+                if plan is not None
+                else []
+            )
+            if overlaps:
+                raise _stale_error(since_revision, current, overlaps)
+        return await self._accept(actor, proposal, change_set)
+
+    async def _accept(self, actor: ActorContext, proposal: Proposal, change_set: ChangeSet) -> ApplyResult:
         if proposal.status != ProposalStatus.OPEN:
             raise ConflictError(f"Proposal is {proposal.status.value}", code=codes.ERROR_CONFLICT)
         current = await self._current_revision(change_set.org_id, change_set.architecture_id)
-        if change_set.base_revision != current:
-            paths = await self._graph.changed_paths_since(
-                change_set.org_id, change_set.architecture_id, change_set.base_revision
-            )
-            raise ConflictError(
-                f"baseRevision {change_set.base_revision} is stale (head is {current}); "
-                "re-propose at the current revision (rebase is not implemented in P2)",
-                code=codes.ERROR_STALE_REVISION,
-                details={"currentRevision": current, "paths": paths},
-                paths=paths,
-            )
         plan, validation = await self._validator.run(
             org_id=change_set.org_id,
             architecture_id=change_set.architecture_id,
             ops=change_set.ops,
             revision=current + 1,
         )
+        if change_set.base_revision != current:
+            overlaps = (
+                await self._overlaps(
+                    change_set.org_id, change_set.architecture_id, plan, change_set.base_revision
+                )
+                if plan is not None
+                else None
+            )
+            if overlaps is None or overlaps:
+                paths = overlaps or await self._graph.changed_paths_since(
+                    change_set.org_id, change_set.architecture_id, change_set.base_revision
+                )
+                raise _stale_error(change_set.base_revision, current, paths)
+            # Nothing it touches changed since its base: carry it onto the head (a rebase).
+            change_set.base_revision = current
         if plan is None:
             raise _rejected_error(validation)
         change_set.validation = validation
@@ -619,7 +668,7 @@ class ChangeSetService:
         live = await self._graph.load_live_graph(change_set.org_id, change_set.architecture_id)
         try:
             async with self._session.begin_nested():
-                await self._persist(change_set, plan, live, claimed)
+                version_id = await self._persist(change_set, plan, live, claimed)
         except IntegrityError:
             issue = ValidationIssue(
                 code=codes.ERROR_CONFLICT,
@@ -642,10 +691,12 @@ class ChangeSetService:
                 issues=tuple(validation.issues),
                 error_code=codes.ERROR_CONFLICT,
             )
+        await self._resync_open_proposals(change_set, claimed)
         return ApplyResult(
             change_set=change_set,
             status=ChangeSetStatus.APPLIED,
             revision=change_set.applied_revision,
+            version_id=version_id,
             component_ids={
                 temp: subject_id
                 for temp, (subject, subject_id) in plan.id_map.items()
@@ -658,7 +709,9 @@ class ChangeSetService:
             },
         )
 
-    async def _persist(self, change_set: ChangeSet, plan: Plan, live: LiveGraph, revision: int) -> None:
+    async def _persist(
+        self, change_set: ChangeSet, plan: Plan, live: LiveGraph, revision: int
+    ) -> UUID | None:
         now = utcnow()
         org_id = change_set.org_id
         architecture_id = change_set.architecture_id
@@ -747,6 +800,7 @@ class ChangeSetService:
             )
         )
         await self._emit_status(change_set, revision=revision)
+        return version_id
 
     async def _record_version(
         self,
@@ -973,6 +1027,81 @@ class ChangeSetService:
             details={"currentRevision": current, "paths": paths},
         )
 
+    # --- keeping proposals in step with the head --------------------------------------------
+
+    async def _overlaps(
+        self, org_id: UUID, architecture_id: UUID, plan: Plan, base_revision: int
+    ) -> list[str]:
+        """Paths the plan writes that someone else wrote after ``base_revision`` (``[]`` = the
+        change still means the same thing on the head, so it can be rebased)."""
+        touched = plan.touched_paths
+        if not touched:
+            return []
+        records = await self._provenance.list_for_subjects(
+            org_id, architecture_id, list({item.subject_id for item in touched})
+        )
+        moved = [record for record in records if record.revision > base_revision]
+        return sorted(
+            {
+                record.path or "/"
+                for record in moved
+                for item in touched
+                if record.subject_id == item.subject_id and _paths_overlap(record.path, item.path)
+            }
+        )[:50]
+
+    async def _resync_open_proposals(self, applied: ChangeSet, revision: int) -> None:
+        """The head is now ``revision``: rebase every other open proposal on this architecture
+        that still applies cleanly, and announce the ones that went stale.
+
+        Runs in the applying transaction, so the head and its open proposals move together (an
+        agent's proposal never silently points at a revision the canvas has already left).
+        """
+        proposals = await self._proposals.find(
+            applied.org_id, applied.architecture_id, after=None, limit=RESYNC_LIMIT
+        )
+        live: LiveGraph | None = None
+        for proposal in proposals:
+            if proposal.status != ProposalStatus.OPEN or proposal.change_set_id == applied.id:
+                continue
+            change_set = await self._change_sets.get(proposal.change_set_id)
+            if change_set is None or change_set.base_revision >= revision:
+                continue
+            plan, validation = await self._validator.run(
+                org_id=change_set.org_id,
+                architecture_id=change_set.architecture_id,
+                ops=change_set.ops,
+                revision=revision + 1,
+            )
+            overlaps = (
+                await self._overlaps(
+                    change_set.org_id, change_set.architecture_id, plan, change_set.base_revision
+                )
+                if plan is not None
+                else ["(no longer applies)"]
+            )
+            sync: dict[str, Any]
+            if plan is not None and not overlaps:
+                previous = change_set.base_revision
+                change_set.base_revision = revision
+                change_set.validation = validation
+                change_set.validated_at = utcnow()
+                await self._change_sets.update(change_set)
+                live = live or await self._graph.load_live_graph(applied.org_id, applied.architecture_id)
+                proposal.diff = _diff(plan, live)
+                proposal.impact = _impact(plan, live)
+                proposal.updated_at = utcnow()
+                await self._proposals.update(proposal)
+                sync = {"state": "rebased", "fromRevision": previous, "baseRevision": revision}
+            else:
+                sync = {
+                    "state": "stale",
+                    "baseRevision": change_set.base_revision,
+                    "currentRevision": revision,
+                    "paths": overlaps,
+                }
+            await self._proposal_event(proposal, sync=sync)
+
     # --- helpers ---------------------------------------------------------------------------
 
     async def _current_revision(self, org_id: UUID, architecture_id: UUID) -> int:
@@ -1120,7 +1249,7 @@ class ChangeSetService:
             )
         )
 
-    async def _proposal_event(self, proposal: Proposal) -> None:
+    async def _proposal_event(self, proposal: Proposal, *, sync: dict[str, Any] | None = None) -> None:
         await self._graph.write_outbox(
             OutboxMessage(
                 org_id=proposal.org_id,
@@ -1132,12 +1261,34 @@ class ChangeSetService:
                     "proposalId": encode(IdPrefix.PROPOSAL, proposal.id),
                     "changeSetId": encode(IdPrefix.CHANGE_SET, proposal.change_set_id),
                     "status": proposal.status.value,
+                    **({"sync": sync} if sync is not None else {}),
                 },
             )
         )
 
 
 # --- module helpers ----------------------------------------------------------------------------
+
+#: Open proposals re-checked after each apply (newest first); older ones are checked on accept.
+RESYNC_LIMIT = 20
+
+
+def _paths_overlap(written: str, touched: str) -> bool:
+    """JSON Pointers overlap when equal or one contains the other (``""``/``"/"`` = the subject)."""
+    a, b = written.rstrip("/"), touched.rstrip("/")
+    if not a or not b:
+        return True
+    return a == b or a.startswith(f"{b}/") or b.startswith(f"{a}/")
+
+
+def _stale_error(base_revision: int, current: int, paths: list[str]) -> ConflictError:
+    return ConflictError(
+        f"baseRevision {base_revision} is stale (head is {current}) and the change overlaps edits "
+        "made since; re-propose at the current revision",
+        code=codes.ERROR_STALE_REVISION,
+        details={"currentRevision": current, "paths": paths},
+        paths=paths,
+    )
 
 
 def _provenance_rows(

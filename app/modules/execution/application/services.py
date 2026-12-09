@@ -19,6 +19,7 @@ from app.modules.execution.application.dto import FilesWritten, StatusUpdate, Te
 from app.modules.execution.application.policy import (
     ERROR_IDEMPOTENCY,
     ERROR_LIMIT,
+    ERROR_NO_ENGINE,
     ERROR_NOT_FOUND,
     ERROR_STATE,
     ERROR_UNAVAILABLE,
@@ -99,12 +100,14 @@ def terraform_readme(name: str, label: str, at: datetime) -> str:
         f"# {name}: Terraform from Octopoda\n\n"
         f"Rendered from {label} at {at.strftime('%Y-%m-%d %H:%M UTC')}. This copy lives only in\n"
         "this sandbox; edits here do not change the architecture.\n\n"
+        "Layout: the root (main.tf, providers.tf, variables.tf, outputs.tf) calls one module per\n"
+        "domain under modules/ (network, compute, data, messaging, edge, security, ...).\n\n"
         "Try:\n"
         "  tofu init -backend=false   # providers come from the offline mirror\n"
         "  tofu validate\n"
         "  tofu fmt -check -recursive\n"
         "  checkov -d . --compact\n"
-        "  tflint                     # the AWS ruleset is preinstalled\n\n"
+        "  tflint --recursive         # the AWS ruleset is preinstalled\n\n"
         "There are no cloud credentials in this sandbox, so plan and apply against AWS will not work.\n"
     )
 
@@ -157,6 +160,12 @@ class WorkspaceService:
             raise ImageRejectedError("The scanner image is reserved for internal scans")
         if not self._settings.execution_enabled:
             raise UnavailableError("Sandboxes are disabled on this deployment")
+        if self._orchestrator is not None and not await self._orchestrator.engine_connected():
+            raise UnavailableError(
+                "No sandbox engine is connected to this environment, so a sandbox cannot start. "
+                "Sandboxes run on the execution node; scans still work.",
+                code=ERROR_NO_ENGINE,
+            )
 
         existing = await self._workspaces.get_by_key(actor.org_id, idempotency_key)
         if existing is not None:

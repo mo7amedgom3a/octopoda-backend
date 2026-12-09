@@ -38,6 +38,8 @@ class VersionDTO:
     graph_revision: int
     status: str
     created_at: datetime
+    #: The git commit this version came from or was pushed as (GI-4), when linked.
+    source_commit: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +74,22 @@ class VersionSnapshots(Protocol):
     async def snapshot(
         self, org_id: UUID, architecture_id: UUID, version_id: UUID
     ) -> VersionSnapshotDTO | None: ...
+
+
+class VersionCommits(Protocol):
+    """Version ↔ commit linkage for the git loop (a caller that already authorized itself)."""
+
+    async def latest(self, org_id: UUID, architecture_id: UUID) -> VersionDTO | None:
+        """The newest version (the head the export compares with), or ``None``."""
+        ...
+
+    async def link_commit(self, org_id: UUID, architecture_id: UUID, version_id: UUID, sha: str) -> bool:
+        """Set ``source_commit`` once; ``False`` when the version is unknown or already linked."""
+        ...
+
+    async def revision_of(self, org_id: UUID, architecture_id: UUID, version_id: UUID) -> int | None:
+        """The graph revision a version froze (``None`` when unknown or another tenant's)."""
+        ...
 
 
 class VersionLookup(Protocol):

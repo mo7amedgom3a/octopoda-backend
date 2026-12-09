@@ -1,0 +1,45 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_vpc_endpoint
+  provider: aws
+  service: vpc
+  canonicalKind: private_endpoint
+  displayName: VPC endpoint
+  description: Private path from the VPC to an AWS service (no internet, no NAT).
+  icon: aws/service/networking-content-delivery/amazon-virtual-private-cloud
+  scopeLevel: region
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_vpc, via: vpc_id, required: true}
+
+network:
+  summary: Lives in the VPC; an interface endpoint puts an ENI in each subnet it is connected to.
+  reach: Callers in the VPC reach it on 443 through its security group; private DNS keeps the AWS hostnames.
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [service_name, vpc_endpoint_type, private_dns_enabled]
+
+schema:
+  defaults: {vpc_endpoint_type: Interface, private_dns_enabled: true}
+  require: [service_name]
+
+connections:
+  outbound:
+    - to: aws_subnet
+      intents: [egress_to]
+      compiles: [db_subnet_group_subnet]
+    - to: aws_security_group
+      intents: [secured_by]
+      compiles: [sg_attachment]
+
+terraform:
+  resource: aws_vpc_endpoint
+  importFrom: [aws_vpc_endpoint]
+
+replaceOn: [service_name, vpc_endpoint_type, vpc_id]

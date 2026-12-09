@@ -1,0 +1,17 @@
+{
+  "typeKey": "aws_vpc_endpoint",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "vpc_endpoint_type": "Gateway"
+  },
+  "enums": {
+    "ip_address_type": [
+      "ipv4",
+      "dualstack",
+      "ipv6"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

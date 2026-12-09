@@ -1,5 +1,6 @@
 """The renderer: schema-driven HCL, references, secrets as variables, determinism."""
 
+import functools
 import re
 import uuid
 from typing import Any
@@ -7,7 +8,7 @@ from typing import Any
 import pytest
 
 from app.modules.terraform.application import exporter as exporter_module
-from app.modules.terraform.application.exporter import TerraformExporter
+from app.modules.terraform.application.exporter import TerraformExporter as _Exporter
 from app.modules.terraform.application.importer import build_import
 from app.modules.terraform.application.sanitizer import sanitize_plan
 from app.modules.terraform.application.validation import validate_module
@@ -17,6 +18,10 @@ from app.modules.terraform.ports.outbound import (
     VersionSnapshot,
 )
 from tests.unit import terraform_factories as factory
+
+#: These tests pin per-resource rendering, so they read the flat layout (one file per kind); the
+#: module tree is covered by test_terraform_layout.py and the reference architectures.
+TerraformExporter = functools.partial(_Exporter, layout="flat")
 
 NAMESPACE = uuid.UUID("11111111-2222-3333-4444-555555555555")
 ORG = uuid.uuid4()
@@ -1299,7 +1304,9 @@ async def test_a_secret_becomes_a_sensitive_variable(catalog_rules: dict[str, Ki
 
     assert "variables.tf" in module.files
     assert 'variable "db_instance_orders_db_password"' in module.files["variables.tf"]
-    assert "sensitive = true" in module.files["variables.tf"]
+    assert "sensitive   = true" in module.files["variables.tf"]
+    assert "type        = string" in module.files["variables.tf"]
+    assert "description = " in module.files["variables.tf"]  # typed and described (tflint)
     assert "var.db_instance_orders_db_password" in module.files["db_instance.tf"]
     assert "Octopoda-Demo-Passw0rd!" not in "".join(module.files.values())
 
@@ -1469,3 +1476,13 @@ async def test_public_s3_website_renders_its_companions(catalog_rules: dict[str,
     assert not [d for d in module.diagnostics if d.severity == "error"]
     result = await validate_module(module.files, workdir=tmp_path / "public-site")
     assert result.ok, [diagnostic.message for diagnostic in result.diagnostics]
+
+
+async def test_an_owner_never_waits_for_its_own_child(catalog_rules: dict[str, KindRule]) -> None:
+    """The VPC owns its gateway, the load balancer its listener; both children reference the owner,
+    so ``depends_on`` the other way round is a cycle `terraform plan` rejects."""
+    module = await _render(catalog_rules)
+    vpc = module.files["vpc.tf"]
+    lb = module.files["lb.tf"]
+    assert "aws_internet_gateway.orders-igw" not in vpc
+    assert "aws_lb_listener.https" not in lb

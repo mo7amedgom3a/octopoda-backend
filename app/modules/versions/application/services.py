@@ -116,6 +116,30 @@ class VersionsService:
         policy.ensure_project_visible(actor, scope.project_id)
         return await self._view(scope, version)
 
+    async def latest(self, org_id: UUID, architecture_id: UUID) -> VersionDTO | None:
+        """``VersionCommits.latest``: the newest version of the architecture."""
+        version = await self._versions.latest(org_id, architecture_id)
+        return _dto(version) if version is not None else None
+
+    async def link_commit(self, org_id: UUID, architecture_id: UUID, version_id: UUID, sha: str) -> bool:
+        """``VersionCommits.link_commit``: write ``source_commit`` once (GI-4)."""
+        version = await self._versions.get(version_id)
+        if (
+            version is None
+            or version.org_id != org_id
+            or version.architecture_id != architecture_id
+            or version.source_commit
+        ):
+            return False
+        return await self._versions.set_source_commit(version_id, sha[:64])
+
+    async def revision_of(self, org_id: UUID, architecture_id: UUID, version_id: UUID) -> int | None:
+        """``VersionCommits.revision_of``."""
+        version = await self._versions.get(version_id)
+        if version is None or version.org_id != org_id or version.architecture_id != architecture_id:
+            return None
+        return version.graph_revision
+
     async def resolve(self, org_id: UUID, architecture_id: UUID, ref: str) -> VersionDTO | None:
         """``VersionLookup``: ``ver_…``, ``3`` or ``v3`` → the version, tenancy-checked."""
         version = await self._lookup(org_id, architecture_id, ref.strip())
@@ -274,6 +298,7 @@ def _dto(version: Version) -> VersionDTO:
         graph_revision=version.graph_revision,
         status=version.status.value,
         created_at=version.created_at,
+        source_commit=version.source_commit,
     )
 
 

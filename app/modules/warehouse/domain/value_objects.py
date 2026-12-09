@@ -26,6 +26,7 @@ class ChangeOrigin(StrEnum):
     RESTORE = "restore"
     FIX = "fix"
     CI = "ci"
+    COST = "cost"  # a cost scenario's "Apply" (config levers → proposal)
 
 
 class ChangeSetStatus(StrEnum):

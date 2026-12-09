@@ -265,3 +265,262 @@ def test_scopes_tenancy_and_arguments(client: TestClient) -> None:
     assert foreign["error"]["code"] == -32002
     junk = _call(client, reader, "get_architecture", architectureId="arc_nope")
     assert junk["error"]["code"] == -32002
+
+
+# --- modern revision (2026-07-28) -------------------------------------------------------------
+
+MODERN = "2026-07-28"
+META_VERSION = "io.modelcontextprotocol/protocolVersion"
+META_CLIENT = "io.modelcontextprotocol/clientInfo"
+
+
+def _modern(
+    client: TestClient,
+    token: str,
+    method: str,
+    params: dict[str, Any] | None = None,
+    *,
+    name: str | None = None,
+    header_version: str = MODERN,
+    body_version: str = MODERN,
+    client_name: str = "opencode",
+) -> Any:
+    meta = {
+        META_VERSION: body_version,
+        META_CLIENT: {"name": client_name, "version": "1.0.0"},
+    }
+    headers = _auth(
+        token,
+        **{
+            "MCP-Protocol-Version": header_version,
+            "Mcp-Method": method,
+        },
+    )
+    if name is not None:
+        headers["Mcp-Name"] = name
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": {"_meta": meta, **(params or {})},
+    }
+    return client.post("/v1/mcp", headers=headers, json=body)
+
+
+def test_modern_revision_discovery_headers_and_errors(client: TestClient) -> None:
+    tenant = _tenant(client)
+    token = _api_token(client, tenant, ["arch:read"])
+
+    discover = _modern(client, token, "server/discover")
+    assert discover.status_code == 200, discover.text
+    result = discover.json()["result"]
+    assert result["resultType"] == "complete"
+    assert result["supportedVersions"][0] == MODERN and "2025-11-25" in result["supportedVersions"]
+    assert result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "octopoda"
+    assert "list_architectures" in result["instructions"]
+
+    listed = _modern(client, token, "tools/list")
+    assert listed.status_code == 200
+    listed_result = listed.json()["result"]
+    assert listed_result["resultType"] == "complete"
+    # MCP 2026-07-28 requires both caching hints on cacheable results (opencode validates them).
+    assert listed_result["ttlMs"] == 300_000
+    assert listed_result["cacheScope"] == "private"
+
+    called = _modern(
+        client,
+        token,
+        "tools/call",
+        {"name": "get_architecture", "arguments": {"architectureId": tenant["arc"]}},
+        name="get_architecture",
+    )
+    assert called.status_code == 200, called.text
+    assert called.json()["result"]["isError"] is False
+
+    missing_name = _modern(
+        client,
+        token,
+        "tools/call",
+        {"name": "get_architecture", "arguments": {"architectureId": tenant["arc"]}},
+    )
+    assert missing_name.status_code == 400
+    assert missing_name.json()["error"]["code"] == -32020
+
+    mismatch = _modern(client, token, "tools/list", body_version="2025-06-18")
+    assert mismatch.status_code == 400
+    assert mismatch.json()["error"]["code"] == -32020
+
+    unsupported = _modern(client, token, "tools/list", header_version="1900-01-01")
+    assert unsupported.status_code == 400
+    assert unsupported.json()["error"]["code"] == -32022
+    assert MODERN in unsupported.json()["error"]["data"]["supported"]
+
+    unknown = _modern(client, token, "prompts/list")
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["code"] == -32601
+
+    metadata_echo = _modern(client, token, "tools/list")
+    assert metadata_echo.json()["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["version"] == "0.2.0"
+
+
+def test_modern_batch_is_rejected(client: TestClient) -> None:
+    tenant = _tenant(client)
+    headers = _auth(tenant["token"], **{"MCP-Protocol-Version": MODERN, "Mcp-Method": "tools/list"})
+    response = client.post(
+        "/v1/mcp",
+        headers=headers,
+        json=[{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}],
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == -32600
+
+
+def test_list_architectures_is_scoped_and_project_pinned(client: TestClient) -> None:
+    tenant = _tenant(client)
+    reader = _api_token(client, tenant, ["arch:read"])
+
+    listed = _call(client, reader, "list_architectures")
+    assert listed["result"]["isError"] is False, listed
+    organizations = listed["result"]["structuredContent"]["organizations"]
+    assert [org["slug"] for org in organizations] == [tenant["slug"]]
+    ids = [arc["architectureId"] for org in organizations for arc in org["architectures"]]
+    assert ids == [tenant["arc"]]
+
+    other_project = client.post(
+        f"/v1/orgs/{tenant['slug']}/projects", headers=_auth(tenant["token"]), json={"name": "Billing"}
+    ).json()
+    other_arc = client.post(
+        f"/v1/projects/{other_project['id']}/architectures",
+        headers=_auth(tenant["token"]),
+        json={"name": "billing-api", "region": "us-east-1"},
+    ).json()
+
+    pinned = client.post(
+        f"/v1/orgs/{tenant['slug']}/tokens",
+        headers=_auth(tenant["token"]),
+        json={
+            "name": "pinned",
+            "kind": "mcp",
+            "scopes": ["arch:read"],
+            "projectIds": [tenant["project"]],
+        },
+    ).json()["secret"]
+    pinned_list = _call(client, pinned, "list_architectures")["result"]["structuredContent"]["organizations"]
+    pinned_ids = [arc["architectureId"] for org in pinned_list for arc in org["architectures"]]
+    assert pinned_ids == [tenant["arc"]]
+    assert other_arc["id"] not in pinned_ids
+
+    evidence_only = _api_token(client, tenant, ["evidence:read"])
+    denied = _call(client, evidence_only, "list_architectures")
+    assert denied["error"]["code"] == -32001 and denied["error"]["data"]["scope"] == "arch:read"
+
+    assert (
+        _count(
+            "SELECT count(*) FROM audit.events WHERE action = 'mcp.tool_call' "
+            "AND subject_id = 'list_architectures' "
+            "AND org_id = (SELECT id FROM identity.organizations WHERE slug = :slug)",
+            slug=tenant["slug"],
+        )
+        >= 3
+    )
+
+
+def test_list_architectures_works_for_a_person(client: TestClient) -> None:
+    tenant = _tenant(client)
+    me = client.get("/v1/me", headers=_auth(tenant["token"])).json()
+    member_orgs = {membership["organization"]["id"] for membership in me["memberships"]}
+
+    listed = _call(client, tenant["token"], "list_architectures")
+    assert listed["result"]["isError"] is False
+    organizations = listed["result"]["structuredContent"]["organizations"]
+    assert tenant["slug"] in {org["slug"] for org in organizations}
+    assert all(org["organizationId"] in member_orgs for org in organizations)
+
+
+def test_setup_endpoint_lists_clients_and_the_absolute_endpoint(client: TestClient) -> None:
+    tenant = _tenant(client)
+    response = client.get("/v1/mcp/setup", headers=_auth(tenant["token"]))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["server"]["name"] == "octopoda"
+    assert body["transport"] == "streamable-http"
+    assert body["endpointUrl"].startswith("http") and body["endpointUrl"].endswith("/v1/mcp")
+    assert body["authModes"] == ["bearer"]
+    assert body["defaultScopes"] == ["arch:read", "arch:propose", "evidence:read"]
+    assert {scope["value"] for scope in body["scopes"]} == {
+        "arch:read",
+        "arch:propose",
+        "evidence:read",
+        "proofs:request",
+    }
+    clients = {client["key"]: client for client in body["clients"]}
+    assert {
+        "claude-code",
+        "cursor",
+        "vscode",
+        "opencode",
+        "codex",
+        "claude-web",
+        "inspector",
+        "curl",
+    } <= set(clients)
+    assert "{endpoint}" in clients["claude-code"]["snippets"][0]["code"]
+    assert "{token}" in clients["claude-code"]["snippets"][0]["code"]
+    assert clients["claude-code"]["docsPath"] == "docs/mcp/claude-code.md"
+    assert clients["claude-code"]["notes"]
+
+    listed = client.get("/v1/mcp/tools", headers=_auth(tenant["token"])).json()["tools"]
+    assert "list_architectures" in {tool["name"] for tool in listed}
+    assert client.get("/v1/mcp/setup").status_code == 401
+
+
+def test_propose_changes_retry_returns_the_same_proposal(client: TestClient) -> None:
+    tenant = _tenant(client)
+    token = _api_token(client, tenant, ["arch:read", "arch:propose"])
+    arguments = {
+        "architectureId": tenant["arc"],
+        "title": "Retry dedupe",
+        "ops": [BUCKET],
+        "baseRevision": 0,
+    }
+    first = _call(client, token, "propose_changes", **arguments)["result"]
+    second = _call(client, token, "propose_changes", **arguments)["result"]
+    assert first["isError"] is False and second["isError"] is False
+    assert first["structuredContent"]["proposalId"] == second["structuredContent"]["proposalId"]
+    assert second["_meta"].get("replayed") is True
+
+    proposals = client.get(
+        f"/v1/architectures/{tenant['arc']}/proposals", headers=_auth(tenant["token"])
+    ).json()["data"]
+    assert [proposal["title"] for proposal in proposals].count("Retry dedupe") == 1
+
+
+def test_token_tool_switches_hide_and_refuse_a_tool(client: TestClient) -> None:
+    tenant = _tenant(client)
+    created = client.post(
+        f"/v1/orgs/{tenant['slug']}/tokens",
+        headers=_auth(tenant["token"]),
+        json={
+            "name": "switched",
+            "kind": "mcp",
+            "scopes": ["arch:read", "arch:propose"],
+            "disabledTools": ["propose_changes"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    token = created.json()
+    assert token["disabledTools"] == ["propose_changes"]
+
+    names = {tool["name"] for tool in _rpc(client, token["secret"], "tools/list")["result"]["tools"]}
+    assert "propose_changes" not in names and "get_architecture" in names
+
+    denied = _call(
+        client,
+        token["secret"],
+        "propose_changes",
+        architectureId=tenant["arc"],
+        title="x",
+        ops=[BUCKET],
+        baseRevision=0,
+    )
+    assert denied["error"]["code"] == -32003

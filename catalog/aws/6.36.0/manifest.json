@@ -179,6 +179,12 @@
       "file": "aws_dynamodb_table.attributes.json",
       "sha256": "275c36ca1d007382b5f0e26edd00430a60900a279336ca42b17577b6a390ccbe"
     },
+    "aws_ec2_instance_connect_endpoint": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_ec2_instance_connect_endpoint.attributes.json",
+      "sha256": "d652185c26cbc6bc5e178a53354923b00ee0eba08925c19d4816fdd1a301be14"
+    },
     "aws_ecr_repository": {
       "role": "primary",
       "providerSchemaVersion": 0,
@@ -208,6 +214,12 @@
       "providerSchemaVersion": 0,
       "file": "aws_eip.attributes.json",
       "sha256": "500599bc4034cb8b3b80dbad36dd69d047514914a89216338ed5b99147c43769"
+    },
+    "aws_iam_instance_profile": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_iam_instance_profile.attributes.json",
+      "sha256": "8dbd7ef3987cf24207403f48fd6b031af10b553c9cf92b4fd49bbfb612ac1bbb"
     },
     "aws_iam_role": {
       "role": "helper",
@@ -388,6 +400,12 @@
       "providerSchemaVersion": 1,
       "file": "aws_vpc.attributes.json",
       "sha256": "fb472b8b6342f79b4d6ba1b69bcdea257f74f104be27a020829280d58869592a"
+    },
+    "aws_vpc_endpoint": {
+      "role": "helper",
+      "providerSchemaVersion": 0,
+      "file": "aws_vpc_endpoint.attributes.json",
+      "sha256": "9f7c1e115a728078a5839d976ed8e4d153a29152b99c862f8ba41f3657e9e7dd"
     }
   }
 }

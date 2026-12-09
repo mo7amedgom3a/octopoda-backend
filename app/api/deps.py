@@ -21,24 +21,33 @@ from uuid import UUID
 
 from fastapi import Depends, Path, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache.redis import get_redis
 from app.core.config import Settings, get_settings
+from app.core.db import idempotency as idempotency_keys
 from app.core.db.session import get_session, session_scope
 from app.core.db.unit_of_work import WriteSession
 from app.core.errors import NotFoundError, UnauthorizedError
 from app.core.ids import IdPrefix, decode, encode
 from app.core.temporal.client import get_temporal_client
+from app.modules.agents.adapters.bound_repository_adapter import GitBoundRepository
 from app.modules.agents.adapters.catalog_adapter import CatalogKindsBackend
 from app.modules.agents.adapters.dsl_adapter import DslToolBackend
 from app.modules.agents.adapters.evidence_adapter import EvidenceToolBackend
+from app.modules.agents.adapters.repo_thinker_adapter import ModelRepoThinkers
+from app.modules.agents.adapters.repo_workspace_adapter import EvidenceRepoWorkspaces
 from app.modules.agents.adapters.sandbox_adapter import SandboxTerminalAdapter, SandboxVerifyBackend
 from app.modules.agents.adapters.sync_adapter import SyncHealthBackend
+from app.modules.agents.adapters.terraform_plan_adapter import TerraformPlanAdapter
 from app.modules.agents.adapters.warehouse_adapter import WarehouseGraphBackend
 from app.modules.agents.application.budget import parse_prices
 from app.modules.agents.application.knowledge import HybridKnowledge, KnowledgeIngestor
 from app.modules.agents.application.launcher import InProcessLauncher, RunLauncher
+from app.modules.agents.application.repo_agent import RepoAnalyst
 from app.modules.agents.application.runner import AgentRunner, RunStores
+from app.modules.agents.application.runs_port import AgentRunsFacade
 from app.modules.agents.application.sessions import ERROR_NOT_FOUND as AGENT_NOT_FOUND
 from app.modules.agents.application.sessions import AgentService
 from app.modules.agents.application.tool_gateway import ToolGateway
@@ -67,10 +76,10 @@ from app.modules.audit.infrastructure.repositories import SqlAuditRepository
 from app.modules.catalog.application.queries import KindQueries
 from app.modules.catalog.infrastructure.repositories import SqlKindRepository
 from app.modules.catalog.ports.inbound import CatalogPort
-from app.modules.cost.adapters.warehouse_adapter import WarehouseGraphAdapter
+from app.modules.cost.adapters.warehouse_adapter import WarehouseGraphAdapter, WarehouseScenarioProposer
 from app.modules.cost.application.ingest.service import PricingIngestService
 from app.modules.cost.application.services import CostService
-from app.modules.cost.infrastructure.repositories import SqlSkuRepository
+from app.modules.cost.infrastructure.repositories import SqlSkuRepository, SqlUsageAssumptionRepository
 from app.modules.cost.ports.outbound import PriceListSource
 from app.modules.dsl.adapters.catalog_adapter import CatalogKindsAdapter
 from app.modules.dsl.adapters.versions_adapter import DslGraphs, VersionsDslAdapter
@@ -92,6 +101,7 @@ from app.modules.evidence.application.auto_scan import run_loop as auto_scan_loo
 from app.modules.evidence.application.findings import FindingService
 from app.modules.evidence.application.impact import ProposalImpactService
 from app.modules.evidence.application.policy import ERROR_NOT_FOUND as EVIDENCE_NOT_FOUND
+from app.modules.evidence.application.quick_checks import QuickCheckService
 from app.modules.evidence.application.runner import RunRunner
 from app.modules.evidence.application.scan import ScanPipeline
 from app.modules.evidence.application.scan_policy import ScanPolicyService
@@ -114,6 +124,7 @@ from app.modules.evidence.infrastructure.repositories import (
 )
 from app.modules.evidence.infrastructure.sandbox.http import HttpSandbox
 from app.modules.evidence.infrastructure.sandbox.local import LocalSandbox
+from app.modules.evidence.infrastructure.sandbox.session import RepoSandbox
 from app.modules.evidence.infrastructure.sandbox.temporal import TemporalSandbox
 from app.modules.evidence.infrastructure.stats import SqlEvidenceStats
 from app.modules.evidence.ports.inbound import EvidencePort, SourceScanPort
@@ -132,20 +143,44 @@ from app.modules.execution.infrastructure.repositories import (
     SqlTerminalTicketRepository,
     SqlWorkspaceRepository,
 )
+from app.modules.git_integration.adapters.agents_adapter import AgentsOnboardingRuns, AgentsRepoAnalyst
 from app.modules.git_integration.adapters.evidence_adapter import (
     EvidenceCostReader,
     EvidenceEstimateReader,
     EvidenceFindingsDeltaReader,
     EvidenceRepoScanner,
 )
-from app.modules.git_integration.adapters.terraform_adapter import TerraformPlanImporter
-from app.modules.git_integration.adapters.versions_adapter import VersionsRangeReader
-from app.modules.git_integration.adapters.warehouse_adapter import WarehouseRepoGraphReader
+from app.modules.git_integration.adapters.rate_limit import RedisWebhookLimiter
+from app.modules.git_integration.adapters.terraform_adapter import (
+    TerraformManagedExporter,
+    TerraformPlanImporter,
+    TerraformProposalRenderer,
+)
+from app.modules.git_integration.adapters.versions_adapter import VersionsCommitLinker, VersionsRangeReader
+from app.modules.git_integration.adapters.warehouse_adapter import (
+    WarehouseImportApplier,
+    WarehouseOpenProposals,
+    WarehouseRepoGraphReader,
+)
+from app.modules.git_integration.application.export import GitExportRunner, run_export_sweeper
+from app.modules.git_integration.application.install_state import InstallStateSigner
+from app.modules.git_integration.application.onboarding import (
+    OnboardingRunner,
+    start_onboarding_in_process,
+)
+from app.modules.git_integration.application.publisher import GitHubPrPublisher
 from app.modules.git_integration.application.range_comment import RangeCommentService
-from app.modules.git_integration.application.runner import RepoSyncRunner
+from app.modules.git_integration.application.rate_limit import MemoryWebhookLimiter, RateLimiter
+from app.modules.git_integration.application.runner import AutoApplyGuardrails, RepoSyncRunner
 from app.modules.git_integration.application.services import GitService
+from app.modules.git_integration.application.snapshots import BoundRepositorySnapshots
+from app.modules.git_integration.application.webhooks import WebhookService
+from app.modules.git_integration.infrastructure.github.client import GitHubClient
+from app.modules.git_integration.infrastructure.github.source import GitHubRepoSource
 from app.modules.git_integration.infrastructure.mock_source import MockRepoSource
 from app.modules.git_integration.infrastructure.repositories import SqlGitStore
+from app.modules.git_integration.ports.outbound import RepoAnalyst as RepoAnalystPort
+from app.modules.git_integration.ports.outbound import RepoPublisher, RepoSource
 from app.modules.identity.application import policy
 from app.modules.identity.application.services import IdentityService
 from app.modules.identity.infrastructure.repositories import (
@@ -166,8 +201,21 @@ from app.modules.layout.application.services import LayoutService
 from app.modules.layout.infrastructure.repositories import SqlLayoutRepository
 from app.modules.layout.ports.inbound import LayoutPort
 from app.modules.mcp.adapters.agents_adapter import AgentToolsProvider
-from app.modules.mcp.application.services import McpService, McpSettings
+from app.modules.mcp.adapters.rate_limit import RedisRateLimiter
+from app.modules.mcp.application.rate_limit import MemoryRateLimiter
+from app.modules.mcp.application.services import (
+    PROPOSAL_SCOPE,
+    RETRY_WINDOW_HOURS,
+    McpService,
+    McpSettings,
+)
+from app.modules.mcp.ports.outbound import (
+    ArchitectureSummary as McpArchitectureSummary,
+)
 from app.modules.mcp.ports.outbound import ArchitectureTarget as McpArchitectureTarget
+from app.modules.mcp.ports.outbound import (
+    OrganizationArchitectures as McpOrganizationArchitectures,
+)
 from app.modules.projects.application.policy import (
     ERROR_ARCHITECTURE_NOT_FOUND,
     ERROR_PROJECT_NOT_FOUND,
@@ -189,6 +237,8 @@ from app.modules.terraform.adapters.warehouse_adapter import WarehouseAdapter, W
 from app.modules.terraform.application.ci_import import CiPlanImporter
 from app.modules.terraform.application.export_runner import ExportRunner
 from app.modules.terraform.application.exporter import TerraformExporter
+from app.modules.terraform.application.git_export import GitExportService
+from app.modules.terraform.application.plans import TerraformPlanService
 from app.modules.terraform.application.policy import ERROR_NOT_FOUND as TERRAFORM_NOT_FOUND
 from app.modules.terraform.application.runner import ImportRunner
 from app.modules.terraform.application.services import ExportService, ImportService
@@ -197,8 +247,9 @@ from app.modules.terraform.infrastructure.artifacts import ArtifactStoreAdapter
 from app.modules.terraform.infrastructure.repositories import (
     SqlExportJobRepository,
     SqlImportJobRepository,
+    SqlTerraformPlanRepository,
 )
-from app.modules.terraform.ports.inbound import PlanImportPort, TerraformPort
+from app.modules.terraform.ports.inbound import DraftRenderPort, PlanImportPort, TerraformPort
 from app.modules.terraform.ports.outbound import VersionSnapshots
 from app.modules.ui_schema.adapters.catalog_adapter import CatalogKindReader
 from app.modules.ui_schema.adapters.changeset_adapter import WarehouseChangeSubmitter
@@ -234,7 +285,7 @@ from app.modules.warehouse.infrastructure.repositories import (
     SqlProposalRepository,
     SqlProvenanceRepository,
 )
-from app.modules.warehouse.ports.inbound import WarehousePort
+from app.modules.warehouse.ports.inbound import ImportAcceptPort, WarehousePort
 from app.shared.audit import AuditTrail
 from app.shared.authz import ActorContext, Principal, Role
 from app.shared.clock import utcnow
@@ -576,11 +627,28 @@ CostServiceDep = Annotated[CostService, Depends(get_cost_service)]
 def get_architecture_cost_service(
     session: Annotated[AsyncSession, Depends(get_session)], warehouse: WarehousePortDep
 ) -> CostService:
-    """Estimates over a stored architecture: prices + the warehouse graph."""
-    return CostService(SqlSkuRepository(session), WarehouseGraphAdapter(warehouse))
+    """Estimates over a stored architecture: prices + the warehouse graph + saved assumptions."""
+    return CostService(
+        SqlSkuRepository(session),
+        WarehouseGraphAdapter(warehouse),
+        assumptions=SqlUsageAssumptionRepository(session),
+    )
 
 
 ArchitectureCostServiceDep = Annotated[CostService, Depends(get_architecture_cost_service)]
+
+
+def get_scenario_cost_service(session: WriteSession, warehouse: WarehousePortDep) -> CostService:
+    """Applying a scenario writes assumptions and a proposal in one transaction."""
+    return CostService(
+        SqlSkuRepository(session),
+        WarehouseGraphAdapter(warehouse),
+        assumptions=SqlUsageAssumptionRepository(session),
+        proposer=WarehouseScenarioProposer(warehouse),
+    )
+
+
+ScenarioCostServiceDep = Annotated[CostService, Depends(get_scenario_cost_service)]
 
 
 @asynccontextmanager
@@ -599,7 +667,9 @@ def build_pricing_ingest_service(source: PriceListSource) -> PricingIngestServic
 def build_cost_service(session: AsyncSession, settings: Settings) -> CostService:
     """The cost service wired without FastAPI (seed script, worker activities)."""
     return CostService(
-        SqlSkuRepository(session), WarehouseGraphAdapter(build_warehouse_port(session, settings))
+        SqlSkuRepository(session),
+        WarehouseGraphAdapter(build_warehouse_port(session, settings)),
+        assumptions=SqlUsageAssumptionRepository(session),
     )
 
 
@@ -773,6 +843,15 @@ def build_catalog_port(session: AsyncSession, settings: Settings) -> CatalogPort
 
 def build_warehouse_port(session: AsyncSession, settings: Settings) -> WarehousePort:
     """The warehouse port wired without FastAPI, for the import runner's own session."""
+    return build_warehouse_queries(session, settings)
+
+
+def build_import_accept_port(session: AsyncSession, settings: Settings) -> ImportAcceptPort:
+    """The system accept of repository imports (git auto-apply), in the caller's session."""
+    return build_warehouse_queries(session, settings)
+
+
+def build_warehouse_queries(session: AsyncSession, settings: Settings) -> WarehouseQueries:
     catalog = build_catalog_port(session, settings)
     validator = ChangeSetValidator(SqlGraphRepository(session), CatalogKindLookupAdapter(catalog))
     projects = ProjectsService(
@@ -913,6 +992,45 @@ def get_terraform_port(
 TerraformPortDep = Annotated[TerraformPort, Depends(get_terraform_port)]
 
 
+def get_terraform_draft_port(
+    snapshots: VersionSnapshotsDep,
+    catalog: Annotated[CatalogPort, Depends(get_catalog_port)],
+    warehouse: WarehousePortDep,
+) -> DraftRenderPort:
+    """Render the live head or a proposal's resulting graph (the Terraform page's Live view)."""
+    return TerraformExporter(snapshots, CatalogKindAdapter(catalog), drafts=WarehouseDraftGraphs(warehouse))
+
+
+TerraformDraftPortDep = Annotated[DraftRenderPort, Depends(get_terraform_draft_port)]
+
+
+def build_terraform_plan_service(
+    session: AsyncSession, snapshots: VersionSnapshots, catalog: CatalogPort, warehouse: WarehousePort
+) -> TerraformPlanService:
+    kinds = CatalogKindAdapter(catalog)
+    drafts = WarehouseDraftGraphs(warehouse)
+    return TerraformPlanService(
+        SqlTerraformPlanRepository(session),
+        drafts=drafts,
+        kinds=kinds,
+        exporter=TerraformExporter(snapshots, kinds, drafts=drafts),
+        audit=build_audit_service(session),
+    )
+
+
+def get_terraform_plan_service(
+    session: WriteSession,
+    snapshots: VersionSnapshotsDep,
+    catalog: Annotated[CatalogPort, Depends(get_catalog_port)],
+    warehouse: WarehousePortDep,
+) -> TerraformPlanService:
+    """Generation plans: drafts written by the IaC agent, approved by people."""
+    return build_terraform_plan_service(session, snapshots, catalog, warehouse)
+
+
+TerraformPlanServiceDep = Annotated[TerraformPlanService, Depends(get_terraform_plan_service)]
+
+
 def build_export_runner(settings: Settings) -> ExportRunner:
     return ExportRunner(
         snapshots=lambda session: VersionsSnapshotAdapter(
@@ -925,6 +1043,7 @@ def build_export_runner(settings: Settings) -> ExportRunner:
         artifacts=ArtifactStoreAdapter(settings),
         settings=settings,
         sync=build_sync_port,
+        plans=SqlTerraformPlanRepository,
     )
 
 
@@ -1143,12 +1262,16 @@ def build_run_runner(settings: Settings) -> RunRunner:
 
 
 def build_source_scanner(settings: Settings) -> SourceScanPort:
-    """Repository scans (Git sync): scanners + credential-free plan in one local sandbox pass."""
+    """Repository scans (Git sync): scanners + credential-free plan in one sandbox pass.
+
+    Uses the same backend as version scans: the node in hosted deployments, this host locally.
+    """
     return SourceScanner(
         pipeline=lambda session: build_scan_pipeline(session, settings),
-        sandbox=LocalSandbox(max_output_bytes=settings.evidence_max_tool_output_bytes),
-        backend="local",
-        plugin_dir=settings.terraform_plugin_dir,
+        sandbox=build_sandbox_runner(settings),
+        backend=settings.evidence_sandbox_backend,
+        # A plugin directory is a path on *this* host; a remote sandbox brings its own mirror.
+        plugin_dir=settings.terraform_plugin_dir if settings.evidence_sandbox_backend == "local" else None,
         checkov_timeout=settings.evidence_scan_timeout_seconds,
         opa_policy_dir=settings.evidence_opa_policy_dir,
     )
@@ -1364,6 +1487,13 @@ def get_proposal_impact_service(
 ProposalImpactServiceDep = Annotated[ProposalImpactService, Depends(get_proposal_impact_service)]
 
 
+def get_quick_check_service(warehouse: WarehousePortDep) -> QuickCheckService:
+    return QuickCheckService(WarehouseProposalGraphSource(warehouse))
+
+
+QuickCheckServiceDep = Annotated[QuickCheckService, Depends(get_quick_check_service)]
+
+
 # --- git integration (phase 1: mocked repository sources) --------------------------------------
 
 
@@ -1375,10 +1505,55 @@ def build_proposal_impact_service(session: AsyncSession, settings: Settings) -> 
     )
 
 
+def build_github_client(settings: Settings) -> GitHubClient | None:
+    """The App client, or ``None`` when the deployment has no GitHub App configured."""
+    if not settings.github_enabled or settings.github_app_id is None:
+        return None
+    key = settings.github_private_key()
+    if not key:
+        return None
+    return GitHubClient(
+        app_id=settings.github_app_id,
+        private_key=key,
+        api_url=settings.github_api_url,
+    )
+
+
+def build_repo_sources(settings: Settings) -> dict[str, RepoSource]:
+    """Providers a repository can be bound to: the App when configured, plus fixtures."""
+    sources: dict[str, RepoSource] = {"mock": MockRepoSource()}
+    client = build_github_client(settings)
+    if client is not None:
+        sources["github"] = GitHubRepoSource(client, max_archive_bytes=settings.github_archive_max_bytes)
+    return sources
+
+
+def build_repo_analyst(settings: Settings) -> RepoAnalystPort | None:
+    """A9 over the evidence sandbox; ``None`` without a model or when switched off."""
+    if not settings.agents_repo_analyst:
+        return None
+    router = GatewayModelRouter(settings)
+    if not router.configured:
+        return None
+    sandbox = RepoSandbox(
+        backend=settings.evidence_sandbox_backend,
+        remote=None if settings.evidence_sandbox_backend == "local" else build_sandbox_runner(settings),
+    )
+    agent = RepoAnalyst(
+        thinkers=ModelRepoThinkers(router, prices=parse_prices(settings.agents_model_prices)),
+        workspaces=EvidenceRepoWorkspaces(sandbox),
+    )
+    return AgentsRepoAnalyst(
+        agent,
+        max_steps=settings.agents_repo_max_steps,
+        max_fixes=settings.agents_repo_max_fixes,
+    )
+
+
 def build_repo_sync_runner(settings: Settings) -> RepoSyncRunner:
-    """The sync job: mock source → evidence source scan (+plan) → terraform import → impact."""
+    """The sync job: repository source → evidence source scan (+plan) → terraform import → impact."""
     return RepoSyncRunner(
-        source=MockRepoSource(),
+        sources=build_repo_sources(settings),
         scanner=EvidenceRepoScanner(build_source_scanner(settings)),
         importer=TerraformPlanImporter(build_plan_importer(settings)),
         store=SqlGitStore,
@@ -1386,6 +1561,73 @@ def build_repo_sync_runner(settings: Settings) -> RepoSyncRunner:
         costs=lambda session: EvidenceCostReader(build_proposal_impact_service(session, settings)),
         sync=build_sync_port,
         audit=build_audit_port,
+        publisher=build_repo_publisher(settings),
+        analyst=build_repo_analyst(settings),
+        applier=lambda session: WarehouseImportApplier(build_import_accept_port(session, settings)),
+        versions=lambda session: build_version_linker(session, settings),
+        guardrails=AutoApplyGuardrails(
+            max_removals=settings.git_auto_apply_max_removals,
+            max_ops=settings.git_auto_apply_max_ops,
+        ),
+    )
+
+
+def build_repo_publisher(
+    settings: Settings,
+) -> Callable[[AsyncSession], RepoPublisher | None] | None:
+    """Per-session publisher: the comment row is written in the sync's own transaction."""
+    if not settings.github_enabled:
+        return None
+    client = build_github_client(settings)
+    if client is None:
+        return None
+    return lambda session: GitHubPrPublisher(SqlGitStore(session), client)
+
+
+def build_managed_exporter(session: AsyncSession, settings: Settings) -> TerraformManagedExporter:
+    """A version rendered for a binding's managed folder (module layout, the approved spec)."""
+    snapshots = VersionsSnapshotAdapter(build_version_snapshots(session, settings))
+    catalog = build_catalog_port(session, settings)
+    warehouse = build_warehouse_port(session, settings)
+    kinds = CatalogKindAdapter(catalog)
+    exporter = TerraformExporter(snapshots, kinds, drafts=WarehouseDraftGraphs(warehouse))
+    plans = build_terraform_plan_service(session, snapshots, catalog, warehouse)
+    return TerraformManagedExporter(GitExportService(exporter, kinds, plans))
+
+
+def build_version_linker(session: AsyncSession, settings: Settings) -> VersionsCommitLinker:
+    warehouse = build_warehouse_port(session, settings)
+    return VersionsCommitLinker(
+        VersionsService(SqlVersionRepository(session), WarehouseReaderAdapter(warehouse))
+    )
+
+
+def build_git_export_runner(settings: Settings) -> GitExportRunner:
+    """Platform → git: the applied head version into the managed folder (one rolling PR)."""
+    return GitExportRunner(
+        exporter=lambda session: build_managed_exporter(session, settings),
+        versions=lambda session: build_version_linker(session, settings),
+        scanner=EvidenceRepoScanner(build_source_scanner(settings)),
+        store=SqlGitStore,
+        audit=build_audit_port,
+        github=build_github_client(settings) if settings.github_enabled else None,
+        quiet_seconds=settings.git_export_quiet_seconds,
+    )
+
+
+def get_git_export_runner(settings: AppSettings) -> GitExportRunner:
+    return build_git_export_runner(settings)
+
+
+GitExportRunnerDep = Annotated[GitExportRunner, Depends(get_git_export_runner)]
+
+
+async def run_git_export(settings: Settings) -> None:
+    """Lifespan task: push applied versions of every auto-push binding (see ``GitExportRunner``)."""
+    await run_export_sweeper(
+        build_git_export_runner(settings),
+        interval_seconds=settings.git_export_interval_seconds,
+        max_per_sweep=settings.git_export_max_per_sweep,
     )
 
 
@@ -1393,21 +1635,97 @@ def get_repo_sync_runner(settings: AppSettings) -> RepoSyncRunner:
     return build_repo_sync_runner(settings)
 
 
+def build_onboarding_runner(
+    settings: Settings, *, sync_runner: RepoSyncRunner | None = None
+) -> OnboardingRunner:
+    """Repository onboarding (G2): import or design (agents, as the person), then assess."""
+    agents = AgentsOnboardingRuns(
+        AgentRunsFacade(lambda session: build_agent_service(session, settings), build_run_launcher(settings))
+    )
+    return OnboardingRunner(
+        snapshots=BoundRepositorySnapshots(sources=build_repo_sources(settings), store=SqlGitStore),
+        sync_runner=sync_runner or build_repo_sync_runner(settings),
+        store=SqlGitStore,
+        sync=build_sync_port,
+        audit=build_audit_port,
+        agents=agents,
+    )
+
+
+def get_github_client(settings: AppSettings) -> GitHubClient | None:
+    """The App client the routes and the service share (``None`` without an App)."""
+    return build_github_client(settings)
+
+
+def get_repo_sources(settings: AppSettings) -> dict[str, RepoSource]:
+    return build_repo_sources(settings)
+
+
 def get_git_service(
     session: WriteSession,
     runner: Annotated[RepoSyncRunner, Depends(get_repo_sync_runner)],
+    settings: AppSettings,
+    client: Annotated[GitHubClient | None, Depends(get_github_client)],
+    sources: Annotated[dict[str, RepoSource], Depends(get_repo_sources)],
+    *,
+    drafts: TerraformDraftPortDep,
 ) -> GitService:
     return GitService(
         session,
         SqlGitStore(session),
-        sources={"mock": MockRepoSource()},
+        sources=sources,
         runner=runner,
         audit=build_audit_service(session),
         sync=build_sync_service(session),
+        github=client,
+        install_state=InstallStateSigner(settings.jwt_secret(), issuer=settings.auth_jwt_issuer),
+        app_slug=settings.github_app_slug,
+        setup_redirect_url=settings.github_setup_redirect_url,
+        renderer=TerraformProposalRenderer(drafts),
+        publisher=GitHubPrPublisher(SqlGitStore(session), client) if client is not None else None,
+        writer=client,
+        versions=build_version_linker(session, settings),
+        proposals=WarehouseOpenProposals(build_warehouse_port(session, settings)),
+        onboard=lambda onboarding_id: start_onboarding_in_process(
+            build_onboarding_runner(settings, sync_runner=runner), onboarding_id
+        ),
     )
 
 
 GitServiceDep = Annotated[GitService, Depends(get_git_service)]
+
+
+def get_webhook_limiter() -> RateLimiter:
+    return RedisWebhookLimiter(get_redis(), MemoryWebhookLimiter())
+
+
+WebhookLimiterDep = Annotated[RateLimiter, Depends(get_webhook_limiter)]
+
+
+def get_webhook_service(
+    session: WriteSession,
+    settings: AppSettings,
+    git: GitServiceDep,
+    limiter: WebhookLimiterDep,
+) -> WebhookService:
+    secret = (
+        settings.github_webhook_secret.get_secret_value()
+        if settings.github_enabled and settings.github_webhook_secret is not None
+        else None
+    )
+    return WebhookService(
+        session,
+        SqlGitStore(session),
+        git,
+        build_audit_service(session),
+        limiter,
+        secret=secret,
+        per_minute=settings.github_webhooks_per_minute,
+        max_bytes=settings.github_webhook_max_bytes,
+    )
+
+
+WebhookServiceDep = Annotated[WebhookService, Depends(get_webhook_service)]
 
 
 def get_range_comment_service(
@@ -1487,29 +1805,31 @@ def build_evidence_port(session: AsyncSession, settings: Settings) -> ReadServic
     )
 
 
-def build_draft_verifier(settings: Settings) -> DraftVerifier:
-    """The sandbox an agent's draft is verified in: the same backend as version scans."""
-    sandbox: SandboxRunner
+def build_sandbox_runner(settings: Settings) -> SandboxRunner:
+    """The scan sandbox every job uses: the node (http/temporal) or this host in development."""
     client = get_temporal_client()
     if settings.evidence_sandbox_backend == "http":
         token = settings.execution_scan_token
-        sandbox = HttpSandbox(
+        return HttpSandbox(
             url=settings.execution_scan_url or "",
             token=token.get_secret_value() if token is not None else "",
             timeout_seconds=settings.execution_scan_timeout_seconds,
         )
-    elif settings.evidence_sandbox_backend == "execution" and client is not None:
-        sandbox = TemporalSandbox(
+    if settings.evidence_sandbox_backend == "execution" and client is not None:
+        return TemporalSandbox(
             client,
             actor={"type": "agent", "id": "octopoda-verify", "name": "Octopoda draft verification"},
             task_queue=settings.temporal_task_queue,
             execution_task_queue=settings.execution_task_queue,
             ttl_seconds=settings.evidence_scan_ttl_seconds,
         )
-    else:
-        sandbox = LocalSandbox(max_output_bytes=settings.evidence_max_tool_output_bytes)
+    return LocalSandbox(max_output_bytes=settings.evidence_max_tool_output_bytes)
+
+
+def build_draft_verifier(settings: Settings) -> DraftVerifier:
+    """The sandbox an agent's draft is verified in: the same backend as version scans."""
     return DraftVerifier(
-        sandbox=sandbox,
+        sandbox=build_sandbox_runner(settings),
         backend=settings.evidence_sandbox_backend,
         plugin_dir=settings.terraform_plugin_dir,
         timeout_seconds=settings.evidence_scan_timeout_seconds,
@@ -1568,7 +1888,23 @@ def build_agent_tool_backends(session: AsyncSession, settings: Settings) -> Tool
         sync=SyncHealthBackend(build_sync_port(session)),
         sandbox=build_agent_sandbox(session, settings),
         repository=GitHubRepositoryInspector(),
+        bound_repository=GitBoundRepository(
+            BoundRepositorySnapshots(sources=build_repo_sources(settings), store=SqlGitStore)
+        ),
+        terraform_plans=build_agent_terraform_plans(session, settings),
     )
+
+
+def build_agent_terraform_plans(session: AsyncSession, settings: Settings) -> TerraformPlanAdapter:
+    """The A10 planner's backend: generation plans + the sandbox's generation gate."""
+    warehouse = build_warehouse_port(session, settings)
+    service = build_terraform_plan_service(
+        session,
+        VersionsSnapshotAdapter(build_version_snapshots(session, settings)),
+        build_catalog_port(session, settings),
+        warehouse,
+    )
+    return TerraformPlanAdapter(service, build_draft_verifier(settings))
 
 
 def build_agent_tools_port(session: AsyncSession, settings: Settings) -> AgentToolsPort:
@@ -1641,6 +1977,10 @@ async def close_unanswered_run(run_id: UUID) -> None:
 
 
 def get_agent_service(session: WriteSession, settings: AppSettings) -> AgentService:
+    return build_agent_service(session, settings)
+
+
+def build_agent_service(session: AsyncSession, settings: Settings) -> AgentService:
     return AgentService(
         session,
         sessions=SqlAgentSessionRepository(session),
@@ -1737,6 +2077,85 @@ class _ArchitectureResolver:
         )
 
 
+@dataclass(slots=True)
+class _ArchitectureCatalog:
+    """``list_architectures``: every org the caller can read, with its non-archived architectures.
+
+    A token sees its bound org (and only its pinned projects); a person sees every membership. The
+    directory query is tenant-filtered, so a caller can never enumerate another organization.
+    """
+
+    principal: Principal
+    identity: IdentityService
+    directory: SqlProjectsDirectory
+
+    async def list_visible(self, principal: Principal) -> list[McpOrganizationArchitectures]:
+        organizations: list[tuple[Any, list[UUID] | None]] = []
+        if principal.token_org_id is not None:
+            organization = await self.identity.get_organization(principal.token_org_id)
+            if organization is not None:
+                organizations.append((organization, principal.project_ids))
+        elif principal.user_id is not None:
+            organizations.extend(
+                (view.organization, None) for view in await self.identity.memberships_for(principal.user_id)
+            )
+        listings: list[McpOrganizationArchitectures] = []
+        for organization, project_ids in organizations:
+            rows = await self.directory.org_architectures(organization.id, project_ids=project_ids)
+            listings.append(
+                McpOrganizationArchitectures(
+                    org_id=organization.id,
+                    slug=organization.slug,
+                    name=organization.name,
+                    architectures=tuple(
+                        McpArchitectureSummary(
+                            architecture_id=encode(IdPrefix.ARCHITECTURE, row.architecture_id),
+                            name=row.name,
+                            project_id=encode(IdPrefix.PROJECT, row.project_id),
+                            project_name=row.project_name,
+                            region=row.region,
+                            environment=str(row.environment),
+                        )
+                        for row in rows
+                    ),
+                )
+            )
+        return listings
+
+
+@dataclass(slots=True)
+class _ProposalCache:
+    """``propose_changes`` replay: the request's transaction and the shared idempotency table.
+
+    The key is a hash of actor + graph base + title + ops, kept for an hour. A retried tool call
+    returns the first proposal; a second insert for the same key is ignored (the first wins).
+    """
+
+    session: AsyncSession
+
+    async def get(self, org_id: UUID, key: str) -> dict[str, Any] | None:
+        record = await idempotency_keys.get_response(
+            self.session, org_id=org_id, scope=PROPOSAL_SCOPE, key=key
+        )
+        return record.response if record is not None and record.response else None
+
+    async def put(self, org_id: UUID, key: str, *, request_hash: str, response: dict[str, Any]) -> None:
+        try:
+            async with self.session.begin_nested():
+                await idempotency_keys.store_response(
+                    self.session,
+                    org_id=org_id,
+                    scope=PROPOSAL_SCOPE,
+                    key=key,
+                    request_hash=request_hash,
+                    response=response,
+                    status_code=200,
+                    ttl_hours=RETRY_WINDOW_HOURS,
+                )
+        except IntegrityError:
+            return  # a concurrent retry stored first; its proposal is the answer
+
+
 def get_mcp_service(
     session: WriteSession,
     settings: AppSettings,
@@ -1747,11 +2166,14 @@ def get_mcp_service(
     return McpService(
         AgentToolsProvider(build_agent_tools_port(session, settings)),
         _ArchitectureResolver(principal, identity, projects),
+        _ArchitectureCatalog(principal, identity, SqlProjectsDirectory(session)),
         build_audit_service(session),
         McpSettings(
             disabled_tools=frozenset(settings.mcp_disabled_tools),
             calls_per_minute=settings.mcp_calls_per_minute,
         ),
+        proposals=_ProposalCache(session),
+        limiter=RedisRateLimiter(get_redis(), MemoryRateLimiter()),
     )
 
 

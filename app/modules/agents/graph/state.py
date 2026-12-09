@@ -27,6 +27,18 @@ class RunState(TypedDict, total=False):
     reply: str
     next: str  # routing decision of the last node
     question: str | None  # what to ask the person (clarify interrupt)
+    #: Requirements (``application.requirements.summary``): asked as choices before designing a
+    #: workload, kept in the report and the session so later runs do not ask again.
+    requirements: dict[str, Any] | None
+    questionnaire: dict[str, Any] | None  # the pending ``choices`` interrupt payload
+    round: int  # design round; Cheaper / More resilient at review starts the next one
+    confirmed: bool  # the person chose "Create the proposal" at review
+    repository: dict[str, Any] | None  # the inspected GitHub repo, read once per run
+    placement_kinds: list[str]  # networked kinds the request adds (their placement is asked)
+    placement_answers: dict[str, dict[str, str]]  # kind → {tier, access | inbound}
+    after_sandbox: str  # where the gate was heading before the sandbox test (confirm/approve/finalize)
+    sandbox_attempt: int  # sandbox tests of this design round (a failure is repaired ≤ 2 times)
+    sync_redesigns: int  # redesigns because the head moved under the run and the change overlapped
 
 
 def draft_to_state(draft: Draft) -> dict[str, Any]:

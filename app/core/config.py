@@ -3,8 +3,15 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _secret_value(value: SecretStr | None) -> str | None:
+    """An unset secret and an empty env var are the same thing: not configured."""
+    if value is None:
+        return None
+    return value.get_secret_value() or None
 
 
 class Settings(BaseSettings):
@@ -20,6 +27,9 @@ class Settings(BaseSettings):
     log_json: bool = False
     api_prefix: str = "/v1"
     cors_origins: list[str] = Field(default_factory=lambda: ["*"])
+    #: Public origin of this API (e.g. ``https://api.octopoda.io`` or a tunnel URL). Used for the
+    #: absolute MCP endpoint in client setup snippets; unset = derive it from the request.
+    public_api_url: str | None = None
 
     # Postgres
     database_url: str = "postgresql+asyncpg://octopoda:octopoda@localhost:5432/octopoda"
@@ -44,6 +54,27 @@ class Settings(BaseSettings):
     temporal_host: str = "localhost:7233"
     temporal_namespace: str = "default"
     temporal_task_queue: str = "octopoda-main"
+    # Temporal Cloud: set the API key to connect over TLS to TEMPORAL_API_ENDPOINT, in the cloud
+    # namespace (shared with the execution engine, which reads the same variables).
+    temporal_api_key: SecretStr | None = None
+    temporal_api_endpoint: str | None = None
+    temporal_cloud_namespace: str | None = Field(
+        default=None, validation_alias=AliasChoices("TEMPORAL_CLOUD_NAMESPACE", "EXEC_TEMPORAL_NAMESPACE")
+    )
+
+    @property
+    def temporal_cloud(self) -> bool:
+        return bool(self.temporal_api_key and self.temporal_api_key.get_secret_value())
+
+    @property
+    def temporal_target(self) -> tuple[str, str]:
+        """``(host, namespace)`` to connect to: Temporal Cloud when an API key is set."""
+        if self.temporal_cloud:
+            return (
+                self.temporal_api_endpoint or self.temporal_host,
+                self.temporal_cloud_namespace or self.temporal_namespace,
+            )
+        return self.temporal_host, self.temporal_namespace
 
     # Object storage. R2 (S3-compatible, preferred) → S3/LocalStack → local filesystem under
     # ARTIFACTS_DIR. The terraform module keeps plans in memory when neither remote is configured.
@@ -89,8 +120,9 @@ class Settings(BaseSettings):
     evidence_max_tool_output_bytes: int = 1_000_000
     #: OPA policy directory (conftest). Unset = the OPA step is skipped.
     evidence_opa_policy_dir: str | None = None
-    #: Auto-scan sweeper (opt-in per project via PUT /v1/projects/{p}/scan-policy). Off by default
-    #: so tests and one-off processes never start background scans; `.env.example` turns it on.
+    #: Auto-scan sweeper. Projects are scanned unless they opt out (PUT /v1/projects/{p}/scan-policy).
+    #: The sweeper itself is off by default so tests and one-off processes never start background
+    #: scans; `.env.example` (and every deployment) turns it on.
     evidence_auto_scan_enabled: bool = False
     evidence_auto_scan_interval_seconds: float = 15.0
     #: A version is scanned once nothing newer arrived for this long (debounces canvas sessions).
@@ -167,6 +199,9 @@ class Settings(BaseSettings):
     agents_model_fast: str | None = None
     #: Per-agent override, e.g. {"iac": "anthropic/claude-sonnet-5-5"}.
     agents_models: dict[str, str] = {}
+    #: Per-agent output cap overriding ``LLM_MAX_TOKENS``: the Terraform planner answers with a
+    #: whole generation spec (variables, tests, README), which does not fit 4k tokens.
+    agents_max_tokens: dict[str, int] = {"terraform": 12_000}
     #: Price per 1k tokens in micro-dollars, keyed by model: {"model": [input, output]}.
     agents_model_prices: dict[str, list[int]] = {}
     #: Token budget of one run (model input + output); past it the agents finish deterministically.
@@ -182,14 +217,46 @@ class Settings(BaseSettings):
     agents_interrupt_timeout_seconds: int = 86_400
     #: Let A3/A6 verify a draft in the sandbox (render + `tofu validate`) before proposing.
     agents_sandbox_verify: bool = False
-    agents_sandbox_calls_per_run: int = 2
+    agents_sandbox_calls_per_run: int = 6  # a design + 2 sandbox repairs, per design round
     #: RAG embeddings through the gateway (OpenAI-compatible, 1536 dimensions), e.g.
     #: "openai/text-embedding-3-small". Without it `search_knowledge` is keyword-only.
     agents_embedding_model: str | None = None
     #: Weekly Temporal Schedule that re-ingests the knowledge corpus (`make agents-ingest` by hand).
     agents_knowledge_ingest_enabled: bool = False
+    #: The repository analyst (A9): a sandboxed read/plan/fix loop over a bound repository. Off by
+    #: default; without a model it only proves the plan and never edits.
+    agents_repo_analyst: bool = False
+    agents_repo_max_steps: int = 12
+    agents_repo_max_fixes: int = 2
+    agents_repo_token_budget: int = 40_000
+    agents_repo_explore_files: int = 200
     agents_knowledge_schedule_cron: str = "30 3 * * 1"  # Mondays 03:30 UTC
     #: MCP server (POST /v1/mcp): tools switched off for every client, and a per-caller limit.
+    # GitHub App (git integration phase 2). Off by default: without an App the module serves the
+    # mock source only. The private key and the webhook secret are deployment secrets, never stored.
+    github_enabled: bool = False
+    github_app_id: int | None = None
+    github_app_private_key: SecretStr | None = None
+    #: Alternatively, the path of the downloaded ``.pem`` (e.g. ``/run/secrets/github-app.pem``).
+    github_app_private_key_path: str | None = None
+    github_webhook_secret: SecretStr | None = None
+    github_app_slug: str = ""
+    github_api_url: str = "https://api.github.com"
+    #: Where GitHub sends the browser after an install (the UI's connections page).
+    github_setup_redirect_url: str | None = None
+    github_archive_max_bytes: int = 40 * 1024 * 1024
+    github_webhook_max_bytes: int = 2_000_000
+    github_webhooks_per_minute: int = 600
+    #: Two-way sync: the sweeper that pushes applied versions to each binding's managed folder
+    #: (one rolling PR). Off by default, like the evidence auto-scan: it plans in the sandbox.
+    git_export_enabled: bool = False
+    git_export_interval_seconds: float = 15.0
+    git_export_quiet_seconds: int = 30
+    git_export_max_per_sweep: int = 3
+    #: Guardrails for applying a merged repository change without a person (auto-apply).
+    git_auto_apply_max_removals: int = 10
+    git_auto_apply_max_ops: int = 150
+
     mcp_disabled_tools: list[str] = []
     mcp_calls_per_minute: int = 120
     llm_max_tokens: int = 4096
@@ -240,6 +307,47 @@ class Settings(BaseSettings):
             ).startswith("https://"):
                 raise ValueError("EXECUTION_SCAN_URL must use HTTPS outside local/test")
         return self
+
+    @model_validator(mode="after")
+    def _require_github_credentials_when_enabled(self) -> "Settings":
+        if not self.github_enabled:
+            return self
+        missing = [
+            name
+            for name, value in (
+                ("GITHUB_APP_ID", self.github_app_id),
+                ("GITHUB_APP_PRIVATE_KEY", self.github_private_key()),
+                ("GITHUB_WEBHOOK_SECRET", _secret_value(self.github_webhook_secret)),
+                ("GITHUB_APP_SLUG", self.github_app_slug or None),
+            )
+            if value in (None, "")
+        ]
+        if missing:
+            raise ValueError(f"GITHUB_ENABLED requires: {', '.join(missing)}")
+        if self.environment in {"staging", "production"} and not self.github_api_url.startswith("https://"):
+            raise ValueError("GITHUB_API_URL must use HTTPS outside local/test")
+        return self
+
+    def github_private_key(self) -> str | None:
+        """The App private key: the env value, else the file at ``GITHUB_APP_PRIVATE_KEY_PATH``."""
+        inline = _secret_value(self.github_app_private_key)
+        if inline:
+            return inline
+        if not self.github_app_private_key_path:
+            return None
+        from pathlib import Path  # noqa: PLC0415 - only needed when a key file is configured
+
+        path = Path(self.github_app_private_key_path)
+        try:
+            return path.read_text(encoding="utf-8").strip() or None
+        except OSError:
+            # The same .env serves the container (``/run/secrets/…``) and host tooling (tests,
+            # scripts): a path that only exists in the container resolves to ``secrets/<name>``
+            # next to the backend, and is simply absent when neither exists.
+            fallback = Path(__file__).resolve().parents[2] / "secrets" / path.name
+            if fallback.is_file():
+                return fallback.read_text(encoding="utf-8").strip() or None
+            return None
 
     def jwt_secret(self) -> str:
         """Signing key. A fixed, clearly-labelled default is used only for local development."""

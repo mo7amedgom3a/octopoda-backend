@@ -9,7 +9,7 @@
 
 | Piece | Where |
 | --- | --- |
-| Manifests (allowlist): `dsl`, `terraform-import`, `terraform-export`, `scanners`, `cost`, `mcp`, `agents`, `github` (**disabled** until git integration) | `manifests/*.yaml`, strict loader `application/manifests.py` |
+| Manifests (allowlist): `dsl`, `terraform-import`, `terraform-export`, `scanners`, `cost`, `mcp`, `agents`, `github` (enabled: App webhooks, PR comment) | `manifests/*.yaml`, strict loader `application/manifests.py` |
 | Reporter contract (shared kernel) | `app/shared/sync.py`: `SyncReporter` (`start`, `finish`, `finish_by_key`, `record`), `SyncComponent`, `SyncStart`, `SyncFinish` |
 | Health rules (pure) | `domain/health.py`: `idle / healthy / degraded / stale / error`, computed on read |
 | Service + port | `application/services.py` (`SyncService` implements `SyncReporter` + `SyncPort`), `ports/inbound.py` |

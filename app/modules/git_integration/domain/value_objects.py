@@ -6,14 +6,25 @@ from enum import StrEnum
 class GitProvider(StrEnum):
     GITHUB = "github"
     GITLAB = "gitlab"  # P2
-    MOCK = "mock"  # fixture repositories (examples/repos) until the GitHub App lands
+    MOCK = "mock"  # fixture repositories (examples/repos) for local development and tests
+
+
+class InstallationStatus(StrEnum):
+    """A GitHub App installation the org authorised (the repository scope it picked)."""
+
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+    UNINSTALLED = "uninstalled"
+    #: An installation we could not resolve any more; kept for the audit trail, never used to sync.
+    UNKNOWN = "unknown"
 
 
 class DeliveryStatus(StrEnum):
     RECEIVED = "received"
     PROCESSED = "processed"
     DUPLICATE = "duplicate"
-    REJECTED = "rejected"  # bad signature / stale timestamp
+    IGNORED = "ignored"  # an event or repository this org does not sync (no state change)
+    REJECTED = "rejected"  # bad signature / oversized payload
     FAILED = "failed"
 
 

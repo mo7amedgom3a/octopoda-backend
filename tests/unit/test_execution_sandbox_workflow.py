@@ -22,7 +22,9 @@ WORKSPACE_ID = "ws_01JF3K9ZQ8XW2ABCDEFGHJKMNP"
 
 
 class Recorder:
-    def __init__(self, *, fail_provision: bool = False) -> None:
+    def __init__(self, *, fail_provision: bool = False, image: str = "scanner") -> None:
+        self.image = image
+        self.provisioned: dict[str, Any] = {}
         self.statuses: list[str] = []
         self.calls: list[str] = []
         self.files: list[dict[str, str]] = []
@@ -43,7 +45,8 @@ class Recorder:
         async def provision(req: dict[str, Any]) -> dict[str, Any]:
             self.calls.append("provision")
             assert req["workspace_id"] == WORKSPACE_ID
-            assert req["image_key"] == "scanner"
+            assert req["image_key"] == self.image
+            self.provisioned = dict(req)
             if self.fail_provision:
                 raise ApplicationError("node full", type="OCTO_EXEC_CAPACITY_EXCEEDED", non_retryable=True)
             return {
@@ -117,7 +120,7 @@ async def env() -> Any:
     await environment.shutdown()
 
 
-async def _run(env: WorkflowEnvironment, rec: Recorder) -> Any:
+async def _run(env: WorkflowEnvironment, rec: Recorder, **override: Any) -> Any:
     py_acts, go_acts = rec.activities()
     async with (
         Worker(env.client, task_queue=MAIN_QUEUE, workflows=[SandboxRunWorkflow], activities=py_acts),
@@ -125,7 +128,7 @@ async def _run(env: WorkflowEnvironment, rec: Recorder) -> Any:
     ):
         handle = await env.client.start_workflow(
             "SandboxRunWorkflow",
-            params(),
+            {**params(), **override},
             id=f"sandbox-scan-{uuid.uuid4()}",
             task_queue=MAIN_QUEUE,
         )
@@ -152,3 +155,17 @@ async def test_provision_failure_is_compensated(env: WorkflowEnvironment) -> Non
 
     assert "destroy" in rec.calls
     assert rec.statuses == ["provisioning", "failed", "deleting", "deleted"]
+
+
+async def test_a_planned_draft_runs_in_the_workbench_on_a_medium_sandbox(env: WorkflowEnvironment) -> None:
+    rec = Recorder(image="workbench")
+    await _run(env, rec, image_key="workbench", profile="medium")
+    assert rec.provisioned["image_key"] == "workbench"
+    assert rec.provisioned["profile"] == "medium"
+
+
+async def test_only_the_scan_images_can_be_asked_for(env: WorkflowEnvironment) -> None:
+    rec = Recorder()
+    await _run(env, rec, image_key="base", profile="large")
+    assert rec.provisioned["image_key"] == "scanner"
+    assert rec.provisioned["profile"] == "small"

@@ -8,11 +8,12 @@ micros per line (see ``domain/estimate.py``).
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from pydantic import Field
 
 from app.modules.cost.domain.value_objects import PriceSourceKind, PurchaseOption
-from app.shared.entity import Document, Entity
+from app.shared.entity import Document, Entity, Record
 from app.shared.vocabulary import Provider
 
 
@@ -52,3 +53,15 @@ class PriceSource(Entity):
 
 
 __all__ = ["PriceSource", "PriceTier", "Sku"]
+
+
+class UsageAssumptionRecord(Record):
+    """One architecture's saved usage assumptions, as stored (see ``inputs.UsageAssumptions``)."""
+
+    architecture_id: UUID
+    org_id: UUID
+    profile: str
+    usage_overrides: dict[str, Any] = Field(default_factory=dict)
+    service_usage: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None

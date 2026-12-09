@@ -8,6 +8,7 @@ from pydantic.alias_generators import to_camel
 
 from app.core.ids import IdPrefix, encode
 from app.modules.evidence.application.dto import EstimateView, FindingPage, RunView
+from app.modules.evidence.application.quick_checks import QuickCheckReport
 from app.modules.evidence.domain.entities import (
     CostEstimate,
     CostLine,
@@ -330,6 +331,49 @@ class ProposalImpactOut(ApiModel):
     findings_delta: int | None = None
     findings_delta_status: str
     notes: list[str] = []
+
+
+class QuickCheckOut(ApiModel):
+    rule_id: str
+    severity: str
+    title: str
+    component_id: str
+    handle: str
+    kind: str
+    remediation: str
+    source: str = "quick"
+
+
+class QuickChecksOut(ApiModel):
+    """Instant rules over the live graph (or a proposal's graph); a full scan follows separately."""
+
+    architecture_id: str
+    revision: int
+    checks: list[QuickCheckOut]
+    counts: dict[str, int]
+
+    @classmethod
+    def of(cls, report: "QuickCheckReport") -> "QuickChecksOut":
+        counts: dict[str, int] = {}
+        for item in report.checks:
+            counts[item.severity.value] = counts.get(item.severity.value, 0) + 1
+        return cls(
+            architecture_id=encode(IdPrefix.ARCHITECTURE, report.architecture_id),
+            revision=report.revision,
+            checks=[
+                QuickCheckOut(
+                    rule_id=item.rule_id,
+                    severity=item.severity.value,
+                    title=item.title,
+                    component_id=encode(IdPrefix.COMPONENT, item.component_id),
+                    handle=item.handle,
+                    kind=item.kind,
+                    remediation=item.remediation,
+                )
+                for item in report.checks
+            ],
+            counts=counts,
+        )
 
 
 class EstimateOut(ApiModel):

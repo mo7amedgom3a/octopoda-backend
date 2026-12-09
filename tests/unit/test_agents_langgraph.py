@@ -419,3 +419,93 @@ async def test_a_repeated_unknown_key_is_stripped_not_retried() -> None:
     assert outcome.report["agents"]["iac"]["octoPatch"] == ["s3 site bucket=site"]
     assert any("Dropped `acl` from `site`" in line for line in outcome.report["advice"])
     assert [op["component"]["handle"] for op in rig.fake.proposals[0]["ops"]] == ["site"]
+
+
+class _FakePlans:
+    """``TerraformPlanBackend``: a binding to an unknown attribute is an error; saving records."""
+
+    def __init__(self) -> None:
+        self.saved: list[dict[str, object]] = []
+
+    async def context(self, org_id: object, architecture_id: object) -> dict[str, object]:
+        return {
+            "headRevision": 3,
+            "components": [
+                {
+                    "handle": "orders-db",
+                    "kind": "aws_db_instance",
+                    "literals": {"instance_class": "db.t3.medium"},
+                }
+            ],
+            "approved": None,
+            "specSchema": {"type": "object"},
+        }
+
+    async def check(
+        self, org_id: object, architecture_id: object, spec: dict[str, object]
+    ) -> dict[str, object]:
+        attrs = [b["attr"] for v in spec.get("variables") or [] for b in v["binds"]]  # type: ignore[attr-defined]
+        issues = [
+            {"severity": "error", "code": "unknown_attribute", "path": "variables[0].binds[0]", "message": a}
+            for a in attrs
+            if a != "instance_class"
+        ]
+        return {"headRevision": 3, "ok": not issues, "issues": issues}
+
+    async def verify(self, *args: object, **kwargs: object) -> dict[str, object]:
+        return {"error": {"message": "no sandbox here"}}
+
+    async def save(
+        self, actor: object, architecture_id: object, spec: dict[str, object], **kw: object
+    ) -> dict[str, object]:
+        self.saved.append({"spec": spec, **kw})
+        return {"planId": "tfp_x", "status": "draft", "baseRevision": kw["base_revision"]}
+
+
+@pytest.mark.asyncio
+async def test_the_terraform_planner_repairs_its_spec_and_saves_a_draft() -> None:
+    import dataclasses  # noqa: PLC0415
+
+    from app.modules.agents.application.tools import ToolBox, ToolScope  # noqa: PLC0415
+
+    attempts: list[str] = []
+
+    def responder(messages: list[BaseMessage], tools: bool) -> AIMessage:
+        system = str(messages[0].content)
+        if "A10 Terraform planner" in system:
+            repair = '<facts name="issues">' in str(messages[1].content)
+            attempts.append("repair" if repair else "design")
+            attr = "instance_class" if repair else "db_class"
+            spec = {
+                "variables": [
+                    {
+                        "name": "db_instance_class",
+                        "type": "string",
+                        "description": "RDS instance class of the orders database",
+                        "default": "db.t3.medium",
+                        "binds": [{"component": "orders-db", "attr": attr}],
+                    }
+                ]
+            }
+            return AIMessage(content=json.dumps({"summary": "Sizes are variables.", "spec": spec}))
+        return contract_responder(messages, tools)
+
+    rig = harness(_world())
+    plans = _FakePlans()
+    scope = ToolScope(
+        rig.tools._scope.org_id,
+        rig.tools._scope.architecture_id,
+        "test-arch",
+        rig.tools._scope.agent_actor,
+        project_id=rig.tools._scope.project_id,
+    )
+    tools = ToolBox(scope, dataclasses.replace(rig.fake.backends(), terraform_plans=plans), rig.emit)
+    outcome = await LangGraphRuntime(ScriptedRouter(responder), sandbox_verify=True).run(
+        _request("terraform", "Plan the Terraform"), tools, rig.emit
+    )
+    assert attempts == ["design", "repair"]
+    assert plans.saved[0]["base_revision"] == 3
+    assert plans.saved[0]["spec"]["variables"][0]["binds"][0]["attr"] == "instance_class"  # type: ignore[index]
+    assert outcome.proposal_id is None
+    assert outcome.report["terraformPlan"]["sandbox"] == {"ok": None, "skipped": "no sandbox here"}
+    assert "Terraform plan drafted" in outcome.reply

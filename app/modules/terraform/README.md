@@ -129,6 +129,66 @@ Rules:
 - Validation must pass before the job is `succeeded`; failures include diagnostics and do not
   produce a “successful” artifact.
 
+Layout (`application/layout.py`, default `modules`; `?layout=flat` keeps one file per type):
+
+```
+main.tf  providers.tf  variables.tf  outputs.tf  versions.tf  moved.tf  [locals.tf]
+modules/<domain>/{main.tf, variables.tf, outputs.tf, versions.tf}
+[env/<name>.tfvars  tests/<name>.tftest.hcl  README.md]      (from a generation spec)
+```
+
+- The domain comes from the kind (`domain_of`): network, security, data, messaging, compute, ai,
+  edge, observability, else core. Empty domains are not emitted.
+- A reference that crosses a module (`aws_x.n.attr`) becomes `var.x_n_attr` in the consumer, an
+  `output` in the owner and a wiring line in root `main.tf`. A cross-module `depends_on` is lifted
+  to the module call unless it would make the module graph cyclic (`OCTO_TF_400_MODULE_CYCLE`).
+- `HclModuleDTO.addresses` are module-qualified (`module.compute.aws_lambda_function.api`);
+  evidence's `SourceMap` also accepts the bare form a scanner reports for a module folder.
+- `moved` blocks live in the root and use module-qualified addresses.
+
+### Generation spec (plan → approve → generate)
+
+How the graph is parameterised and packaged is decided by a **`TerraformGenerationSpec`**
+(`domain/generation_spec.py`), written by the IaC agent (skill `platform/octo-to-terraform`) or a
+person, and approved before it shapes the Terraform people see and export. The spec never contains
+resource HCL: every resource is still rendered from the graph.
+
+| Spec field | What the exporter does with it |
+| --- | --- |
+| `versions` | `required_version` / `aws` constraints in every `versions.tf` (default `~> 1.9`, `~> 6.36`) |
+| `backend` | `backend "s3"` in the **root** `versions.tf` only |
+| `locals.common_tags` | `locals.tf` + `default_tags { tags = local.common_tags }` in `providers.tf` |
+| `variables[].binds` | the bound literal becomes `var.<name>`; typed, described, validated root variable; passed through to the module that reads it (no default or validation there) |
+| `outputs` | module output + described root output (`module.<domain>.<kind>_<handle>_<attr>`) |
+| `module_overrides` | moves a component (by handle) into another domain module |
+| `environments` | `env/<name>.tfvars` (keys: declared variables or `region`) |
+| `tests` | `tests/<name>.tftest.hcl`, verbatim (must be fmt-canonical) |
+| `readme` | `README.md` |
+
+- `exporter.render(..., spec=)` / `render_draft(..., spec=)`; no spec and `{}` render the same bytes.
+  A binding or output that names an unknown handle is a `OCTO_TF_400_SPEC_BINDING` diagnostic.
+- `application/spec_check.py` checks a spec against the graph and catalog before it is approved:
+  the bound attribute exists in the kind's schema, is not a nested block, is not wired by the
+  exporter (parent, companion, security group, edge, redacted secret, `tags`), and has the
+  variable's type; defaults and tfvars fit their type; outputs and overrides name real
+  components. Errors block approval; warnings (an output attribute outside the schema) are shown.
+- `TerraformPlan` (`terraform.plans`, migration `0017`) stores a spec per architecture with the
+  graph revision it was written against: `draft → approved → superseded`. *Stale* is computed
+  (the head's revision is past `base_revision`), so an approved plan stays in force until a new
+  one is approved. Public id prefix `tfp_`.
+- **The approved spec shapes every render:** the live view, a version's preview and exports
+  (`ExportRunner` looks it up per job; the export carries an `OCTO_TF_200_PLAN` info diagnostic
+  naming the plan). The previews return `reviewed`, `planId` and `planStale`; without an approved
+  plan a render is an unreviewed preview (`reviewed: false`) of the plain exporter output.
+- Drafts come from the A10 Terraform planner (an agent run with `agent: "terraform"`, see the
+  agents README) or a person's edit; only a person approves.
+
+**Baseline changes (5 Dec 2026, change `bundle_hash` once for every architecture):**
+`required_version = "~> 1.9"` (was `>= 1.6`); every variable and output, root and module, is typed
+and described (tflint `terraform_typed_variables`, `terraform_documented_variables`/`_outputs`);
+an owner no longer `depends_on` a companion that is also its child (a VPC and its internet
+gateway, a load balancer and its listener): that was a cycle `terraform plan` rejected.
+
 ## Folder map
 
 | Path | Purpose | Status |
@@ -209,6 +269,14 @@ Outbound ports (`ports/outbound.py`):
 | `POST` | `/v1/architectures/{a}/versions/{v}/exports` | Start export (`Idempotency-Key`, `{target}`) |
 | `GET` | `/v1/exports/{export}` | Status + `bundleHash` + diagnostics + `downloadUrl` |
 | `GET` | `/v1/exports/{export}/artifact` | The module zip |
+| `GET` | `/v1/architectures/{a}/versions/{v}/terraform?layout=` | Render a version (preview, no job) |
+| `GET` | `/v1/architectures/{a}/terraform?proposal=&layout=` | Render the live head, or a proposal's result (the Terraform page's Live view); `reviewed`/`planId`/`planStale` |
+| `GET` | `/v1/architectures/{a}/terraform-plans` | Generation plans: `latest`, `approved`, `history` |
+| `POST` | `/v1/architectures/{a}/terraform-plans/check` | Check a spec against the head (`{spec}` → issues) |
+| `GET` | `/v1/architectures/{a}/terraform-plans/{p}` | One plan with its issues and staleness |
+| `GET` | `/v1/architectures/{a}/terraform-plans/{p}/terraform` | Render the head with that plan's spec (review preview) |
+| `POST` | `/v1/architectures/{a}/terraform-plans/{p}/approve` | Approve a draft that checks clean (engineer+) |
+| `POST` | `/v1/architectures/{a}/terraform-plans/{p}/edit` | A person's edited spec → a new draft (`201`) |
 
 Long jobs return `202` + a job resource; progress over WebSocket (`job.progress`).
 
@@ -243,6 +311,7 @@ enforce every rule. Design: [data model](../../../docs/data-model.md); columns:
 | `terraform.export_jobs` | `ExportJob` | `ExportJobRow` (PK `id`) | — |
 | `terraform.file_ownership` | `FileOwnership` | `FileOwnershipRow` (PK `id`) | `(architecture_id, path)` |
 | `terraform.import_jobs` | `ImportJob` | `ImportJobRow` (PK `id`) | `(org_id, idempotency_key)` |
+| `terraform.plans` | `TerraformPlan` | `TerraformPlanRow` (PK `id`, migration `0017`) | — |
 
 ## Dependencies and collaboration
 

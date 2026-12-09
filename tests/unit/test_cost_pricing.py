@@ -83,11 +83,7 @@ REQUIRED_SKUS = [
     ("AWSDataTransfer", "inter_az"),
     ("AmazonCloudWatch", "logs.ingestion"),
     ("AmazonCloudWatch", "logs.storage"),
-    *[
-        ("AmazonBedrock", f"{model.id}.{kind}")
-        for model in MODELS.values()
-        for kind in ("input", "output")
-    ],
+    *[("AmazonBedrock", f"{model.id}.{kind}") for model in MODELS.values() for kind in ("input", "output")],
 ]
 
 

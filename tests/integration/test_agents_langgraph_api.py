@@ -138,4 +138,4 @@ def test_render_terraform_renders_a_proposal_draft(client: TestClient) -> None:
     rendered = "".join(draft["content"].values())
     assert 'resource "aws_sqs_queue" "payments-queue"' in rendered
     assert 'resource "aws_sqs_queue"' not in "".join(head["content"].values())  # the head is unchanged
-    assert "aws_sqs_queue.payments-queue" in draft["addresses"]
+    assert "module.messaging.aws_sqs_queue.payments-queue" in draft["addresses"]

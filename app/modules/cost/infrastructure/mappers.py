@@ -7,6 +7,7 @@ from app.modules.cost.infrastructure import models as m
 ROW_FOR: dict[type, type] = {
     e.Sku: m.SkuRow,
     e.PriceSource: m.PriceSourceRow,
+    e.UsageAssumptionRecord: m.UsageAssumptionRow,
 }
 
 __all__ = ["ROW_FOR", "to_entity", "to_row", "to_values"]

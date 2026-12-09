@@ -37,6 +37,8 @@ class VersionOut(ApiModel):
     graph_hash: str
     created_by: ActorOut
     created_at: datetime
+    #: The git commit this version came from or was pushed as (two-way sync), when linked.
+    source_commit: str | None = None
 
 
 class VersionPageOut(ApiModel):

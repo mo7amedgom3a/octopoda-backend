@@ -5,11 +5,14 @@ from app.modules.git_integration.domain import entities as e
 from app.modules.git_integration.infrastructure import models as m
 
 ROW_FOR: dict[type, type] = {
+    e.Installation: m.InstallationRow,
     e.Repository: m.RepositoryRow,
     e.WebhookDelivery: m.WebhookDeliveryRow,
     e.CiSync: m.CiSyncRow,
     e.PullRequest: m.PullRequestRow,
     e.PrComment: m.PrCommentRow,
+    e.SyncLink: m.SyncLinkRow,
+    e.Onboarding: m.OnboardingRow,
 }
 
 __all__ = ["ROW_FOR", "to_entity", "to_row", "to_values"]

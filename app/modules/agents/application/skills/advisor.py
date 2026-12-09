@@ -9,10 +9,26 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.modules.agents.application.skills import scan
 from app.modules.agents.application.skills.base import Draft, SkillContext, update_op
 
 AGENT = "advisor"
 BACKUP_DAYS = 7
+#: Checkov rules about resilience (backups, AZs, deletion, retries) the scan contributes as advice.
+RELIABILITY_RULES = frozenset(
+    {
+        "CKV_AWS_157",  # RDS Multi-AZ
+        "CKV_AWS_133",  # RDS backup retention
+        "CKV_AWS_293",  # RDS deletion protection
+        "CKV_AWS_139",  # RDS cluster deletion protection
+        "CKV_AWS_162",  # RDS IAM authentication (connection resilience via IAM)
+        "CKV_AWS_116",  # Lambda dead-letter queue
+        "CKV_AWS_115",  # Lambda concurrency limit
+        "CKV_AWS_150",  # load balancer deletion protection
+        "CKV_AWS_144",  # S3 cross-region replication
+        "CKV_AWS_28",  # DynamoDB point-in-time recovery
+    }
+)
 
 
 async def analyze(ctx: SkillContext, *, production: bool = True) -> Draft:
@@ -59,5 +75,22 @@ async def analyze(ctx: SkillContext, *, production: bool = True) -> Draft:
         subnets = [c for c in components if c["kind"] == "aws_subnet" and c.get("parentId") == vpc["id"]]
         if len(subnets) == 1:
             advice.append(f"`{vpc['handle']}` has a single subnet: add a second AZ for high availability")
+    findings, summary = await scan.current_findings(ctx, AGENT)
+    covered = " ".join(notes)
+    for item in findings:
+        where = item.get("handle") or "architecture"
+        if item.get("ruleId") in RELIABILITY_RULES and f"`{where}`" not in covered:
+            advice.append(
+                f"{item.get('title')} on `{where}` ({item.get('ruleId')}, found by the sandbox scan)"
+            )
+    if summary.get("source") == "sandbox":
+        advice.append(scan.describe(summary))
     await ctx.step("propose", AGENT, fixes=len(ops))
-    return Draft(AGENT, ops=ops, notes=notes, op_notes=dict(enumerate(notes)), advice=advice)
+    return Draft(
+        AGENT,
+        ops=ops,
+        notes=notes,
+        op_notes=dict(enumerate(notes)),
+        advice=advice,
+        data={"scan": summary},
+    )

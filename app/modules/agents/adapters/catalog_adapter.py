@@ -40,6 +40,10 @@ class CatalogKindsBackend:
                 ],
                 # The closed attribute set: the DSL rejects any other key (OCTO_DSL_SEM_UNKNOWN_KEY).
                 "attributes": await self._attribute_names(kind),
+                # Where it lives: the questions stay in get_kind / placement_options (size).
+                "network": {
+                    key: value for key, value in kind.network.items() if key in {"scope", "summary", "reach"}
+                },
             }
             for kind in page.data
         ]
@@ -69,6 +73,8 @@ def _kind(kind: KindDTO) -> JsonDict:
             {"direction": rule.direction, "kind": rule.kind, "intents": list(rule.intents)}
             for rule in kind.connections
         ],
+        # Where it lives (global / region / vpc / subnet), how it is reached, and what to ask.
+        "network": dict(kind.network),
     }
 
 

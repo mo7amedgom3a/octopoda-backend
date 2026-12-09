@@ -16,6 +16,11 @@ placement:
   allowedParents:
     - {kind: aws_vpc, via: vpc_id}
 
+
+network:
+  summary: Belongs to one VPC; a stateful firewall attached to instances, functions, databases and load balancers.
+  reach: Prefer rules that reference another security group over CIDR ranges.
+
 ui:
   shape: node
   defaultSize: {width: 200, height: 72}

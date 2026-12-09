@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 
-from app.core.errors import OctopodaError
+from app.core.errors import ConflictError, ForbiddenError, OctopodaError
 from app.modules.warehouse.application.dto import ChangeScope
 from app.modules.warehouse.application.serialization import decode_public_ids
 from app.modules.warehouse.application.services import ChangeSetService
@@ -31,11 +31,18 @@ from app.modules.warehouse.domain.repositories import (
     GraphRepository,
     ProposalRepository,
 )
-from app.modules.warehouse.domain.value_objects import ChangeOrigin, ChangeSource, Lifecycle
+from app.modules.warehouse.domain.value_objects import (
+    ChangeOrigin,
+    ChangeSetStatus,
+    ChangeSource,
+    Lifecycle,
+    ProposalStatus,
+)
 from app.modules.warehouse.ports.inbound import (
     ComponentDTO,
     EdgeDTO,
     GraphDTO,
+    ImportAcceptDTO,
     ProposalDraft,
     ProposalPreviewDTO,
     ProposalRef,
@@ -44,6 +51,7 @@ from app.modules.warehouse.ports.inbound import (
 )
 from app.modules.warehouse.ports.outbound import ProjectsScope
 from app.shared.authz import ActorContext
+from app.shared.vocabulary import ActorRef
 
 _OPS = TypeAdapter(list[ChangeOp])
 
@@ -57,6 +65,7 @@ _ORIGIN_BY_SOURCE: dict[str, ChangeOrigin] = {
     "terraform-import": ChangeOrigin.IMPORT,
     "restore": ChangeOrigin.RESTORE,
     "template": ChangeOrigin.TEMPLATE,
+    "cost": ChangeOrigin.COST,
 }
 
 
@@ -179,19 +188,64 @@ class WarehouseQueries:
         change_set = await self._change_sets.get(proposal.change_set_id)
         if change_set is None or change_set.org_id != org_id:
             return None
-        head = await self._graph.head(org_id, change_set.architecture_id)
+        graph = await self._preview(org_id, change_set.architecture_id, list(change_set.ops))
+        if graph is None:
+            return None
+        return ProposalPreviewDTO(
+            proposal_id=proposal.id,
+            architecture_id=change_set.architecture_id,
+            base_revision=change_set.base_revision,
+            revision=graph.revision,
+            graph=graph,
+        )
+
+    async def open_proposals(
+        self, org_id: UUID, architecture_id: UUID, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """Open proposals on the architecture, newest first: what other runs (agents, MCP, imports)
+        have prepared and a person has not decided yet, so a new run does not redo them."""
+        size = max(1, min(limit, 25))
+        proposals = await self._proposals.find(org_id, architecture_id, after=None, limit=size * 2)
+        found: list[dict[str, Any]] = []
+        for proposal in proposals:
+            if proposal.status.value != "open":
+                continue
+            change_set = await self._change_sets.get(proposal.change_set_id)
+            found.append(
+                {
+                    "id": proposal.id,
+                    "title": proposal.title,
+                    "baseRevision": change_set.base_revision if change_set is not None else None,
+                    "ops": len(change_set.ops) if change_set is not None else 0,
+                    "createdBy": str(getattr(proposal.created_by.type, "value", proposal.created_by.type)),
+                    "createdAt": proposal.created_at.isoformat(),
+                }
+            )
+            if len(found) >= size:
+                break
+        return found
+
+    async def preview_ops(
+        self, org_id: UUID, architecture_id: UUID, ops: Sequence[dict[str, Any]]
+    ) -> GraphDTO | None:
+        """The complete graph ``ops`` would produce on the current head (dry run, no proposal):
+        an agent tests its draft in the sandbox *before* proposing it."""
+        return await self._preview(org_id, architecture_id, _parse_ops(ops))
+
+    async def _preview(self, org_id: UUID, architecture_id: UUID, ops: list[ChangeOp]) -> GraphDTO | None:
+        head = await self._graph.head(org_id, architecture_id)
         current = head.revision if head is not None else 0
         plan, _validation = await self._validator.run(
             org_id=org_id,
-            architecture_id=change_set.architecture_id,
-            ops=list(change_set.ops),
+            architecture_id=architecture_id,
+            ops=ops,
             revision=current + 1,
         )
         if plan is None:
             return None
         # `Plan` carries only the components/connections touched by the ops; merge the live graph
-        # so the preview is the complete graph the proposal would produce.
-        live = await self._graph.load_live_graph(org_id, change_set.architecture_id)
+        # so the preview is the complete graph the change would produce.
+        live = await self._graph.load_live_graph(org_id, architecture_id)
         components = dict(live.components)
         components.update(plan.components)
         for removed in plan.removed_component_ids:
@@ -200,8 +254,8 @@ class WarehouseQueries:
         connections.update(plan.connections)
         for removed in plan.removed_connection_ids:
             connections.pop(removed, None)
-        graph = GraphDTO(
-            architecture_id=change_set.architecture_id,
+        return GraphDTO(
+            architecture_id=architecture_id,
             revision=plan.revision,
             components={
                 subject_id: _component(component)
@@ -213,13 +267,6 @@ class WarehouseQueries:
                 for subject_id, connection in connections.items()
                 if connection.lifecycle != Lifecycle.DELETED
             },
-        )
-        return ProposalPreviewDTO(
-            proposal_id=proposal.id,
-            architecture_id=change_set.architecture_id,
-            base_revision=change_set.base_revision,
-            revision=plan.revision,
-            graph=graph,
         )
 
     async def propose(
@@ -254,6 +301,44 @@ class WarehouseQueries:
             proposal_id=view.proposal.id,
             change_set_id=view.change_set.id,
             status=view.proposal.status.value,
+        )
+
+    async def accept_import(
+        self,
+        org_id: UUID,
+        architecture_id: UUID,
+        proposal_id: UUID,
+        *,
+        actor: ActorRef,
+        since_revision: int | None,
+    ) -> ImportAcceptDTO:
+        """``ImportAcceptPort``: the system accept of a repository import (see the service)."""
+        proposal = await self._proposals.get(proposal_id)
+        if proposal is None or proposal.org_id != org_id or proposal.architecture_id != architecture_id:
+            return ImportAcceptDTO(applied=False, reason="not-found")
+        if proposal.status is not ProposalStatus.OPEN:
+            return ImportAcceptDTO(applied=False, reason="not-open", message=proposal.status.value)
+        context = ActorContext(actor=actor, org_id=org_id, org_slug="", role=None, scopes=frozenset())
+        try:
+            result = await self._service.accept_import(context, proposal, since_revision=since_revision)
+        except ForbiddenError as exc:
+            return ImportAcceptDTO(applied=False, reason="forbidden", message=exc.message)
+        except ConflictError as exc:
+            return ImportAcceptDTO(
+                applied=False, reason="conflict", message=exc.message, paths=tuple(exc.paths)
+            )
+        except OctopodaError as exc:  # the ops no longer validate on the head
+            return ImportAcceptDTO(
+                applied=False, reason="rejected", message=exc.message, paths=tuple(exc.paths)
+            )
+        return ImportAcceptDTO(
+            applied=result.applied,
+            version_id=result.version_id,
+            revision=result.revision,
+            reason=None
+            if result.applied
+            else ("conflict" if result.status is ChangeSetStatus.CONFLICTED else "rejected"),
+            message=None if result.applied else result.error_code,
         )
 
 

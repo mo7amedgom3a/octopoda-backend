@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.session import session_scope
 from app.core.ids import IdPrefix, encode
+from app.modules.evidence.application.plan_inputs import PLAN_INPUTS_FILE, missing_plan_inputs
 from app.modules.evidence.application.scan import STEPS, ScanPipeline, build_commands
 from app.modules.evidence.domain.entities import Run, RunStep
 from app.modules.evidence.domain.value_objects import PlanSummary, RunKind, RunStatus, StepStatus
@@ -63,7 +64,7 @@ def plan_commands(*, iac: str, plugin_dir: str | None) -> tuple[SandboxCommand, 
     if plugin_dir:
         init.append(f"-plugin-dir={plugin_dir}")
     return (
-        SandboxCommand(id="plan_override", argv=("python", "-c", _WRITE_OVERRIDE), timeout_seconds=30),
+        override_command(),
         SandboxCommand(id="plan_init", argv=tuple(init), timeout_seconds=PLAN_TIMEOUT_SECONDS),
         SandboxCommand(
             id="plan_plan",
@@ -72,6 +73,11 @@ def plan_commands(*, iac: str, plugin_dir: str | None) -> tuple[SandboxCommand, 
         ),
         SandboxCommand(id="plan_show", argv=(iac, "show", "-json", "tfplan"), timeout_seconds=120),
     )
+
+
+def override_command() -> SandboxCommand:
+    """Write the mock-credential provider override (after fmt/scanners ran, before ``plan``)."""
+    return SandboxCommand(id="plan_override", argv=("python", "-c", _WRITE_OVERRIDE), timeout_seconds=30)
 
 
 def check_files(files: dict[str, str]) -> None:
@@ -103,7 +109,9 @@ class SourceScanner:
         self._pipeline = pipeline
         self._sandbox = sandbox
         self._backend = backend
-        self._plugin_dir = plugin_dir
+        # Only meaningful locally: remote images ship an offline mirror, and a host path does not
+        # exist there (`-plugin-dir` made `tofu init` fail with "cannot search").
+        self._plugin_dir = plugin_dir if backend == "local" else None
         self._fmt_timeout = fmt_timeout
         self._checkov_timeout = checkov_timeout
         self._opa_policy_dir = opa_policy_dir
@@ -168,9 +176,15 @@ class SourceScanner:
                 opa_policy_dir=self._opa_policy_dir,
             )
         )
+        files = dict(request.files)
         if request.include_plan:
             iac = next((c.argv[0] for c in commands if c.id == "fmt"), "terraform")
             commands.extend(plan_commands(iac=iac, plugin_dir=self._plugin_dir))
+            # Required variables nothing assigns get placeholders, so the credential-free plan
+            # runs (an exported module, or a repository that keeps its tfvars out of git).
+            inputs = missing_plan_inputs(files)
+            if inputs:
+                files[PLAN_INPUTS_FILE] = json.dumps(inputs, indent=2, sort_keys=True) + "\n"
         return ScanPlan(
             run_id=str(run.id),
             workspace_id=encode(IdPrefix.WORKSPACE, run.id),
@@ -181,10 +195,13 @@ class SourceScanner:
             graph_revision=0,
             observed_at=utcnow().isoformat(),
             sandbox_backend=self._backend,
-            files=dict(request.files),
+            files=files,
             commands=tuple(commands),
             addresses={},
             source_addresses=dict(request.source_addresses),
+            # A remote plan needs the image with the offline provider mirror (workbench extends
+            # scanner); locally the host's own plugin cache is used.
+            image_key="workbench" if request.include_plan and self._backend != "local" else "scanner",
         )
 
     async def _outcome(

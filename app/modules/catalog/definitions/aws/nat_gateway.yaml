@@ -16,6 +16,10 @@ placement:
   allowedParents:
     - {kind: aws_subnet, via: subnet_id, required: true}
 
+
+network:
+  summary: Must sit in a public subnet; private subnets route 0.0.0.0/0 to it for outbound-only internet.
+
 ui:
   shape: node
   defaultSize: {width: 200, height: 64}

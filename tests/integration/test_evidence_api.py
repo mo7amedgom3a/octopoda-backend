@@ -767,9 +767,14 @@ def test_scan_policy_auto_scan_and_orphans(client: TestClient) -> None:
 
     default = client.get(policy_path, headers=headers)
     assert default.status_code == 200, default.text
-    assert default.json()["autoScan"] is False and default.json()["updatedAt"] is None
+    # on by default: a project that never saved a policy is auto-scanned
+    assert default.json()["autoScan"] is True and default.json()["updatedAt"] is None
 
-    # not opted in: a new version is watched (orphans) but never scanned
+    opted_out = client.put(policy_path, headers=headers, json={"autoScan": False})
+    assert opted_out.status_code == 200, opted_out.text
+    assert client.get(policy_path, headers=headers).json()["autoScan"] is False
+
+    # opted out: a new version is watched (orphans) but never scanned
     v1 = _apply_bucket(client, tenant)
     assert _sweep(org_id) == []
 

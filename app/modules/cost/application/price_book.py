@@ -25,6 +25,15 @@ class MemoryPriceBook:
             (service_code, GLOBAL_REGION, sku_code)
         )
 
+    def codes(self, service_code: str, region: str, prefix: str) -> list[tuple[str, Sku]]:
+        found: dict[str, Sku] = {}
+        for (code_service, code_region, code), sku in self._skus.items():
+            if code_service != service_code or not code.startswith(prefix):
+                continue
+            if code_region == region or (code_region == GLOBAL_REGION and code not in found):
+                found[code] = sku
+        return sorted(found.items())
+
     def regions(self) -> frozenset[str]:
         return frozenset(region for _, region, _ in self._skus if region != GLOBAL_REGION)
 

@@ -7,6 +7,7 @@ from app.modules.terraform.infrastructure import models as m
 ROW_FOR: dict[type, type] = {
     e.ImportJob: m.ImportJobRow,
     e.ExportJob: m.ExportJobRow,
+    e.TerraformPlan: m.TerraformPlanRow,
     e.FileOwnership: m.FileOwnershipRow,
 }
 

@@ -59,3 +59,22 @@ class UnmappedResource(Document):
     file: str | None = None
     line: int | None = None
     reason: str | None = None
+
+
+class CheckStep(Document):
+    """One sandbox check on a generated Terraform bundle (fmt, init, validate, tflint, test, plan)."""
+
+    name: str
+    ok: bool
+    skipped: bool = False
+    summary: str | None = None
+    diagnostics: list[dict[str, object]] = []
+
+
+class ValidationReport(Document):
+    """What the sandbox said about a plan's rendered Terraform; ``passed`` when every run step is ok."""
+
+    passed: bool = False
+    bundle_hash: str | None = None
+    steps: list[CheckStep] = []
+    repairs: int = 0

@@ -15,7 +15,7 @@
 
 **Audited actions:** `change_set.applied|rejected|conflicted`, `conflict.resolved`,
 `proposal.created|accepted|rejected`, `token.created|revoked` (no secret; a no-op revoke is not
-logged), `import.started|finished`, `export.started`, `scan.started`,
+logged), `import.started|finished`, `export.started`, `terraform_plan.drafted|approved`, `scan.started`,
 `finding.waived|waiver_revoked|fix_proposed`. Reserved for Adel/Git: `mcp.tool_call`, `agent.run`,
 `agent.tool_call`, `git.webhook`. The outcome is stored in `detail.outcome` (no migration).
 

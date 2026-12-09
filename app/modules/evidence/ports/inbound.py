@@ -192,6 +192,15 @@ class DraftVerifyRequest:
     #: Terraform address → component id (``HclModuleDTO.addresses``), to pin findings.
     addresses: dict[str, str] = field(default_factory=dict)
     scan: bool = False  # also run Checkov
+    #: Also ``plan -refresh=false`` with mock credentials (needs a provider mirror in the sandbox).
+    plan: bool = False
+    #: ``init`` + ``validate`` (a security scan only needs the HCL: Checkov never initialises).
+    validate: bool = True
+    #: Also ``tflint`` with the generation rules (typed/documented variables and outputs, naming,
+    #: pinned versions): a generation plan's style gate.
+    lint: bool = False
+    #: Also ``test`` (the module's ``tests/*.tftest.hcl``, mock providers, no credentials).
+    test: bool = False
     #: Pre-allocated by the caller so the sandbox (``ws_`` of this id) is known before it starts:
     #: an agent's tool call streams that sandbox into the chat while the check runs.
     run_id: UUID | None = None
@@ -206,6 +215,9 @@ class DraftVerifyOutcome:
     error: dict[str, Any] | None = None
     #: The tail of the sandbox session (commands, output, exit codes), redacted, for replay.
     log: str = ""
+    #: ``{add, change, destroy, replace, resources: [address…], missing: [address…]}`` when a plan
+    #: ran; ``{skipped: reason}`` when the sandbox could not plan.
+    plan: dict[str, Any] | None = None
 
 
 class DraftVerifyPort(Protocol):
@@ -232,6 +244,62 @@ class SandboxViewPort(Protocol):
     input from them, and they do not keep the sandbox alive."""
 
     def issue_view(self, actor: ActorContext, *, org_id: UUID, run_id: UUID) -> TerminalTicketDTO: ...
+
+
+# --- a command sandbox session (the repository analyst) -------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxSessionRequest:
+    """A bounded repository checkout a caller can explore and run commands in."""
+
+    run_id: UUID
+    org_id: UUID
+    project_id: UUID
+    architecture_id: UUID
+    files: dict[str, str]
+    root_path: str = "."
+    #: The watched folders a write must stay inside (empty = ``root_path``).
+    roots: tuple[str, ...] = ()
+    image_key: str = "workbench"
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxCommandRequest:
+    """One argv to run in a session (no shell). The sandbox checks the allowlist."""
+
+    id: str
+    argv: tuple[str, ...]
+    cwd: str = ""
+    env: tuple[str, ...] = ()
+    timeout_seconds: int = 180
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxSessionResult:
+    exit_code: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+    duration_ms: int = 0
+
+
+class CommandSandboxPort(Protocol):
+    """Open a session over a file set, run allowlisted commands, read/write files, close it.
+
+    Commands are argv (no shell), inside ``root_path``; the implementation enforces an allowlist and
+    caps. The session is ephemeral: ``close`` destroys it.
+    """
+
+    async def open(self, request: SandboxSessionRequest) -> str: ...
+
+    async def exec(self, session_id: str, command: SandboxCommandRequest) -> SandboxSessionResult: ...
+
+    async def write(self, session_id: str, files: dict[str, str]) -> None: ...
+
+    async def read(self, session_id: str, paths: Sequence[str]) -> dict[str, str]: ...
+
+    async def close(self, session_id: str) -> None: ...
 
 
 # --- org dashboards (insights) -----------------------------------------------------------------

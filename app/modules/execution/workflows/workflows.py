@@ -300,6 +300,12 @@ def _commands_payload(commands: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _scan_image(params: dict[str, Any]) -> str:
+    """Only the scanner, or the workbench (offline providers) for a planned draft; never a user image.
+    The workspace row stays a scanner-class scan sandbox: internal, capped per org, never listed."""
+    return "workbench" if params.get("image_key") == "workbench" else "scanner"
+
+
 @workflow.defn(name="SandboxRunWorkflow")
 class SandboxRunWorkflow:
     """Provision a scanner workspace, seed files, run commands, destroy it, return the outputs.
@@ -343,8 +349,8 @@ class SandboxRunWorkflow:
                     "org_id": params["org_id"],
                     "project_id": params["project_id"],
                     "user_id": str(params["user"].get("id") or "system"),
-                    "image_key": "scanner",
-                    "profile": "small",
+                    "image_key": _scan_image(params),
+                    "profile": "medium" if _scan_image(params) == "workbench" else "small",
                 },
                 queue=queue,
                 limit=PROVISION_TIMEOUT,

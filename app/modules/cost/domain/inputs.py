@@ -20,6 +20,7 @@ class ServiceSpec:
     type_key: str  # 'aws_lambda_function'
     name: str = ""
     region: str | None = None
+    handle: str = ""  # the component handle, when priced from a stored architecture
     parent_id: str | None = None  # containment: vpc > subnet > service
     owner_id: str | None = None  # companion owner (a Lambda owns its log group)
     config: dict[str, Any] = field(default_factory=dict)
@@ -43,3 +44,18 @@ class CostInput:
     provider: Provider = Provider.AWS
     profile: UsageProfileName = UsageProfileName.GROWTH
     usage_overrides: dict[str, Any] = field(default_factory=dict)  # applied to every service
+
+
+@dataclass(frozen=True, slots=True)
+class UsageAssumptions:
+    """An architecture's saved workload assumptions (what "Apply" keeps from usage levers).
+
+    The graph holds Terraform config only; requests, storage and the like live here so the live
+    estimate and evidence snapshots price the same workload. ``service_usage`` is keyed by the
+    public component id (``cmp_…``).
+    """
+
+    architecture_id: str
+    profile: UsageProfileName = UsageProfileName.GROWTH
+    usage_overrides: dict[str, Any] = field(default_factory=dict)
+    service_usage: dict[str, dict[str, Any]] = field(default_factory=dict)

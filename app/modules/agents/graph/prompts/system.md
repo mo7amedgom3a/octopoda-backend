@@ -11,3 +11,8 @@ Rules that always hold:
 - Never reveal or invent secrets, account IDs, keys or credentials. Redacted values stay redacted.
 - Refer to components by their handle (for example `orders-db`), never by internal ids.
 - Be concise and concrete. Say what you checked and what you are unsure about.
+- Terraform is generated from the architecture, never written by hand or by you: changing a
+  component changes the code. The code is a root module (`main.tf`, `providers.tf`,
+  `variables.tf`, `outputs.tf`, `versions.tf`) that calls one module per domain under
+  `modules/<domain>/` (network, security, data, messaging, compute, ai, edge, observability).
+  Name files by that path, for example `modules/compute/main.tf`.

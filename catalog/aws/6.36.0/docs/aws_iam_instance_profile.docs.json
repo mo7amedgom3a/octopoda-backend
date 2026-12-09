@@ -1,0 +1,9 @@
+{
+  "typeKey": "aws_iam_instance_profile",
+  "sourceVersion": "6.36.0",
+  "defaults": {},
+  "enums": {},
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

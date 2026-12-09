@@ -10,6 +10,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from app.modules.agents.ports.outbound import JsonDict
+from app.shared.repo_inventory import DATABASES, FRAMEWORKS, detect_inventory, match_technologies
 
 _OWNER_REPO = re.compile(r"^[A-Za-z0-9_.-]+$")
 _REPOSITORY_PATH_PARTS = 2
@@ -43,26 +44,6 @@ _ENTRYPOINTS = {
     "manage.py",
     "server.js",
 }
-_TECHNOLOGIES = (
-    ("Flask", re.compile(r"\bflask\b", re.IGNORECASE)),
-    ("Django", re.compile(r"\bdjango\b", re.IGNORECASE)),
-    ("FastAPI", re.compile(r"\bfastapi\b", re.IGNORECASE)),
-    ("React", re.compile(r"\breact\b", re.IGNORECASE)),
-    (
-        "Next.js",
-        re.compile(
-            r"\bnext\.js\b|[\"']next[\"']\s*:|\bnext\s+(?:dev|build|start)\b",
-            re.IGNORECASE,
-        ),
-    ),
-    ("Vue", re.compile(r"\bvue(?:\.js)?\b", re.IGNORECASE)),
-    ("Express", re.compile(r"\bexpress\b", re.IGNORECASE)),
-    ("MySQL", re.compile(r"\bmysql\b|pymysql", re.IGNORECASE)),
-    ("PostgreSQL", re.compile(r"\bpostgres(?:ql)?\b|psycopg", re.IGNORECASE)),
-    ("SQLite", re.compile(r"\bsqlite\b", re.IGNORECASE)),
-    ("MongoDB", re.compile(r"\bmongodb\b|pymongo", re.IGNORECASE)),
-    ("Docker Compose", re.compile(r"docker[- ]compose|compose\.ya?ml", re.IGNORECASE)),
-)
 
 
 def _repository_parts(url: str) -> tuple[str, str] | None:
@@ -128,33 +109,22 @@ def _candidate_paths(tree: list[JsonDict]) -> list[JsonDict]:
         add(root.get(filename))
     for item in sorted(blobs, key=lambda value: str(value["path"]).count("/")):
         path = str(item["path"])
-        if (
-            path.lower().split("/")[-1] in _ENTRYPOINTS
-            and len(path.split("/")) <= _MAX_ENTRYPOINT_DEPTH
-        ):
+        if path.lower().split("/")[-1] in _ENTRYPOINTS and len(path.split("/")) <= _MAX_ENTRYPOINT_DEPTH:
             add(item)
     return selected
 
 
 def _profile(metadata: JsonDict, tree: list[JsonDict], files: list[JsonDict]) -> JsonDict:
-    text = "\n".join(
-        [str(metadata.get("description") or ""), *(str(item["content"]) for item in files)]
-    )
-    technologies = [name for name, pattern in _TECHNOLOGIES if pattern.search(text)]
+    text = "\n".join([str(metadata.get("description") or ""), *(str(item["content"]) for item in files)])
+    technologies = match_technologies(text)
     paths = [str(item.get("path") or "") for item in tree]
     assets = [
         directory
         for directory in ("images/", "static/", "public/")
         if any(path.startswith(directory) for path in paths)
     ]
-    frameworks = [
-        name
-        for name in technologies
-        if name in {"Flask", "Django", "FastAPI", "React", "Next.js", "Vue", "Express"}
-    ]
-    databases = [
-        name for name in technologies if name in {"MySQL", "PostgreSQL", "SQLite", "MongoDB"}
-    ]
+    frameworks = [name for name in technologies if name in FRAMEWORKS]
+    databases = [name for name in technologies if name in DATABASES]
     description = str(metadata.get("description") or "").strip()
     overview = f"{metadata.get('full_name', 'Repository')}"
     if description:
@@ -220,8 +190,15 @@ class GitHubRepositoryInspector:
                 "defaultBranch": metadata["default_branch"],
                 "primaryLanguage": metadata.get("language"),
                 "fileCount": len(tree),
+                # The shape of the app (routes, templates, assets) without reading every file.
+                "paths": _paths(tree),
                 "files": files,
                 "profile": profile,
+                # Infrastructure-as-code found in the tree (Terraform, CloudFormation, CDK, k8s, …).
+                "inventory": detect_inventory(
+                    (str(item.get("path") or "") for item in tree if item.get("type") == "blob"),
+                    {str(item["path"]): str(item["content"]) for item in files},
+                ).to_dict(),
                 "warnings": warnings,
             }
         except _InspectionError as exc:
@@ -297,6 +274,21 @@ class GitHubRepositoryInspector:
             files.append({"path": path, "content": excerpt})
             used_chars += len(excerpt)
         return files, warnings
+
+
+_MAX_PATHS = 150
+
+
+def _paths(tree: list[JsonDict]) -> list[str]:
+    """Blob paths, shallowest first, without dot-paths or env files (bounded for the model)."""
+    paths = [
+        str(item["path"])
+        for item in tree
+        if item.get("type") == "blob"
+        and isinstance(item.get("path"), str)
+        and all(not part.startswith(".") for part in str(item["path"]).split("/"))
+    ]
+    return sorted(paths, key=lambda path: (path.count("/"), path))[:_MAX_PATHS]
 
 
 class _InspectionError(Exception):

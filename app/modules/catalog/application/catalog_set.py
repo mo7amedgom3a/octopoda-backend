@@ -189,6 +189,7 @@ def _validate_definition(catalog: CatalogSet, name: str, definition: ResourceDef
         return errors
     paths = _dotted_paths(kind_doc)
     errors.extend(_validate_relations(catalog, name, definition, paths))
+    errors.extend(_validate_network(definition, name))
     errors.extend(_validate_companions(catalog, name, definition))
     errors.extend(_validate_connections(catalog, name, definition))
     errors.extend(_validate_overlay(catalog, name, definition, kind_doc, paths))
@@ -390,6 +391,8 @@ def assemble(catalog: CatalogSet, name: str) -> AssembledKind:
     ui_hints["fieldOrder"] = list(definition.ui.field_order)
     ui_hints["canonicalKind"] = definition.metadata.canonical_kind
     ui_hints["displayName"] = definition.metadata.display_name
+    # Curated placement knowledge travels with the version like the rest of the authoring hints.
+    ui_hints["network"] = network_profile(definition)
 
     return AssembledKind(
         definition=definition,
@@ -401,6 +404,46 @@ def assemble(catalog: CatalogSet, name: str) -> AssembledKind:
         schema_hash=schema_hash(schema),
         attributes=flatten_attributes(kind_doc) if kind_doc is not None else [],
     )
+
+
+_SUBNET_PARENTS = frozenset({"aws_subnet", "aws_db_subnet_group"})
+_VPC_PARENTS = frozenset({"aws_vpc", "aws_security_group", "aws_route_table"})
+
+
+def network_scope(definition: ResourceDefinition) -> str:
+    """``global`` / ``region`` / ``vpc`` / ``subnet``: declared, else derived from the parents."""
+    if definition.network.scope is not None:
+        return definition.network.scope
+    parents = {parent.kind for parent in definition.placement.allowed_parents}
+    if parents & _SUBNET_PARENTS:
+        return "subnet"
+    if parents & _VPC_PARENTS:
+        return "vpc"
+    return "global" if definition.metadata.scope_level == "global" else "region"
+
+
+def network_profile(definition: ResourceDefinition) -> dict[str, Any]:
+    profile = definition.network.model_dump(by_alias=True, exclude_none=True)
+    profile["scope"] = network_scope(definition)
+    return profile
+
+
+def _validate_network(definition: ResourceDefinition, name: str) -> list[str]:
+    errors: list[str] = []
+    asked: dict[str, set[str]] = {}
+    for question in definition.network.questions:
+        ids = [option.id for option in question.options]
+        if question.id in asked:
+            errors.append(f"{name}: network question {question.id!r} is repeated")
+        if len(ids) < 2 or len(set(ids)) != len(ids):  # noqa: PLR2004 - a choice needs two options
+            errors.append(f"{name}: network question {question.id!r} needs 2+ distinct options")
+        if sum(option.recommended for option in question.options) > 1:
+            errors.append(f"{name}: network question {question.id!r} recommends more than one option")
+        for earlier, value in question.when.items():
+            if value not in asked.get(earlier, set()):
+                errors.append(f"{name}: network question {question.id!r} needs an earlier {earlier}={value}")
+        asked[question.id] = set(ids)
+    return errors
 
 
 def _synthetic_schema(definition: ResourceDefinition) -> dict[str, Any]:

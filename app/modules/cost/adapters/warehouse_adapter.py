@@ -4,11 +4,18 @@ Effective config follows the canvas: ``overrides`` (what the user set), then ``i
 connections generate). Ids are rendered as public ``cmp_…``/``edg_…`` ids.
 """
 
+from typing import Any
 from uuid import UUID
 
 from app.core.ids import IdPrefix, encode
-from app.modules.cost.ports.outbound import ArchitectureGraphDTO, GraphEdgeDTO, GraphNodeDTO
-from app.modules.warehouse.ports.inbound import WarehousePort
+from app.modules.cost.ports.outbound import (
+    ArchitectureGraphDTO,
+    GraphEdgeDTO,
+    GraphNodeDTO,
+    ProposalRefDTO,
+)
+from app.modules.warehouse.ports.inbound import ProposalDraft, WarehousePort
+from app.shared.authz import ActorContext
 
 
 def _cmp(value: UUID | None) -> str | None:
@@ -47,3 +54,39 @@ class WarehouseGraphAdapter:
             for e in graph.connections.values()
         )
         return ArchitectureGraphDTO(revision=graph.revision, nodes=nodes, edges=edges)
+
+
+class WarehouseScenarioProposer:
+    """``ScenarioProposer``: a cost scenario's config changes become a proposal, never a write."""
+
+    def __init__(self, warehouse: WarehousePort) -> None:
+        self._warehouse = warehouse
+
+    async def propose(
+        self,
+        actor: Any,
+        org_id: UUID,
+        architecture_id: UUID,
+        *,
+        base_revision: int,
+        title: str,
+        rationale: str,
+        ops: list[dict[str, Any]],
+    ) -> ProposalRefDTO | None:
+        if not isinstance(actor, ActorContext):
+            return None
+        reference = await self._warehouse.propose(
+            actor,
+            org_id,
+            architecture_id,
+            ProposalDraft(
+                base_revision=base_revision,
+                title=title,
+                ops=ops,
+                source="cost",
+                rationale=rationale,
+            ),
+        )
+        if reference is None:
+            return None
+        return ProposalRefDTO(proposal_id=reference.proposal_id, change_set_id=reference.change_set_id)

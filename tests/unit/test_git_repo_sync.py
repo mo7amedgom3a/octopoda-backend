@@ -40,9 +40,18 @@ async def test_mock_source_serves_only_terraform_files_with_a_content_sha(tmp_pa
     (repo / ".terraform" / "cached.tf").write_text("# provider cache\n")
     source = MockRepoSource(tmp_path)
 
-    assert source.repositories() == ["octopoda-examples/infra"]
+    assert await source.repositories() == ["octopoda-examples/infra"]
     snapshot = await source.fetch("octopoda-examples/infra", branch="main", root_path=".")
-    assert sorted(snapshot.files) == ["main.tf", "modules/net/vpc.tf", "prod.tfvars"]
+    # The scanners and the importer read the Terraform inputs under the plan root ...
+    assert sorted(snapshot.terraform_files) == ["main.tf", "modules/net/vpc.tf", "prod.tfvars"]
+    # ... while the sandbox/agent view is the repo-wide text tree (local modules resolve).
+    assert sorted(snapshot.files) == [
+        "README.md",
+        "main.tf",
+        "modules/net/vpc.tf",
+        "prod.tfvars",
+    ]
+    assert ".terraform/cached.tf" not in snapshot.tree
     again = await source.fetch("octopoda-examples/infra", branch="main", root_path=".")
     assert snapshot.commit_sha == again.commit_sha and len(snapshot.commit_sha) == 40
     (repo / "main.tf").write_text('resource "aws_s3_bucket" "c" {}\n')
@@ -51,7 +60,7 @@ async def test_mock_source_serves_only_terraform_files_with_a_content_sha(tmp_pa
     ).commit_sha != snapshot.commit_sha
 
     sub = await source.fetch("octopoda-examples/infra", branch="main", root_path="modules/net")
-    assert list(sub.files) == ["vpc.tf"]
+    assert list(sub.terraform_files) == ["vpc.tf"]
 
 
 @pytest.mark.parametrize(
@@ -70,8 +79,8 @@ async def test_mock_source_refuses_unknown_or_escaping_paths(tmp_path: Path, nam
         await MockRepoSource(tmp_path).fetch(name, branch="main", root_path=root)
 
 
-def test_the_orders_fixture_is_a_mock_repository() -> None:
-    assert "octopoda-examples/orders-infra" in MockRepoSource().repositories()
+async def test_the_orders_fixture_is_a_mock_repository() -> None:
+    assert "octopoda-examples/orders-infra" in await MockRepoSource().repositories()
 
 
 # --- report ----------------------------------------------------------------------------------

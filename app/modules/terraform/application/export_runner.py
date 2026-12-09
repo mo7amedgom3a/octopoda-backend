@@ -22,7 +22,7 @@ from app.modules.terraform.application.archive import build_zip
 from app.modules.terraform.application.exporter import TerraformExporter
 from app.modules.terraform.application.validation import validate_module
 from app.modules.terraform.domain.entities import ExportJob
-from app.modules.terraform.domain.repositories import ExportJobRepository
+from app.modules.terraform.domain.repositories import ExportJobRepository, TerraformPlanRepository
 from app.modules.terraform.domain.value_objects import JobStatus
 from app.modules.terraform.ports.inbound import HclDiagnosticDTO
 from app.modules.terraform.ports.outbound import ArtifactStore, CatalogKinds, VersionSnapshots
@@ -33,8 +33,10 @@ SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 SnapshotsFactory = Callable[[AsyncSession], VersionSnapshots]
 KindsFactory = Callable[[AsyncSession], CatalogKinds]
 JobsFactory = Callable[[AsyncSession], ExportJobRepository]
+PlansFactory = Callable[[AsyncSession], TerraformPlanRepository]
 
 VALIDATED = "OCTO_TF_200_VALIDATED"
+SHAPED_BY_PLAN = "OCTO_TF_200_PLAN"
 RENDER_FAILED = "OCTO_TF_500_RENDER"
 
 
@@ -49,8 +51,10 @@ class ExportRunner:
         settings: Settings,
         sessions: SessionFactory = session_scope,
         sync: Callable[[AsyncSession], SyncReporter] | None = None,
+        plans: PlansFactory | None = None,
     ) -> None:
         self._sync = sync or (lambda _session: NullSyncReporter())
+        self._plans = plans
         self._snapshots = snapshots
         self._kinds = kinds
         self._jobs = jobs
@@ -74,15 +78,29 @@ class ExportRunner:
         await jobs.update(job)
         await session.commit()
 
+        # The approved generation plan shapes every export (variables, tags, backend, tests).
+        plan = await self._plans(session).approved(job.org_id, job.architecture_id) if self._plans else None
         exporter = TerraformExporter(self._snapshots(session), self._kinds(session))
         module = await exporter.render(
-            job.org_id, job.architecture_id, job.version_id, target=job.target.value
+            job.org_id,
+            job.architecture_id,
+            job.version_id,
+            target=job.target.value,
+            spec=plan.spec if plan is not None else None,
         )
         if module is None:
             await self._failed(jobs, session, job, RENDER_FAILED, "unsupported export target")
             return
 
         diagnostics = [diagnostic for diagnostic in module.diagnostics]
+        if plan is not None:
+            diagnostics.append(
+                HclDiagnosticDTO(
+                    level="info",
+                    code=SHAPED_BY_PLAN,
+                    message=f"shaped by generation plan {encode(IdPrefix.TERRAFORM_PLAN, plan.id)}",
+                )
+            )
         with tempfile.TemporaryDirectory(prefix="octopoda-export-") as directory:
             validation = await validate_module(
                 module.files,

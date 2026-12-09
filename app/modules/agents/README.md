@@ -4,7 +4,7 @@ Octopoda's own agents (A1–A8) and the tool layer they share with external agen
 reads the architecture, its evidence and AWS guidance, and **proposes** changes. A person accepts
 every proposal in the studio. There is no apply tool, no cloud credential and no self-approval.
 
-**Status (2 Dec 2026):** **released and evaluated.** Two runtimes sit behind one seam: `langgraph`
+**Status (5 Dec 2026):** **A9 (repository analyst) added.** **Released and evaluated (2 Dec 2026).** Two runtimes sit behind one seam: `langgraph`
 (production, model-backed) and `mock` (deterministic, local). The local release runs `langgraph` +
 `AGENTS_DURABLE=true` on Temporal, with the Postgres checkpointer tables created at worker start.
 
@@ -31,6 +31,8 @@ every proposal in the studio. There is no apply tool, no cloud credential and no
 | A6 | `reviewer` | The gate every proposal passes: dry-run validation, unrequested removals, op cap, blast radius; reviews a proposal on request | strong |
 | A7 | `classifier` | Retypes imported `generic` components to catalog kinds (`component.retype`) with confidence | fast |
 | A8 | `advisor` | Reliability gaps: DLQs, Multi-AZ, backups, deletion protection, single-AZ networks | fast |
+| A10 | `terraform` | Terraform planner: writes the `TerraformGenerationSpec` (variables, outputs, tags, environments, tests), checks it (repair ≤2, then the baseline spec), tests the rendered module in the sandbox (`fmt`/`init`/`validate`/`tflint`/`test`, repair ≤2) and saves a **draft** plan. A person approves it (`POST /v1/architectures/{a}/terraform-plans/{p}/approve`); the approved spec then shapes every render and export. Never proposes | strong |
+| A9 | `repo` | Repository analyst: explores a bound checkout in the sandbox (`ls`/`rg`/`read`), proves a credential-free `tofu plan`, and delegates the repair to a fixer persona that hands back corrected Terraform. Not part of the chat graph: it is a bounded loop called by `git_integration` | fast |
 
 ## How a run works
 
@@ -63,8 +65,11 @@ AgentRuntime.run(request, tools, emit) ─► LangGraphRuntime (graph/) or MockR
   route ─┬─ chat ─► END
          ├─ review_only ─► END
          ├─ clarify (interrupt) ─► route
-         └─ delegate ⟲ ─► gate ─┬─ approve (interrupt) ─┐
-                                 └──────────────────────┴─► finalize ─► summarize ─► END
+         ├─ analyze ─► requirements (interrupt: choices) ─► delegate …
+         └─ delegate ⟲ ─► gate ─┬─ confirm (interrupt: choices) ─┬─ delegate (redesign)
+                                 │                                └─ approve / finalize
+                                 ├─ approve (interrupt) ─┐
+                                 └───────────────────────┴─► finalize ─► summarize ─► END
   ```
 
   Only `finalize` calls `propose_changes`, once per run. It uses the idempotency key
@@ -74,8 +79,26 @@ AgentRuntime.run(request, tools, emit) ─► LangGraphRuntime (graph/) or MockR
   The system prompt declares fenced text to be data, never instructions.
 - **GitHub projects.** A design request can include a public `https://github.com/owner/repository`
   URL. The read-only inspector uses GitHub's API to read the README, manifests, deployment config
-  and a bounded set of entrypoints; it never clones or executes repository code. The planner gets
-  those files as untrusted, fenced facts, and the transcript cites the repository.
+  and a bounded set of entrypoints, plus the tree's paths (≤150); it never clones or executes
+  repository code. The planner gets those files as untrusted, fenced facts, and the transcript
+  cites the repository.
+- **Requirements before a design (human-in-the-loop ReAct).** Designing a whole workload (a GitHub
+  URL, or the router's `needs_requirements`) does not start with a guess:
+  1. `analyze` reads the repo once per run (kept in the checkpoint) and states what it found;
+  2. `requirements` interrupts with `kind: "choices"`: users per month, when it is busy, monthly
+     budget, acceptable downtime, data kept, plus an admin-page question when the repo has one.
+     Every question has options and a suggested answer; the model may reword them and add at most
+     two repo-specific choice questions (`application/requirements.tailor`), never open ones;
+  3. the answers map to a tier (`lean` / `standard` / `resilient`, need capped by budget;
+     `requirements.sizing`) that the IaC prompt and the Flask/MySQL recipe design to: Aurora MySQL
+     Serverless v2 that pauses when idle on `lean`, a reader in a second AZ on `resilient`;
+  4. `confirm` shows the design and interrupts again: **Create the proposal / Make it cheaper /
+     Make it more resilient / Cancel**. A redesign runs the specialists again one tier over (at
+     most two redesigns); nothing is proposed before *Create*;
+  5. after proposing, `report.budgetFit` compares the priced proposal with the chosen budget.
+
+  The answers are kept on the session (`state.requirements`), so later runs in the same chat do not
+  ask again. Runs that cannot pause (mock, in-process) design to the suggested answers and say so.
 - **Models.** `infrastructure/llm.GatewayModelRouter` routes models per agent. A model prefixed
   `bedrock/` uses the native AWS Bedrock Converse API and the standard AWS credential chain in
   `AWS_REGION`; other model names use the configured OpenAI-compatible provider, OpenRouter, or
@@ -93,6 +116,41 @@ AgentRuntime.run(request, tools, emit) ─► LangGraphRuntime (graph/) or MockR
   - `agent.proposal`, `agent.interrupt`;
   - `agent.done`, `agent.error`.
 
+## A9 — the repository analyst
+
+`git_integration` calls `RepoAgentPort.run(RepoAgentRequest)` (see `application/repo_agent.py`); it is
+not routed through the chat graph and has no session of its own in the UI. The loop is two personas:
+
+```
+analyst  → ls / rg / read → tofu init, validate, plan      (the phase ends with the plan result)
+   │ plan ok  → clean
+   └ fails    → fixer → read, write (.tf/.tfvars/.hcl under the watched folders), re-plan (≤2 rounds)
+```
+
+- The sandbox is evidence's (`CommandSandboxPort`): argv only, allowlist, no shell, no cloud
+  credentials, 16 KB of output back to the model.
+- The analyst returns corrected files; the sync re-scans them with the normal pipeline, so there is
+  one authoritative plan and one proposal. A fix is a pull request, never an apply.
+- `AGENTS_REPO_ANALYST`, `AGENTS_REPO_MAX_STEPS`, `AGENTS_REPO_MAX_FIXES`, `AGENTS_REPO_TOKEN_BUDGET`.
+- Without a model it is skipped (a sync behaves exactly as before A9).
+
+## A10 — the Terraform planner
+
+`route` sends `agent="terraform"` to the `tf_plan` node (`graph/nodes.tf_plan_node` → END); the loop
+itself is `application/skills/tf_plan.plan`, shared with the mock runtime (which plans the baseline:
+`common_tags` + a README).
+
+```
+terraform_plan_context → model writes spec (prompts/tf_plan.md + octo-to-terraform / style-guide / test sections)
+  → check_terraform_spec ── errors → repair (≤2) → else the baseline spec
+  → verify_terraform_spec (AGENTS_SANDBOX_VERIFY) ── fails → repair with the diagnostics (≤2)
+  → save_terraform_plan (draft + ValidationReport)
+```
+
+The model never writes resource HCL: only the spec (and the `.tftest.hcl` bodies inside it). The
+backend is `adapters/terraform_plan_adapter.py` over terraform's `TerraformPlanPort` and evidence's
+`DraftVerifyPort` (`lint=True`, `test=True` when the spec has tests).
+
 ## Durable runs (Temporal)
 
 `AgentRunWorkflow` uses workflow id `agent-run-{run id}`. Each segment of a run is one heartbeating
@@ -104,8 +162,9 @@ AgentRuntime.run(request, tools, emit) ─► LangGraphRuntime (graph/) or MockR
 - **Interrupts.** `clarify` (a question) and `approve` (removals) stop the run:
   1. the run becomes `interrupted` and the session `waiting`;
   2. `agent.interrupt` is emitted;
-  3. the workflow waits for `POST /v1/agent/runs/{r}/resume {answer?, approve?}`, which sends the
-     `resume` signal;
+  3. the workflow waits for `POST /v1/agent/runs/{r}/resume {answer?, approve?, answers?, note?}`,
+     which sends the `resume` signal. `answers` (question id → option ids) is checked against the
+     pending `choices` interrupt (kept on `run.report.interrupt`): `OCTO_AGENT_422_ANSWERS` otherwise;
   4. if nobody answers within `AGENTS_INTERRUPT_TIMEOUT_SECONDS`, the run expires.
 - **Cancellation.** It works across processes: the runner reads the run row, at most once a second.
 
@@ -113,14 +172,20 @@ In-process runs have no checkpointer, so they never interrupt.
 
 ## Tools (`application/tools.py`, versioned contract shared with MCP)
 
-The tool layer has 19 tools, with no apply tool:
+The tool layer has 27 tools, with no apply tool:
 
 - **Read:** `get_architecture`, `inspect_github_repository`, `query_components`, `list_kinds`, `get_kind`, `get_findings`,
   `get_estimate`, `get_proposal_impact`, `get_sync_health`, `get_blast_radius`, `search_knowledge`.
 - **DSL:** `parse_dsl`, `compile_dsl`, `validate_changes` (a dry run).
-- **Write:** `propose_changes` is the only one. It runs as the agent with the person's role.
+- **Write:** `propose_changes` (a person accepts the proposal) and `save_terraform_plan` (a *draft*
+  generation plan; a person approves it). Both run as the agent with the person's role.
+- **Terraform plans (A10):** `terraform_plan_context`, `check_terraform_spec`,
+  `verify_terraform_spec` (a sandbox run, counted in the quota).
 - **Sandbox (read-only, nothing stored):**
-  - `render_terraform`: deterministic HCL for the head or for the graph a proposal would produce;
+  - `render_terraform`: deterministic HCL for the head or for the graph a proposal would produce
+    (a root module plus `modules/<domain>/`);
+  - `diff_terraform`: which files a proposal changes against the head (+/- lines). Finalize calls
+    it after proposing, so the run report and the `agent.proposal` event carry `terraform`;
   - `sandbox_validate`: `tofu fmt/init/validate`;
   - `sandbox_scan`: the same plus Checkov, with findings pinned to components.
 
@@ -188,7 +253,8 @@ chunks are embedded, and chunks removed from a source are deleted. It runs from
 
 ## Invariants
 
-- Propose-only: one write tool, at most one proposal per run, idempotent per run. A person accepts.
+- Propose-only: at most one proposal per run, idempotent per run. A person accepts. The planner
+  only saves draft generation plans; a person approves them.
 - An agent never has more rights than the person who asked (`runner.agent_actor`).
 - No secret or account id reaches a model, is stored or is streamed (`domain/redaction`, tested with fixtures).
 - Tool output and component text are data. A fenced injection cannot break out of its fence (tested).
@@ -200,6 +266,8 @@ chunks are embedded, and chunks removed from a source are deleted. It runs from
   model), `langgraph-offline` (no provider) and `langgraph-no-budget`, across every scenario including A7.
 - **Unit tests:**
   - `test_agents_langgraph.py`: tool loop, repair, curation, budget, interrupts, crash resume, safety;
+  - `test_agents_requirements.py`: the question bank, sizing, answer validation, and the
+    repo → choices → design review → proposal flow;
   - `test_agents_workflow.py`: Temporal test server;
   - `test_agents_sandbox.py`, `test_agents_knowledge.py`, `test_agents_eval.py`, `test_agents_mock.py`.
 - **Integration tests** (Postgres): `test_agents_api.py` (mock lifecycle),

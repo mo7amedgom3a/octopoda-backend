@@ -1,0 +1,41 @@
+apiVersion: octopoda.io/v1alpha1
+kind: ResourceDefinition
+
+metadata:
+  name: aws_ec2_instance_connect_endpoint
+  provider: aws
+  service: ec2
+  canonicalKind: remote_access_endpoint
+  displayName: EC2 Instance Connect Endpoint
+  description: SSH/RDP to private instances through AWS, with no public IP and no bastion.
+  icon: aws/service/compute/amazon-ec2
+  scopeLevel: zone
+
+placement:
+  container: false
+  allowedParents:
+    - {kind: aws_subnet, via: subnet_id, required: true}
+
+network:
+  summary: Sits in one private subnet and opens IAM-authorised SSH to instances in its VPC.
+  reach: Instances allow SSH (22) only from the endpoint's security group.
+
+ui:
+  shape: node
+  defaultSize: {width: 200, height: 72}
+  fieldOrder: [preserve_client_ip]
+
+schema:
+  defaults: {preserve_client_ip: false}
+
+connections:
+  outbound:
+    - to: aws_security_group
+      intents: [secured_by]
+      compiles: [sg_attachment]
+
+terraform:
+  resource: aws_ec2_instance_connect_endpoint
+  importFrom: [aws_ec2_instance_connect_endpoint]
+
+replaceOn: [subnet_id]

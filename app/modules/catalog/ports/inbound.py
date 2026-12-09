@@ -57,6 +57,8 @@ class KindDTO:
     connections: list[KindConnectionDTO] = field(default_factory=list)
     # None on list responses: the full schema is large (tens of KB per kind).
     json_schema: dict[str, Any] | None = None
+    #: Where the kind lives and how it is reached: ``{scope, summary?, reach?, questions[]}``.
+    network: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

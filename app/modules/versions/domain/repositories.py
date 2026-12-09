@@ -22,6 +22,8 @@ class VersionRepository(Protocol):
 
     async def insert(self, version: Version) -> Version: ...
 
+    async def set_source_commit(self, version_id: UUID, sha: str) -> bool: ...
+
     async def latest_per_architecture(self, *, created_after: datetime, limit: int) -> list[Version]:
         """Cross-tenant, for background jobs: the newest version of every architecture that got a
         version after ``created_after``."""

@@ -4,6 +4,7 @@ The importer may only *propose*: ``propose`` is the single write, and the wareho
 ``origin=import`` and authority ``terraform`` from ``source="terraform-import"``.
 """
 
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -50,6 +51,10 @@ class WarehouseAdapter:
     async def proposal_for_change_set(self, org_id: UUID, change_set_id: UUID) -> ProposalRefDTO | None:
         return _reference(await self._warehouse.proposal_for_change_set(org_id, change_set_id))
 
+    async def head_snapshot(self, org_id: UUID, architecture_id: UUID) -> VersionSnapshot | None:
+        graph = await self._warehouse.get_graph(org_id, architecture_id)
+        return _snapshot(graph, architecture_id) if graph is not None else None
+
 
 def _reference(reference: ProposalRef | None) -> ProposalRefDTO | None:
     if reference is None:
@@ -74,6 +79,12 @@ class WarehouseDraftGraphs:
     async def proposal(self, org_id: UUID, proposal_id: UUID) -> VersionSnapshot | None:
         preview = await self._warehouse.proposal_preview(org_id, proposal_id)
         return _snapshot(preview.graph, proposal_id) if preview is not None else None
+
+    async def ops(
+        self, org_id: UUID, architecture_id: UUID, ops: Sequence[dict[str, Any]]
+    ) -> VersionSnapshot | None:
+        graph = await self._warehouse.preview_ops(org_id, architecture_id, ops)
+        return _snapshot(graph, architecture_id) if graph is not None else None
 
 
 def _snapshot(graph: GraphDTO, version_id: UUID) -> VersionSnapshot:
@@ -100,6 +111,8 @@ def _snapshot(graph: GraphDTO, version_id: UUID) -> VersionSnapshot:
                     "parentId": str(item.parent_id) if item.parent_id else None,
                     "ownedById": str(item.owned_by_id) if item.owned_by_id else None,
                     "extensions": dict(item.extensions),
+                    "sourceRefs": [dict(ref) for ref in item.source_refs],
+                    "injected": dict(item.injected),
                 },
             )
             for item in live

@@ -16,6 +16,23 @@ placement:
   allowedParents:
     - {kind: aws_subnet, via: subnets}
 
+
+network:
+  summary: Spans two or more subnets in different AZs; public subnets for internet-facing, private for internal.
+  reach: Targets allow its port only from the load balancer's security group.
+  questions:
+    - id: tier
+      prompt: Who should reach the load balancer?
+      why: Decides the scheme (internet-facing or internal) and which subnets it lives in.
+      options:
+        - id: public
+          label: The internet (internet-facing)
+          effect: Lives in public subnets with a public DNS name; its security group opens 443 (and 80 for redirects). The targets stay private behind it.
+          recommended: true
+        - id: private
+          label: Only the VPC (internal)
+          effect: Lives in private subnets; only callers inside the VPC (or connected networks) can reach it.
+
 ui:
   shape: node
   defaultSize: {width: 220, height: 76}

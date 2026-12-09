@@ -12,6 +12,7 @@ import pytest
 from app.modules.catalog.application.catalog_set import (
     AssembledKind,
     CatalogSet,
+    _validate_network,
     assemble_all,
     load_catalog_set,
     validate_catalogset,
@@ -46,7 +47,7 @@ def test_definitions_are_valid(catalog: CatalogSet) -> None:
 
 
 def test_every_generated_kind_has_a_definition(assembled: dict[str, AssembledKind]) -> None:
-    assert len(assembled) == 67
+    assert len(assembled) == 70
     assert "aws_lambda_function" in assembled
     assert "aws_db_instance" in assembled
     assert "aws_sns_topic" in assembled
@@ -160,3 +161,33 @@ def test_invalid_default_is_rejected(catalog: CatalogSet) -> None:
     broken_catalog = replace(catalog, definitions={**catalog.definitions, "aws_s3_bucket": broken})
     with pytest.raises(ValueError, match="force_destroy"):
         assemble_all(broken_catalog)
+
+
+def test_every_kind_knows_where_it_lives(assembled: dict[str, AssembledKind]) -> None:
+    scopes = {name: kind.ui_hints["network"]["scope"] for name, kind in assembled.items()}
+    assert {scopes[k] for k in ("aws_instance", "aws_db_instance", "aws_lb", "aws_nat_gateway")} == {"subnet"}
+    assert scopes["aws_security_group"] == "vpc" and scopes["aws_vpc_endpoint"] == "vpc"
+    assert scopes["aws_vpc"] == "region" and scopes["aws_s3_bucket"] == "region"
+    assert scopes["aws_lambda_function"] == "region"  # outside a VPC unless it needs one
+    assert scopes["aws_iam_role"] == "global"
+
+
+def test_an_instance_asks_its_tier_then_how_to_reach_it(assembled: dict[str, AssembledKind]) -> None:
+    questions = {q["id"]: q for q in assembled["aws_instance"].ui_hints["network"]["questions"]}
+    tier = questions["tier"]
+    assert [(o["id"], o.get("recommended", False)) for o in tier["options"]] == [
+        ("private", True),
+        ("public", False),
+    ]
+    assert questions["access"]["when"] == {"tier": "private"}
+    assert [o["id"] for o in questions["access"]["options"]] == ["ssm", "eic", "bastion", "none"]
+    assert questions["inbound"]["when"] == {"tier": "public"}
+    db = {q["id"]: q for q in assembled["aws_db_instance"].ui_hints["network"]["questions"]}
+    assert "security-group reference" in db["access"]["options"][0]["effect"]
+
+
+def test_a_network_question_must_follow_the_answer_it_depends_on(catalog: CatalogSet) -> None:
+    base = catalog.definitions["aws_instance"]
+    questions = tuple(reversed(base.network.questions))  # `access` before the `tier` it depends on
+    broken = base.model_copy(update={"network": base.network.model_copy(update={"questions": questions})})
+    assert any("needs an earlier tier=" in error for error in _validate_network(broken, "aws_instance"))

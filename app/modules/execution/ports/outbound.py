@@ -19,6 +19,11 @@ class WorkspaceOrchestrator(Protocol):
 
     async def signal(self, workflow_id: str, signal: WorkspaceSignal) -> None: ...
 
+    async def engine_connected(self) -> bool:
+        """Whether a sandbox engine (node worker) is polling the execution task queue now. A
+        workspace started without one sits in ``provisioning`` until the activity times out."""
+        ...
+
     async def write_files(self, workflow_id: str, files: dict[str, str]) -> dict[str, Any]:
         """Write files under ``/workspace`` of a ready sandbox (a workflow Update); returns
         ``{files_written, bytes_written}``."""

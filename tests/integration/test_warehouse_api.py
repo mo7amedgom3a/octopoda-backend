@@ -651,6 +651,101 @@ def test_stale_proposal_cannot_be_accepted(client: TestClient) -> None:
     assert res.json()["error"]["code"] == "OCTO_WH_409_STALE_REVISION"
 
 
+def _seed_two(client: TestClient, tenant: dict[str, Any]) -> dict[str, str]:
+    """Two independent buckets at revision 1; returns handle → component id."""
+    res = _submit(
+        client,
+        tenant,
+        _body(
+            [
+                {"op": "component.add", "component": {"handle": "alpha", "kind": "aws_s3_bucket"}},
+                {"op": "component.add", "component": {"handle": "beta", "kind": "aws_s3_bucket"}},
+            ]
+        ),
+    )
+    assert res.status_code == 200, res.text
+    return {item["handle"]: item["id"] for item in _graph(client, tenant)["components"]}
+
+
+def _tag(component_id: str, value: str) -> dict[str, Any]:
+    return {"op": "component.update", "targetId": component_id, "path": "/tags/team", "value": value}
+
+
+def _propose_ops(client: TestClient, tenant: dict[str, Any], ops: list[dict[str, Any]], *, base: int):
+    return client.post(
+        f"/v1/architectures/{tenant['arc']}/proposals",
+        json={"baseRevision": base, "source": {"component": "agent"}, "title": "tag it", "ops": ops},
+        headers=_auth(tenant["token"]),
+    )
+
+
+def test_a_proposal_untouched_by_later_edits_is_rebased_and_accepted(client: TestClient) -> None:
+    tenant = _tenant(client)
+    ids = _seed_two(client, tenant)
+    created = _propose_ops(client, tenant, [_tag(ids["alpha"], "orders")], base=1)
+    assert created.status_code == 201, created.text
+    # Someone edits another component on the canvas: the head moves to 2.
+    assert (
+        _submit(client, tenant, _body([_tag(ids["beta"], "web")], base=1, source="canvas")).status_code == 200
+    )
+
+    change_set = client.get(
+        f"/v1/change-sets/{created.json()['changeSet']['id']}", headers=_auth(tenant["token"])
+    )
+    assert change_set.json()["baseRevision"] == 2  # rebased when the head moved
+    synced = _scalar(
+        "SELECT payload->'sync'->>'state' FROM core.outbox_events "
+        "WHERE event_type = 'proposal.updated' AND payload->>'proposalId' = :pid",
+        pid=created.json()["proposal"]["id"],
+    )
+    assert synced == "rebased"
+
+    res = client.post(
+        f"/v1/proposals/{created.json()['proposal']['id']}/accept", headers=_auth(tenant["token"])
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["revision"] == 3
+
+
+def test_a_proposal_overlapping_later_edits_goes_stale(client: TestClient) -> None:
+    tenant = _tenant(client)
+    ids = _seed_two(client, tenant)
+    created = _propose_ops(client, tenant, [_tag(ids["alpha"], "orders")], base=1)
+    assert (
+        _submit(client, tenant, _body([_tag(ids["alpha"], "web")], base=1, source="canvas")).status_code
+        == 200
+    )
+
+    synced = _scalar(
+        "SELECT payload->'sync'->>'state' FROM core.outbox_events "
+        "WHERE event_type = 'proposal.updated' AND payload->>'proposalId' = :pid",
+        pid=created.json()["proposal"]["id"],
+    )
+    assert synced == "stale"
+    res = client.post(
+        f"/v1/proposals/{created.json()['proposal']['id']}/accept", headers=_auth(tenant["token"])
+    )
+    assert res.status_code == 409
+    assert res.json()["error"]["code"] == "OCTO_WH_409_STALE_REVISION"
+    assert "/tags/team" in res.json()["error"]["details"]["paths"]
+
+
+def test_proposing_on_an_old_base_rebases_or_refuses(client: TestClient) -> None:
+    tenant = _tenant(client)
+    ids = _seed_two(client, tenant)
+    assert (
+        _submit(client, tenant, _body([_tag(ids["beta"], "web")], base=1, source="canvas")).status_code == 200
+    )
+
+    clean = _propose_ops(client, tenant, [_tag(ids["alpha"], "orders")], base=1)
+    assert clean.status_code == 201, clean.text
+    assert clean.json()["changeSet"]["baseRevision"] == 2
+
+    overlapping = _propose_ops(client, tenant, [_tag(ids["beta"], "data")], base=1)
+    assert overlapping.status_code == 409
+    assert overlapping.json()["error"]["code"] == "OCTO_WH_409_STALE_REVISION"
+
+
 # --- extra helpers ---------------------------------------------------------------------------
 
 

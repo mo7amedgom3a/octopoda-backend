@@ -69,6 +69,7 @@ def _purge_test_data() -> Iterator[None]:
         orgs = "SELECT id FROM identity.organizations WHERE slug LIKE :org_pattern"
         users = "SELECT id FROM identity.users WHERE email LIKE :user_pattern"
         tables = (
+            "cost.usage_assumptions",
             "warehouse.conflicts",
             "warehouse.proposals",
             "warehouse.provenance",
@@ -281,3 +282,119 @@ def test_another_tenants_architecture_is_404(client: TestClient) -> None:
     arc = _architecture(client, _sign_in(client))
     res = client.post(f"/v1/architectures/{arc}/cost-estimate", json={}, headers=_auth(_sign_in(client)))
     assert res.status_code == 404
+
+
+# --- scenarios ---------------------------------------------------------------------------------
+
+
+def _shop(client: TestClient, token: str) -> str:
+    arc = _architecture(client, token)
+    ops = [
+        _component("web", "shop-web", "aws_instance", instance_type="t3.medium"),
+        _component("db", "shop-db", "aws_db_instance", engine="postgres", instance_class="db.t3.medium"),
+        _component("fn", "shop-api", "aws_lambda_function", memory_size=1024),
+    ]
+    applied = client.post(
+        f"/v1/architectures/{arc}/change-sets",
+        json={"baseRevision": 0, "source": {"component": "dsl"}, "ops": ops},
+        headers={**_auth(token), "Idempotency-Key": uuid.uuid4().hex},
+    )
+    assert applied.status_code in {200, 201}, applied.text
+    return arc
+
+
+def test_cost_scenario_returns_levers_and_analyses(client: TestClient) -> None:
+    token = _sign_in(client)
+    arc = _shop(client, token)
+    res = client.post(
+        f"/v1/architectures/{arc}/cost-scenario",
+        json={
+            "region": "us-east-1",
+            "changes": {"services": {"shop-web": {"instanceType": "m5.large"}}},
+            "sensitivity": [
+                {"serviceId": "shop-db", "lever": "instance_class"},
+                {"lever": "requests_per_month"},
+            ],
+            "tornado": True,
+            "range": True,
+        },
+        headers=_auth(token),
+    )
+    # Lever keys are the engine's names, sent as given (not camel-cased) inside ``services``.
+    assert res.status_code == 422, res.text
+    res = client.post(
+        f"/v1/architectures/{arc}/cost-scenario",
+        json={
+            "region": "us-east-1",
+            "changes": {"services": {"shop-web": {"instance_type": "m5.large", "count": 2}}},
+            "sensitivity": [
+                {"serviceId": "shop-db", "lever": "instance_class"},
+                {"lever": "requests_per_month"},
+            ],
+            "tornado": True,
+            "range": True,
+        },
+        headers=_auth(token),
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["deltaCents"] > 0
+    web = next(item for item in body["services"] if item["handle"] == "shop-web")
+    assert web["scenarioCents"] > web["baselineCents"]
+    levers = {lever["key"]: lever for lever in web["levers"]}
+    assert levers["instance_type"]["current"] == "m5.large"
+    assert any(
+        option["value"] == "t3.micro" and option["unitPrice"] for option in levers["instance_type"]["options"]
+    )
+    assert levers["count"]["current"] == 2
+    assert [curve["lever"] for curve in body["sensitivity"]] == ["instance_class", "requests_per_month"]
+    assert body["sensitivity"][1]["serviceId"] is None
+    assert body["tornado"] and body["tornado"][0]["swingCents"] >= body["tornado"][-1]["swingCents"]
+    band = body["range"]
+    assert band["lowCents"] <= band["expectedCents"] <= band["highCents"]
+    assert band["expectedCents"] == body["scenario"]["totalMonthlyCents"]
+
+
+def test_apply_scenario_saves_usage_and_proposes_config(client: TestClient) -> None:
+    token = _sign_in(client)
+    arc = _shop(client, token)
+    region = {"region": "us-east-1"}
+    before = client.post(f"/v1/architectures/{arc}/cost-estimate", json=region, headers=_auth(token)).json()
+
+    res = client.post(
+        f"/v1/architectures/{arc}/cost-scenario/apply",
+        json={
+            **region,
+            "changes": {
+                "services": {"shop-web": {"instance_type": "t4g.medium", "count": 3}},
+                "global": {"requests_per_month": 20000000},
+            },
+        },
+        headers=_auth(token),
+    )
+    assert res.status_code == 200, res.text
+    applied = res.json()
+    assert applied["assumptionsSaved"] is True
+    assert applied["proposalId"].startswith("prp_")
+
+    # Usage applies at once (3 instances, 20M requests); the instance type waits for the proposal.
+    after = client.post(f"/v1/architectures/{arc}/cost-estimate", json=region, headers=_auth(token)).json()
+    assert after["totalMonthlyCents"] > before["totalMonthlyCents"]
+    web_lines = [line for line in after["lines"] if "EC2 t3.medium" in line["label"]]
+    assert web_lines and web_lines[0]["formula"]
+
+    proposal = client.get(f"/v1/proposals/{applied['proposalId']}", headers=_auth(token))
+    assert proposal.status_code == 200, proposal.text
+    assert "t4g.medium" in proposal.text
+
+
+def test_apply_rejects_unknown_levers(client: TestClient) -> None:
+    token = _sign_in(client)
+    arc = _shop(client, token)
+    res = client.post(
+        f"/v1/architectures/{arc}/cost-scenario/apply",
+        json={"region": "us-east-1", "changes": {"services": {"shop-web": {"colour": "red"}}}},
+        headers=_auth(token),
+    )
+    assert res.status_code == 422, res.text
+    assert res.json()["error"]["paths"] == ["services.shop-web.colour"]

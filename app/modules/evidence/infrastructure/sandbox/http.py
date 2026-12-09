@@ -39,7 +39,7 @@ class HttpSandbox:
         return {
             "run_id": plan.run_id,
             "workspace_id": plan.workspace_id,
-            "image_key": IMAGE_KEY,
+            "image_key": plan.image_key or IMAGE_KEY,
             "files": dict(plan.files),
             "commands": [command.to_payload() for command in plan.commands],
         }

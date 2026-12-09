@@ -5,8 +5,8 @@ map is reported as *unpriced*, never silently counted as $0.
 """
 
 from app.modules.cost.application import kinds
-from app.modules.cost.application.handlers.base import Handler
 from app.modules.cost.application.handlers.aurora import price_aurora_cluster, price_aurora_instance
+from app.modules.cost.application.handlers.base import Handler
 from app.modules.cost.application.handlers.compute import price_ebs_volume, price_instance
 from app.modules.cost.application.handlers.database import price_db_instance
 from app.modules.cost.application.handlers.network import (
@@ -113,6 +113,7 @@ FREE: frozenset[str] = frozenset(
         "aws_acm_certificate_validation",
         "aws_sns_topic_subscription",
         "aws_ecs_cluster",
+        "aws_ecs_service",  # its tasks are priced on the task definition (x desired_count)
         "aws_kms_alias",
         "aws_agentcore",
         "aws_bedrock",

@@ -16,6 +16,22 @@ placement:
   allowedParents:
     - {kind: aws_ecs_cluster, via: cluster, required: true}
 
+
+network:
+  summary: Its tasks run in subnets (awsvpc); private subnets behind a load balancer is the norm.
+  reach: Callers and the load balancer reach the container port through a security-group reference.
+  questions:
+    - id: tier
+      prompt: Where should the service's tasks run?
+      options:
+        - id: private
+          label: Private subnets (recommended)
+          effect: Tasks get no public IP; traffic arrives through a load balancer and images are pulled through a NAT gateway or VPC endpoints.
+          recommended: true
+        - id: public
+          label: Public subnets
+          effect: Tasks get public IPs (assign_public_ip); anything the security group allows is reachable from the internet.
+
 ui:
   shape: node
   defaultSize: {width: 220, height: 76}
@@ -37,6 +53,11 @@ schema:
 
 connections:
   outbound:
+    # The security-group rule (the database allows the client's group) is written by placement.
+    - to: aws_db_instance
+      intents: [reads_writes, reads_from]
+    - to: aws_rds_cluster
+      intents: [reads_writes, reads_from]
     - to: aws_subnet
       intents: [egress_to]
       compiles: [ecs_network_subnet]

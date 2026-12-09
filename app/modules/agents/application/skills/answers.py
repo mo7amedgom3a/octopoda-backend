@@ -76,9 +76,7 @@ def summary_text(drafts: list[Draft], proposal: str | None, report: dict[str, An
     lines: list[str] = []
     repository = report.get("repository")
     if isinstance(repository, dict):
-        technologies = [
-            str(item) for item in repository.get("technologies", [])[:6] if isinstance(item, str)
-        ]
+        technologies = [str(item) for item in repository.get("technologies", [])[:6] if isinstance(item, str)]
         stack = ", ".join(technologies) or "not determined"
         lines.append(
             f"**Repository analysis:** inspected `{repository.get('fullName', 'GitHub repository')}`; "
@@ -99,6 +97,8 @@ def summary_text(drafts: list[Draft], proposal: str | None, report: dict[str, An
         lines.append(bullet_list(notes))
         if cost_line := describe_cost(report):
             lines.append(f"\n{cost_line}")
+        if fit := describe_budget(report):
+            lines.append(fit)
         dropped = review.get("dropped") or []
         if dropped:
             lines.append("\nThe reviewer removed changes that did not validate:")
@@ -134,6 +134,8 @@ def outcome_block(proposal: str | None, report: dict[str, Any]) -> str:
             lines += ["", "**Not included**", *[f"- {item}" for item in dropped[:5]]]
         if cost := describe_cost(report):
             lines += ["", cost]
+        if fit := describe_budget(report):
+            lines += [fit]
         lines += ["", "Nothing changes until you accept it in the studio."]
         return "\n".join(lines)
     reasons = [str(reason) for reason in review.get("reasons") or []] or ["No proposal was prepared."]
@@ -142,6 +144,18 @@ def outcome_block(proposal: str | None, report: dict[str, Any]) -> str:
     if advice:
         lines += ["", "**Advice**", *[f"- {item}" for item in advice[:4]]]
     return "\n".join(lines)
+
+
+def describe_budget(report: dict[str, Any]) -> str:
+    fit = report.get("budgetFit")
+    if not fit:
+        return ""
+    if fit.get("fits"):
+        return f"That fits your budget ({fit.get('budget')})."
+    return (
+        f"That is over your budget ({fit.get('budget')}): ask me to make it cheaper, or adjust it "
+        "in the proposal."
+    )
 
 
 def _label(kind: str) -> str:

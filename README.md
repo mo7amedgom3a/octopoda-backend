@@ -2,7 +2,7 @@
 
 FastAPI **modular monolith** for the Octopoda warehouse: the canonical architecture graph, typed
 change sets, immutable versions, evidence, Sync Health, Terraform import/export, and read/propose
-access for agents through MCP. Durable workflows run on **Temporal**.
+access for agents through MCP (client guides: [docs/mcp](../docs/mcp/README.md)). Durable workflows run on **Temporal**.
 
 > **Status (30 Nov 2026): warehouse + import/export + cost + evidence M1 are live.**
 > The app boots, connects to Postgres/Redis/Temporal, mounts every module router and exposes

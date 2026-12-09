@@ -1,13 +1,16 @@
-"""A4 security skill: explain open findings, fix candidates for the rule types it knows.
+"""A4 security skill: scan the current architecture, explain the findings, fix the rule types it knows.
 
-Findings, components and validation are real (evidence + warehouse). ``FIXES`` maps a rule to a set
-of override changes on the finding's component; unknown rules are explained, not fixed.
+The findings come from a fresh sandbox scan of the head (``skills.scan``: Checkov on the rendered
+Terraform), not from whatever version was scanned last; the stored findings are the fallback when
+the sandbox is unavailable. ``FIXES`` maps a rule to a set of override changes on the finding's
+component; unknown rules are explained, not fixed.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from app.modules.agents.application.skills import scan
 from app.modules.agents.application.skills.base import Draft, SkillContext, update_op
 
 AGENT = "security"
@@ -44,17 +47,13 @@ FIXES: dict[str, tuple[str, dict[str, Any], str]] = {
 
 
 async def analyze(ctx: SkillContext) -> Draft:
-    found = await ctx.call("get_findings")
-    findings = [item for item in found.get("findings", []) if not item.get("orphaned")]
-    await ctx.step("plan", AGENT, findings=len(findings))
+    findings, summary = await scan.current_findings(ctx, AGENT)
+    await ctx.step("plan", AGENT, findings=len(findings), source=summary.get("source"))
     if not findings:
         return Draft(
             AGENT,
-            advice=[
-                "No open findings on the latest scanned version. "
-                "Run a scan after changes to keep this current."
-            ],
-            data={"findings": 0},
+            advice=[scan.describe(summary)],
+            data={"findings": 0, "scan": summary},
         )
     components = await ctx.by_id()
     counts = {level: sum(1 for item in findings if item.get("severity") == level) for level in SEVERITY_ORDER}
@@ -93,6 +92,11 @@ async def analyze(ctx: SkillContext) -> Draft:
         ops=ops,
         notes=notes,
         op_notes=op_notes,
-        advice=advice,
-        data={"findings": len(findings), "bySeverity": counts, "fixedRules": sorted(fixed_rules)},
+        advice=[scan.describe(summary), *advice],
+        data={
+            "findings": len(findings),
+            "bySeverity": counts,
+            "fixedRules": sorted(fixed_rules),
+            "scan": summary,
+        },
     )

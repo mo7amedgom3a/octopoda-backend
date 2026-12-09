@@ -44,6 +44,14 @@ class SqlVersionRepository:
         )
         return to_entity(Version, row) if row is not None else None
 
+    async def set_source_commit(self, version_id: UUID, sha: str) -> bool:
+        result = await self._session.execute(
+            sa.update(VersionRow)
+            .where(VersionRow.id == version_id, VersionRow.source_commit.is_(None))
+            .values(source_commit=sha)
+        )
+        return bool(getattr(result, "rowcount", 0))
+
     async def latest_per_architecture(self, *, created_after: datetime, limit: int) -> list[Version]:
         ranked = (
             sa.select(

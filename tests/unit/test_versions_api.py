@@ -51,6 +51,7 @@ def test_resolves_parent_and_edge_endpoints_to_public_ids() -> None:
         status=VersionStatus.READY,
         message="canvas change set",
         graph_hash="hash",
+        source_commit=None,
         created_by=SimpleNamespace(type=SimpleNamespace(value="user"), id="usr_1", name="Ada", client=None),
         created_at=datetime.now(UTC),
     )

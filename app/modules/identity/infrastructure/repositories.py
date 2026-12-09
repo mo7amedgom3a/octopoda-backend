@@ -112,16 +112,22 @@ class SqlTokenRepository:
         )
         return to_entity(ApiToken, row) if row is not None else None
 
+    async def get_for_org(self, org_id: UUID, token_id: UUID) -> ApiToken | None:
+        row = await self._session.scalar(
+            sa.select(ApiTokenRow).where(ApiTokenRow.id == token_id, ApiTokenRow.org_id == org_id).limit(1)
+        )
+        return to_entity(ApiToken, row) if row is not None else None
+
     async def create(self, token: ApiToken) -> ApiToken:
         self._session.add(to_row(token, ApiTokenRow))
         await self._session.flush()
         return token
 
-    async def list_for_org(self, org_id: UUID) -> list[ApiToken]:
-        stmt = (
-            sa.select(ApiTokenRow).where(ApiTokenRow.org_id == org_id).order_by(ApiTokenRow.created_at.desc())
-        )
-        rows = (await self._session.scalars(stmt)).all()
+    async def list_for_org(self, org_id: UUID, *, creator_id: UUID | None = None) -> list[ApiToken]:
+        stmt = sa.select(ApiTokenRow).where(ApiTokenRow.org_id == org_id)
+        if creator_id is not None:
+            stmt = stmt.where(ApiTokenRow.created_by == creator_id)
+        rows = (await self._session.scalars(stmt.order_by(ApiTokenRow.created_at.desc()))).all()
         return [to_entity(ApiToken, row) for row in rows]
 
     async def revoke(self, org_id: UUID, token_id: UUID, revoked_at: datetime) -> bool:

@@ -69,6 +69,7 @@ async def start_session(
             project_id=ctx.project.id,
             architecture_id=architecture_id,
             slug=found.architecture.slug,
+            region=found.architecture.region,
         ),
         client=body.client,
         title=body.title,
@@ -210,7 +211,7 @@ async def cancel_run(
     response_model=schemas.AgentRunOut,
     response_model_by_alias=True,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Answer an interrupted run (a clarifying question or an approval); it continues streaming",
+    summary="Answer an interrupted run (a question, an approval or choices); it continues streaming",
 )
 async def resume_run(
     ctx: AgentRunContext,
@@ -222,7 +223,13 @@ async def resume_run(
     if not launcher.durable:
         await launcher.resume(ctx.run.id, {})  # raises: only durable runs can be resumed
     run, payload = await service.resume(
-        ctx.actor, ctx.session, ctx.run, answer=body.answer, approve=body.approve
+        ctx.actor,
+        ctx.session,
+        ctx.run,
+        answer=body.answer,
+        approve=body.approve,
+        answers=body.answers,
+        note=body.note,
     )
     await db.commit()
     await launcher.resume(run.id, payload)

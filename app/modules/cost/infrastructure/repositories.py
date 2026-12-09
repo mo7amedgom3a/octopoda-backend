@@ -1,16 +1,20 @@
-"""SQL implementation of ``SkuRepository``."""
+"""SQL implementations of ``SkuRepository`` and ``UsageAssumptionRepository``."""
 
 from collections.abc import Iterable, Sequence
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.cost.application.price_book import GLOBAL_REGION, MemoryPriceBook
-from app.modules.cost.domain.entities import PriceSource, Sku
-from app.modules.cost.domain.value_objects import PriceSourceKind
+from app.modules.cost.domain.entities import PriceSource, Sku, UsageAssumptionRecord
+from app.modules.cost.domain.inputs import UsageAssumptions
+from app.modules.cost.domain.value_objects import PriceSourceKind, UsageProfileName
 from app.modules.cost.infrastructure.mappers import to_entity, to_values
-from app.modules.cost.infrastructure.models import PriceSourceRow, SkuRow
+from app.modules.cost.infrastructure.models import PriceSourceRow, SkuRow, UsageAssumptionRow
 from app.shared.clock import utcnow
 from app.shared.vocabulary import Provider
 
@@ -89,3 +93,64 @@ class SqlSkuRepository:
         await self._session.execute(
             stmt.on_conflict_do_update(index_elements=list(_SOURCE_KEY), set_=updatable)
         )
+
+
+class SqlUsageAssumptionRepository:
+    """``UsageAssumptionRepository``: one row per architecture, replaced on save."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get(self, architecture_id: str) -> UsageAssumptions | None:
+        row = await self._session.get(UsageAssumptionRow, _uuid(architecture_id))
+        if row is None:
+            return None
+        record = to_entity(UsageAssumptionRecord, row)
+        try:
+            profile = UsageProfileName(record.profile)
+        except ValueError:
+            profile = UsageProfileName.GROWTH
+        return UsageAssumptions(
+            architecture_id=architecture_id,
+            profile=profile,
+            usage_overrides=dict(record.usage_overrides),
+            service_usage={k: dict(v) for k, v in record.service_usage.items() if isinstance(v, dict)},
+        )
+
+    async def save(self, org_id: str, assumptions: UsageAssumptions) -> None:
+        values = {
+            "architecture_id": _uuid(assumptions.architecture_id),
+            "org_id": _uuid(org_id),
+            "profile": assumptions.profile.value,
+            "usage_overrides": _json(assumptions.usage_overrides),
+            "service_usage": _json(assumptions.service_usage),
+            "created_at": utcnow(),
+            "updated_at": utcnow(),
+        }
+        statement = insert(UsageAssumptionRow).values(**values)
+        await self._session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[UsageAssumptionRow.architecture_id],
+                set_={
+                    "profile": statement.excluded.profile,
+                    "usage_overrides": statement.excluded.usage_overrides,
+                    "service_usage": statement.excluded.service_usage,
+                    "updated_at": statement.excluded.updated_at,
+                },
+            )
+        )
+
+
+def _uuid(value: str) -> UUID:
+    return value if isinstance(value, UUID) else UUID(str(value))
+
+
+def _json(value: Any) -> Any:
+    """JSONB-safe copy: ``Decimal`` → ``float`` (usage values are plain numbers)."""
+    if isinstance(value, dict):
+        return {str(k): _json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json(v) for v in value]
+    if isinstance(value, Decimal):
+        return float(value)
+    return value

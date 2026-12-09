@@ -615,14 +615,15 @@ class SqlScanPolicyRepository:
         return stored
 
     async def auto_scan_projects(self, project_ids: Sequence[UUID]) -> set[UUID]:
+        """Auto-scan is on unless the project saved a policy that turned it off."""
         if not project_ids:
             return set()
-        rows = await self._session.scalars(
+        opted_out = await self._session.scalars(
             sa.select(ScanPolicyRow.project_id).where(
-                ScanPolicyRow.project_id.in_(list(project_ids)), ScanPolicyRow.auto_scan.is_(True)
+                ScanPolicyRow.project_id.in_(list(project_ids)), ScanPolicyRow.auto_scan.is_(False)
             )
         )
-        return set(rows.all())
+        return set(project_ids) - set(opted_out.all())
 
 
 class SqlVersionWatchRepository:

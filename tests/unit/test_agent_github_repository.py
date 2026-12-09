@@ -35,8 +35,7 @@ async def test_inspector_reads_project_files_and_detects_the_application_stack()
         path = request.url.path
         if path.endswith("/git/trees/main"):
             tree = [
-                {"path": filename, "type": "blob", "size": len(value)}
-                for filename, value in contents.items()
+                {"path": filename, "type": "blob", "size": len(value)} for filename, value in contents.items()
             ]
             tree += [
                 {"path": ".env.example", "type": "blob", "size": 20},
@@ -70,6 +69,9 @@ async def test_inspector_reads_project_files_and_detects_the_application_stack()
     assert {item["path"] for item in result["files"]} == set(contents)
     assert all(".env" not in item["path"] for item in result["files"])
     assert all(len(item["content"]) <= 2_500 for item in result["files"])
+    # the tree's shape comes back too (for the model and the requirement questions), never dot-paths
+    assert set(contents) <= set(result["paths"])
+    assert not any(part.startswith(".") for path in result["paths"] for part in path.split("/"))
 
 
 @pytest.mark.asyncio
@@ -102,7 +104,7 @@ async def test_mock_planner_uses_github_analysis_for_a_three_tier_proposal() -> 
         AgentRequest(
             agent="planner",
             text=(
-                'Make a three-tier architecture for this project '
+                "Make a three-tier architecture for this project "
                 '"https://github.com/AymanMahmoud33/dar-al-oud-store"'
             ),
             architecture="dar-al-oud",
@@ -121,9 +123,18 @@ async def test_mock_planner_uses_github_analysis_for_a_three_tier_proposal() -> 
     assert {
         "aws_apigatewayv2_api",
         "aws_lambda_function",
-        "aws_db_instance",
+        "aws_rds_cluster",
+        "aws_rds_cluster_instance",
         "aws_s3_bucket",
         "aws_cloudfront_distribution",
     } <= kinds
+    assert "aws_db_instance" not in kinds
+    # The mock cannot pause to ask, so it designs to the recommended answers and says so.
+    assert outcome.report["requirements"]["assumed"] is True
+    assert outcome.report["requirements"]["sizing"]["tier"] == "lean"
+    assert "I assumed" in outcome.reply
+    cluster = next(op["component"] for op in ops if op.get("component", {}).get("kind") == "aws_rds_cluster")
+    scaling = cluster["overrides"]["serverlessv2_scaling_configuration"][0]
+    assert scaling["min_capacity"] == 0.0 and scaling["seconds_until_auto_pause"] == 300
     edge_intents = {op["edge"]["intent"] for op in ops if op["op"] == "edge.add"}
     assert {"routes_to", "reads_writes", "egress_to"} <= edge_intents

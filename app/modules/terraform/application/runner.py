@@ -9,8 +9,9 @@ and every step writes a ``job.progress`` outbox row so the UI sees progress over
 """
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -20,6 +21,12 @@ from app.core.db.session import session_scope
 from app.core.ids import IdPrefix, encode
 from app.modules.terraform.application.dto import ImportPlan, SanitizedPlan
 from app.modules.terraform.application.importer import build_import
+from app.modules.terraform.application.reconcile import (
+    ExportBaseline,
+    ReconcilePlan,
+    head_from_snapshot,
+    reconcile,
+)
 from app.modules.terraform.application.sanitizer import sanitize_plan
 from app.modules.terraform.domain.entities import ImportJob
 from app.modules.terraform.domain.repositories import ImportJobRepository
@@ -27,6 +34,7 @@ from app.modules.terraform.domain.value_objects import JobStatus
 from app.modules.terraform.ports.outbound import (
     ArtifactStore,
     CatalogKinds,
+    KindRule,
     ProposalRefDTO,
     WarehouseProposals,
 )
@@ -46,7 +54,15 @@ SyncFactory = Callable[[AsyncSession], SyncReporter]
 AuditFactory = Callable[[AsyncSession], AuditTrail]
 
 #: Keep strong references so an in-process task is never garbage-collected mid-run.
-_TASKS: set[asyncio.Task[None]] = set()
+_TASKS: set[asyncio.Task[Any]] = set()
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileOptions:
+    """Reconcile against the head instead of adding everything (two-way git sync)."""
+
+    root: str = "."
+    baseline: ExportBaseline | None = None  # what the platform last pushed to this root
 
 
 class ImportJobError(Exception):
@@ -78,21 +94,36 @@ class ImportRunner:
         self._artifacts = artifacts
         self._sessions = sessions
 
-    async def run(self, job_id: UUID, *, document: dict[str, Any] | None = None) -> None:
-        """Run one job to a terminal state; failures are recorded, never raised to the caller."""
+    async def run(
+        self,
+        job_id: UUID,
+        *,
+        document: dict[str, Any] | None = None,
+        reconcile: ReconcileOptions | None = None,
+    ) -> dict[str, Any] | None:
+        """Run one job to a terminal state; failures are recorded, never raised to the caller.
+
+        Returns the reconcile summary (``ReconcilePlan.summary()``) when ``reconcile`` was asked."""
         try:
             async with self._sessions() as session:
-                await self._execute(session, job_id, document)
+                return await self._execute(session, job_id, document, reconcile)
         except Exception as exc:  # noqa: BLE001 - a failed job must stay visible, not vanish
             await self._record_failure(job_id, exc)
+            return None
 
     # --- steps ---------------------------------------------------------------------------------
 
-    async def _execute(self, session: AsyncSession, job_id: UUID, document: dict[str, Any] | None) -> None:
+    async def _execute(
+        self,
+        session: AsyncSession,
+        job_id: UUID,
+        document: dict[str, Any] | None,
+        options: ReconcileOptions | None = None,
+    ) -> dict[str, Any] | None:
         jobs = self._jobs(session)
         job = await jobs.get(job_id)
         if job is None or job.status in {JobStatus.SUCCEEDED, JobStatus.QUARANTINED}:
-            return
+            return None
 
         plan = document
         if plan is None and job.plan_uri is not None:
@@ -103,7 +134,7 @@ class ImportRunner:
         sanitized = sanitize_plan(plan)
         if sanitized.leak is not None:
             await self._quarantine(jobs, session, job, sanitized.leak)
-            return
+            return None
 
         job.status = JobStatus.RUNNING
         job.started_at = utcnow()
@@ -113,11 +144,19 @@ class ImportRunner:
         await self._sync(session).start(_sync_start(job))
         await session.commit()
 
-        result = await self._map(session, jobs, job, sanitized)
+        result, rules = await self._map(session, jobs, job, sanitized)
+        reconciled: ReconcilePlan | None = None
+        if options is not None:
+            reconciled = await self._reconcile(session, job, result, rules, options)
+            result = replace(result, ops=reconciled.ops)
         await jobs.write_progress(job, step="propose", percent=PROGRESS["propose"])
         await session.commit()
 
-        reference = await self._propose(session, job, result)
+        reference = (
+            None
+            if reconciled is not None and reconciled.in_sync
+            else await self._propose(session, job, result, reconciled)
+        )
         job.coverage = result.coverage
         job.unmapped = result.unmapped
         job.redaction_count = sanitized.count
@@ -134,6 +173,7 @@ class ImportRunner:
                 "changeSetId": _public_change_set(job.change_set_id),
                 "proposalId": _public_proposal(reference),
                 "coverage": result.coverage.model_dump(),
+                "inSync": reconciled.in_sync if reconciled is not None else None,
             },
         )
         warnings = tuple(f"{entry.type} imported as generic" for entry in result.unmapped)
@@ -148,6 +188,21 @@ class ImportRunner:
             ),
         )
         await session.commit()
+        return reconciled.summary() if reconciled is not None else None
+
+    async def _reconcile(
+        self,
+        session: AsyncSession,
+        job: ImportJob,
+        result: ImportPlan,
+        rules: Mapping[str, KindRule | None],
+        options: ReconcileOptions,
+    ) -> ReconcilePlan:
+        snapshot = await self._warehouse(session).head_snapshot(job.org_id, job.architecture_id)
+        if snapshot is None:
+            raise ImportJobError("OCTO_TF_404_NOT_FOUND", "the architecture no longer exists")
+        components, edges = head_from_snapshot(snapshot)
+        return reconcile(result, components, edges, rules, root=options.root, baseline=options.baseline)
 
     async def _map(
         self,
@@ -155,7 +210,7 @@ class ImportRunner:
         jobs: ImportJobRepository,
         job: ImportJob,
         sanitized: SanitizedPlan,
-    ) -> ImportPlan:
+    ) -> tuple[ImportPlan, Mapping[str, KindRule | None]]:
         changes = sanitized.document.get("resource_changes")
         types = {
             str(change.get("type"))
@@ -165,9 +220,11 @@ class ImportRunner:
         rules = await self._kinds(session).many(types)
         result = build_import(sanitized.document, rules, redacted=sanitized.redacted)
         await jobs.write_progress(job, step="map", percent=PROGRESS["map"])
-        return result
+        return result, rules
 
-    async def _propose(self, session: AsyncSession, job: ImportJob, result: ImportPlan) -> ProposalRefDTO:
+    async def _propose(
+        self, session: AsyncSession, job: ImportJob, result: ImportPlan, plan: ReconcilePlan | None = None
+    ) -> ProposalRefDTO:
         warehouse = self._warehouse(session)
         base_revision = await warehouse.head_revision(job.org_id, job.architecture_id)
         if base_revision is None:
@@ -179,11 +236,8 @@ class ImportRunner:
             job.org_id,
             job.architecture_id,
             base_revision=base_revision,
-            title=f"Import {len(result.components)} components from Terraform",
-            rationale=(
-                f"{result.coverage.supported} supported, {result.coverage.generic} generic, "
-                f"{result.coverage.total} resources"
-            ),
+            title=_title(job, result, plan),
+            rationale=_rationale(result, plan),
             ops=result.ops,
         )
         if reference is None:
@@ -259,6 +313,27 @@ def start_in_process(runner: ImportRunner, job_id: UUID, *, document: dict[str, 
     task.add_done_callback(_TASKS.discard)
 
 
+def _title(job: ImportJob, result: ImportPlan, plan: ReconcilePlan | None) -> str:
+    if plan is None:
+        return f"Import {len(result.components)} components from Terraform"
+    where = f" @ {job.commit_sha[:7]}" if job.commit_sha else ""
+    return f"Sync from Terraform{where}: +{len(plan.added)} ~{len(plan.updated)} -{len(plan.removed)}"
+
+
+def _rationale(result: ImportPlan, plan: ReconcilePlan | None) -> str:
+    coverage = (
+        f"{result.coverage.supported} supported, {result.coverage.generic} generic, "
+        f"{result.coverage.total} resources"
+    )
+    if plan is None:
+        return coverage
+    return (
+        f"Reconciled the repository with the head: {len(plan.matched)} matched, {len(plan.added)} added, "
+        f"{len(plan.updated)} updated, {len(plan.removed)} removed, {plan.edges_added} connections added, "
+        f"{plan.edges_removed} removed. {coverage}"
+    )
+
+
 def _actor(job: ImportJob) -> ActorContext:
     """The requester, with the propose capability the job needs (no role, token-style scopes)."""
     return ActorContext(
@@ -296,4 +371,4 @@ def _public_proposal(reference: object) -> str | None:
     return None if proposal_id is None else encode(IdPrefix.PROPOSAL, proposal_id)
 
 
-__all__ = ["PROGRESS", "ImportJobError", "ImportRunner", "start_in_process"]
+__all__ = ["PROGRESS", "ImportJobError", "ImportRunner", "ReconcileOptions", "start_in_process"]

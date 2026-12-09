@@ -5,7 +5,7 @@ schema. The import row is committed **before** the job is enqueued so the runner
 """
 
 from dataclasses import asdict
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, File, Form, Header, Query, Response, UploadFile, status
@@ -19,6 +19,8 @@ from app.api.deps import (
     ImportServiceDep,
     PrincipalDep,
     ProjectsServiceDep,
+    TerraformDraftPortDep,
+    TerraformPlanServiceDep,
     TerraformPortDep,
     resolve_architecture_access,
 )
@@ -27,7 +29,10 @@ from app.core.errors import NotFoundError
 from app.core.ids import IdPrefix, decode, encode
 from app.modules.terraform.api import schemas
 from app.modules.terraform.application.dto import ExportJobView, ImportJobView
+from app.modules.terraform.application.layout import LAYOUT_FLAT, LAYOUT_MODULES
+from app.modules.terraform.application.plans import PlanView
 from app.modules.terraform.application.policy import ERROR_NOT_FOUND, require_read
+from app.modules.terraform.ports.inbound import HclModuleDTO
 from app.shared.pagination import DEFAULT_LIMIT, MAX_LIMIT
 
 router = APIRouter(tags=["terraform"])
@@ -42,6 +47,10 @@ IdempotencyKey = Annotated[
     ),
 ]
 LimitParam = Annotated[int, Query(ge=1, le=MAX_LIMIT, description="Page size")]
+LayoutParam = Annotated[
+    Literal["modules", "flat"],
+    Query(description="`modules`: root + one module per domain (default); `flat`: one file per type"),
+]
 
 
 @router.post(
@@ -238,6 +247,8 @@ async def preview_terraform(  # noqa: PLR0917 - one parameter per HTTP input
     identity: IdentityServiceDep,
     projects: ProjectsServiceDep,
     render: TerraformPortDep,
+    plans: TerraformPlanServiceDep,
+    layout: LayoutParam = "modules",
 ) -> schemas.HclModuleOut:
     resolved = await resolve_architecture_access(principal, identity, projects, architecture)
     require_read(resolved.actor)
@@ -245,13 +256,67 @@ async def preview_terraform(  # noqa: PLR0917 - one parameter per HTTP input
         version_id = decode(version, IdPrefix.VERSION)
     except ValueError as exc:
         raise NotFoundError("Version not found", code=ERROR_NOT_FOUND) from exc
+    view = await plans.in_force(resolved.actor, resolved.architecture.id)
     module = await render.render(
-        resolved.actor.org_id, resolved.architecture.id, version_id, target="terraform"
+        resolved.actor.org_id,
+        resolved.architecture.id,
+        version_id,
+        target="terraform",
+        layout=layout,
+        spec=view.plan.spec if view else None,
     )
     if module is None:
         raise NotFoundError("Version not found", code=ERROR_NOT_FOUND)
+    return _module_out(module, encode(IdPrefix.VERSION, module.version_id), layout, revision=0, view=view)
+
+
+@router.get(
+    "/architectures/{architecture}/terraform",
+    response_model=schemas.HclModuleOut,
+    response_model_by_alias=True,
+    summary="Render the live head's Terraform (or the graph a proposal would produce); read-only",
+)
+async def live_terraform(  # noqa: PLR0917 - one parameter per HTTP input
+    architecture: str,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    projects: ProjectsServiceDep,
+    render: TerraformDraftPortDep,
+    plans: TerraformPlanServiceDep,
+    proposal: Annotated[str | None, Query(description="Render this proposal's result (`prp_…`)")] = None,
+    layout: LayoutParam = "modules",
+) -> schemas.HclModuleOut:
+    resolved = await resolve_architecture_access(principal, identity, projects, architecture)
+    require_read(resolved.actor)
+    proposal_id = None
+    if proposal is not None:
+        try:
+            proposal_id = decode(proposal, IdPrefix.PROPOSAL)
+        except ValueError as exc:
+            raise NotFoundError("Proposal not found", code=ERROR_NOT_FOUND) from exc
+    view = await plans.in_force(resolved.actor, resolved.architecture.id)
+    module = await render.render_draft(
+        resolved.actor.org_id,
+        resolved.architecture.id,
+        proposal_id,
+        layout=layout,
+        spec=view.plan.spec if view else None,
+    )
+    if module is None:
+        what = "Proposal" if proposal_id is not None else "Architecture graph"
+        raise NotFoundError(f"{what} not found", code=ERROR_NOT_FOUND)
+    source = proposal if proposal is not None else encode(IdPrefix.ARCHITECTURE, resolved.architecture.id)
+    return _module_out(module, source, layout, revision=module.graph_revision, view=view)
+
+
+def _module_out(
+    module: HclModuleDTO, source_id: str, layout: str, *, revision: int, view: PlanView | None = None
+) -> schemas.HclModuleOut:
     return schemas.HclModuleOut(
-        version_id=encode(IdPrefix.VERSION, module.version_id),
+        reviewed=view is not None,
+        plan_id=view.public_id if view else None,
+        plan_stale=view.stale if view else False,
+        version_id=source_id,
         seq=module.seq,
         target="terraform",
         files=[
@@ -260,6 +325,8 @@ async def preview_terraform(  # noqa: PLR0917 - one parameter per HTTP input
         diagnostics=[schemas.HclDiagnosticOut(**asdict(diagnostic)) for diagnostic in module.diagnostics],
         bundle_hash=module.bundle_hash,
         components=module.components,
+        revision=revision,
+        layout=layout if layout in {LAYOUT_FLAT, LAYOUT_MODULES} else LAYOUT_MODULES,
     )
 
 
@@ -304,3 +371,137 @@ def _export_out(view: ExportJobView) -> schemas.ExportJobOut:
         created_at=view.created_at,
         finished_at=view.finished_at,
     )
+
+
+# --- generation plans ------------------------------------------------------------------------------
+
+
+def _plan_id(plan: str) -> UUID:
+    try:
+        return decode(plan, IdPrefix.TERRAFORM_PLAN)
+    except ValueError as exc:
+        raise NotFoundError("Terraform plan not found", code=ERROR_NOT_FOUND) from exc
+
+
+def _plan_out(view: PlanView) -> schemas.TerraformPlanOut:
+    return schemas.TerraformPlanOut.of(view.plan, head_revision=view.head_revision, issues=list(view.issues))
+
+
+@router.get(
+    "/architectures/{architecture}/terraform-plans",
+    response_model=schemas.TerraformPlansOut,
+    response_model_by_alias=True,
+    summary="The generation plan under review, the approved one in force, and the recent history",
+)
+async def list_terraform_plans(
+    architecture: str,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    projects: ProjectsServiceDep,
+    plans: TerraformPlanServiceDep,
+) -> schemas.TerraformPlansOut:
+    resolved = await resolve_architecture_access(principal, identity, projects, architecture)
+    latest = await plans.latest(resolved.actor, resolved.architecture.id)
+    approved = await plans.approved(resolved.actor, resolved.architecture.id)
+    history = await plans.history(resolved.actor, resolved.architecture.id)
+    return schemas.TerraformPlansOut(
+        latest=_plan_out(latest) if latest is not None else None,
+        approved=_plan_out(approved) if approved is not None else None,
+        history=[schemas.TerraformPlanOut.of(plan) for plan in history],
+    )
+
+
+@router.post(
+    "/architectures/{architecture}/terraform-plans/check",
+    response_model=schemas.SpecCheckOut,
+    response_model_by_alias=True,
+    summary="Check a generation spec against the live graph and catalog (nothing is stored)",
+)
+async def check_terraform_spec(  # noqa: PLR0917 - one parameter per HTTP input
+    architecture: str,
+    body: schemas.SpecIn,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    projects: ProjectsServiceDep,
+    plans: TerraformPlanServiceDep,
+) -> schemas.SpecCheckOut:
+    resolved = await resolve_architecture_access(principal, identity, projects, architecture)
+    require_read(resolved.actor)
+    revision, issues = await plans.check(resolved.actor.org_id, resolved.architecture.id, body.spec)
+    return schemas.SpecCheckOut(head_revision=revision, issues=[schemas.SpecIssueOut.of(i) for i in issues])
+
+
+@router.get(
+    "/architectures/{architecture}/terraform-plans/{plan}",
+    response_model=schemas.TerraformPlanOut,
+    response_model_by_alias=True,
+    summary="One generation plan, checked against the live graph",
+)
+async def get_terraform_plan(  # noqa: PLR0917 - one parameter per HTTP input
+    architecture: str,
+    plan: str,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    projects: ProjectsServiceDep,
+    plans: TerraformPlanServiceDep,
+) -> schemas.TerraformPlanOut:
+    resolved = await resolve_architecture_access(principal, identity, projects, architecture)
+    return _plan_out(await plans.get(resolved.actor, resolved.architecture.id, _plan_id(plan)))
+
+
+@router.get(
+    "/architectures/{architecture}/terraform-plans/{plan}/terraform",
+    response_model=schemas.HclModuleOut,
+    response_model_by_alias=True,
+    summary="The live head's Terraform shaped by this plan's spec (read-only)",
+)
+async def plan_terraform(  # noqa: PLR0917 - one parameter per HTTP input
+    architecture: str,
+    plan: str,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    projects: ProjectsServiceDep,
+    plans: TerraformPlanServiceDep,
+) -> schemas.HclModuleOut:
+    resolved = await resolve_architecture_access(principal, identity, projects, architecture)
+    view = await plans.get(resolved.actor, resolved.architecture.id, _plan_id(plan))
+    module = await plans.preview(resolved.actor.org_id, resolved.architecture.id, view.plan.spec)
+    return _module_out(module, plan, "modules", revision=module.graph_revision)
+
+
+@router.post(
+    "/architectures/{architecture}/terraform-plans/{plan}/approve",
+    response_model=schemas.TerraformPlanOut,
+    response_model_by_alias=True,
+    summary="Approve a draft plan: it shapes the architecture's Terraform from now on",
+)
+async def approve_terraform_plan(  # noqa: PLR0917 - one parameter per HTTP input
+    architecture: str,
+    plan: str,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    projects: ProjectsServiceDep,
+    plans: TerraformPlanServiceDep,
+) -> schemas.TerraformPlanOut:
+    resolved = await resolve_architecture_access(principal, identity, projects, architecture)
+    return _plan_out(await plans.approve(resolved.actor, resolved.architecture.id, _plan_id(plan)))
+
+
+@router.post(
+    "/architectures/{architecture}/terraform-plans/{plan}/edit",
+    response_model=schemas.TerraformPlanOut,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+    summary="Save an edited spec as a new draft (it must check clean against the live graph)",
+)
+async def edit_terraform_plan(  # noqa: PLR0917 - one parameter per HTTP input
+    architecture: str,
+    plan: str,
+    body: schemas.SpecIn,
+    principal: PrincipalDep,
+    identity: IdentityServiceDep,
+    projects: ProjectsServiceDep,
+    plans: TerraformPlanServiceDep,
+) -> schemas.TerraformPlanOut:
+    resolved = await resolve_architecture_access(principal, identity, projects, architecture)
+    return _plan_out(await plans.edit(resolved.actor, resolved.architecture.id, _plan_id(plan), body.spec))

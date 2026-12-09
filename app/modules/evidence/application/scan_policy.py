@@ -19,7 +19,7 @@ class ScanPolicyService:
         self._audit = audit or NullAuditTrail()
 
     async def get(self, actor: ActorContext, project_id: UUID) -> ScanPolicy:
-        """The stored policy, or the default (auto-scan off) when none was ever saved."""
+        """The stored policy, or the default (auto-scan on) when none was ever saved."""
         require_read(actor)
         ensure_project_visible(actor, project_id)
         stored = await self._policies.get(actor.org_id, project_id)

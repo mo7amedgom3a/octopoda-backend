@@ -27,3 +27,6 @@ openapi.json
 var/
 
 secrets/
+
+# Local compose overrides (e.g. Temporal Cloud instead of the local Temporal)
+docker-compose.override.yml

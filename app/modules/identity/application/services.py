@@ -51,7 +51,7 @@ from app.modules.identity.domain.value_objects import (
     ToolPermissions,
 )
 from app.shared.audit import AuditAction, AuditEntry, AuditTrail, NullAuditTrail
-from app.shared.authz import ActorContext, Principal, scopes_for_role
+from app.shared.authz import ActorContext, Principal, role_at_least, scopes_for_role
 from app.shared.clock import utcnow
 from app.shared.slug import slugify as _slugify
 from app.shared.vocabulary import ActorRef, ActorType
@@ -61,11 +61,15 @@ DEV_ENVIRONMENTS = frozenset({"local", "test"})
 DEV_SUBJECT_PREFIX = "dev:"
 LAST_USED_INTERVAL = timedelta(seconds=60)
 ORG_ID_PREFIX = IdPrefix.ORGANIZATION.value
+#: Kinds an engineer may mint for themselves (admin-only kinds: ci).
+SELF_SERVE_TOKEN_KINDS: frozenset[TokenKind] = frozenset({TokenKind.MCP, TokenKind.PERSONAL})
 
 ERROR_ORG_NOT_FOUND = "OCTO_ID_404_ORG_NOT_FOUND"
 ERROR_DEV_DISABLED = "OCTO_ID_404_DEV_AUTH_DISABLED"
 ERROR_SLUG_TAKEN = "OCTO_ID_409_SLUG_TAKEN"
 ERROR_ORG_CREATE_DENIED = "OCTO_ID_403_ORG_CREATE_DENIED"
+ERROR_TOKEN_KIND = "OCTO_ID_403_TOKEN_KIND"  # noqa: S105 - an error code, not a secret
+ERROR_TOKEN_NOT_FOUND = "OCTO_ID_404_TOKEN_NOT_FOUND"  # noqa: S105 - an error code, not a secret
 
 _TOKEN_ACTOR_TYPES: dict[TokenKind, ActorType] = {
     TokenKind.CI: ActorType.CI,
@@ -233,6 +237,7 @@ class IdentityService:
             token_id=token.id,
             token_org_id=token.org_id,
             project_ids=token.project_ids,
+            disabled_tools=frozenset(token.tool_permissions.disabled_tools),
         )
 
     async def _authenticate_access_token(self, credential: str) -> Principal:
@@ -348,8 +353,22 @@ class IdentityService:
         scopes: tuple[Scope, ...] | None = None,
         project_ids: list[UUID] | None = None,
         expires_at: datetime | None = None,
+        disabled_tools: list[str] | None = None,
     ) -> IssuedToken:
-        require_role(actor, Role.ADMIN)
+        """Mint a token. Admins may mint any kind; engineers mint their own MCP/personal tokens.
+
+        Self-serve exists so a person can connect their own agent without an admin; the scopes are
+        still capped by the creator's role, and a token can never carry more than its creator.
+        """
+        require_role(actor, Role.ENGINEER)
+        created_by = _actor_user_id(actor)
+        if not role_at_least(actor.role, Role.ADMIN) and (
+            kind not in SELF_SERVE_TOKEN_KINDS or created_by is None
+        ):
+            raise ForbiddenError(
+                "Engineers can create personal MCP tokens only",
+                code=ERROR_TOKEN_KIND,
+            )
         requested = scopes if scopes else DEFAULT_TOKEN_SCOPES[kind]
         ensure_scopes_within(actor, requested)
         parts = new_api_token()
@@ -361,8 +380,8 @@ class IdentityService:
             secret_hash=hash_token_secret(parts.secret),
             scopes=[scope.value for scope in requested],
             project_ids=project_ids,
-            tool_permissions=ToolPermissions(),
-            created_by=_actor_user_id(actor),
+            tool_permissions=ToolPermissions(disabled_tools=sorted(set(disabled_tools or []))),
+            created_by=created_by,
             expires_at=expires_at,
         )
         await self._tokens.create(token)
@@ -385,13 +404,23 @@ class IdentityService:
         return IssuedToken(token=token, secret=parts.token)
 
     async def list_tokens(self, actor: ActorContext) -> list[ApiToken]:
-        require_role(actor, Role.ADMIN)
-        return await self._tokens.list_for_org(actor.org_id)
+        """Admins see the org's tokens; everybody else sees only the tokens they created."""
+        if role_at_least(actor.role, Role.ADMIN):
+            return await self._tokens.list_for_org(actor.org_id)
+        creator = _actor_user_id(actor)
+        if creator is None:
+            return []
+        return await self._tokens.list_for_org(actor.org_id, creator_id=creator)
 
     async def revoke_token(self, actor: ActorContext, token_id: UUID) -> None:
-        require_role(actor, Role.ADMIN)
+        """Admins revoke anything; a creator revokes their own; anyone else gets a 404."""
+        token = await self._tokens.get_for_org(actor.org_id, token_id)
+        if token is None:
+            return  # unknown or cross-tenant: nothing happened, nothing to audit
+        if not role_at_least(actor.role, Role.ADMIN) and token.created_by != _actor_user_id(actor):
+            raise NotFoundError("Token not found", code=ERROR_TOKEN_NOT_FOUND)
         if not await self._tokens.revoke(actor.org_id, token_id, utcnow()):
-            return  # unknown, cross-tenant or already revoked: nothing happened, nothing to audit
+            return  # already revoked
         await self._audit.record(
             AuditEntry(
                 org_id=actor.org_id,

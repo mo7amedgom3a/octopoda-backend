@@ -16,6 +16,10 @@ placement:
   allowedParents:
     - {kind: aws_vpc, via: vpc_id, required: true}
 
+
+network:
+  summary: One AZ of a VPC. Public when its route table routes to an internet gateway, private otherwise.
+
 ui:
   shape: container
   defaultSize: {width: 280, height: 180}

@@ -48,6 +48,39 @@ class Placement(DefinitionDocument):
     allowed_parents: tuple[ParentRule, ...] = Field(default_factory=tuple)
 
 
+class NetworkChoice(DefinitionDocument):
+    """One answer to a placement question, with what it means for the architecture."""
+
+    id: str
+    label: str
+    effect: str  # the consequence the person accepts by picking it (access, exposure, extra resources)
+    recommended: bool = False
+
+
+class NetworkQuestion(DefinitionDocument):
+    """What an agent asks before placing the kind (``tier``, then ``access`` / ``inbound``…)."""
+
+    id: str
+    prompt: str
+    why: str | None = None
+    #: Asked only after an earlier answer, e.g. ``{tier: private}`` for "how will you connect?".
+    when: dict[str, str] = Field(default_factory=dict)
+    options: tuple[NetworkChoice, ...]
+
+
+class NetworkProfile(DefinitionDocument):
+    """Where the kind lives in a network and how it is reached (agents place and ask from this).
+
+    ``scope``: ``global`` (IAM, CloudFront), ``region`` (S3, SQS, Lambda outside a VPC), ``vpc``
+    (subnets, security groups, endpoints) or ``subnet`` (instances, databases, load balancers).
+    Derived from the parents and ``scopeLevel`` when absent."""
+
+    scope: Literal["global", "region", "vpc", "subnet"] | None = None
+    summary: str | None = None  # where it lives, in one sentence
+    reach: str | None = None  # how other services reach it (e.g. a security-group reference)
+    questions: tuple[NetworkQuestion, ...] = Field(default_factory=tuple)
+
+
 class FieldHint(DefinitionDocument):
     label: str | None = None
     widget: str | None = None
@@ -114,6 +147,7 @@ class ResourceDefinition(DefinitionDocument):
     role: Literal["primary", "attachment", "policy", "helper"] | None = None
     metadata: Metadata
     placement: Placement = Field(default_factory=Placement)
+    network: NetworkProfile = Field(default_factory=NetworkProfile)
     ui: Ui = Field(default_factory=Ui)
     schema_: SchemaOverlay = Field(default_factory=SchemaOverlay, alias="schema")
     companions: tuple[Companion, ...] = Field(default_factory=tuple)

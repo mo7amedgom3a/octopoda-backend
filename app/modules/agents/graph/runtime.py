@@ -4,7 +4,8 @@ One ``StateGraph`` serves every agent (see ``nodes``). Models come from a provid
 per-agent tiers; usage is metered against the run's token budget and returned as
 ``llm_calls``. With a checkpointer (durable runs) the graph is checkpointed after every node under
 ``thread_id = run id``: a retried activity continues where the crashed one stopped, and the
-``clarify`` / ``approve`` nodes may interrupt the run to ask the person.
+``clarify`` / ``requirements`` / ``placement`` / ``confirm`` / ``approve`` nodes may interrupt the
+run to ask the person.
 """
 
 from __future__ import annotations
@@ -118,6 +119,7 @@ def initial_state(request: AgentRequest) -> RunState:
         "report": {},
         "sources": [],
         "reply": "",
+        "round": 0,
     }
 
 
@@ -135,10 +137,17 @@ def build_graph(deps: RunDeps, *, checkpointer: BaseCheckpointSaver[Any] | None 
     for name, fn in (
         ("route", nodes.route_node),
         ("clarify", nodes.clarify_node),
+        ("analyze", nodes.analyze_node),
+        ("requirements", nodes.requirements_node),
+        ("placement", nodes.placement_node),
+        ("confirm", nodes.confirm_node),
         ("chat", nodes.chat_node),
         ("review_only", nodes.review_only_node),
+        ("assess", nodes.assess_node),
+        ("tf_plan", nodes.tf_plan_node),
         ("delegate", nodes.delegate_node),
         ("gate", nodes.gate_node),
+        ("sandbox", nodes.sandbox_node),
         ("approve", nodes.approve_node),
         ("finalize", nodes.finalize_node),
         ("summarize", nodes.summarize_node),
@@ -150,20 +159,35 @@ def build_graph(deps: RunDeps, *, checkpointer: BaseCheckpointSaver[Any] | None 
         _next,
         {
             "clarify": "clarify",
+            "analyze": "analyze",
             "chat": "chat",
             "review_only": "review_only",
+            "assess": "assess",
+            "tf_plan": "tf_plan",
+            "placement": "placement",
             "delegate": "delegate",
             "end": END,
         },
     )
     builder.add_edge("clarify", "route")
+    builder.add_edge("analyze", "requirements")
+    builder.add_conditional_edges("requirements", _next, {"placement": "placement", "delegate": "delegate"})
+    builder.add_conditional_edges("placement", _next, {"placement": "placement", "delegate": "delegate"})
     builder.add_conditional_edges(
         "delegate", lambda state: "delegate" if state.get("pending") else "gate", ["delegate", "gate"]
     )
-    builder.add_conditional_edges("gate", _next, {"approve": "approve", "finalize": "finalize"})
+    builder.add_edge("gate", "sandbox")
+    builder.add_conditional_edges(
+        "sandbox",
+        _next,
+        {"delegate": "delegate", "confirm": "confirm", "approve": "approve", "finalize": "finalize"},
+    )
+    builder.add_conditional_edges(
+        "confirm", _next, {"delegate": "delegate", "approve": "approve", "finalize": "finalize"}
+    )
     builder.add_edge("approve", "finalize")
-    builder.add_edge("finalize", "summarize")
-    for terminal in ("summarize", "chat", "review_only"):
+    builder.add_conditional_edges("finalize", _next, {"summarize": "summarize", "delegate": "delegate"})
+    for terminal in ("summarize", "chat", "review_only", "assess", "tf_plan"):
         builder.add_edge(terminal, END)
     return builder.compile(checkpointer=checkpointer)
 

@@ -140,6 +140,7 @@ def _version(version: Version) -> schemas.VersionOut:
         status=version.status,
         message=version.message,
         graph_hash=version.graph_hash,
+        source_commit=version.source_commit,
         created_by=schemas.ActorOut(
             type=version.created_by.type.value,
             id=version.created_by.id,

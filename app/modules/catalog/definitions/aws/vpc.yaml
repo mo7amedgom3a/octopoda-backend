@@ -15,6 +15,11 @@ placement:
   container: true
   allowedParents: []
 
+
+network:
+  scope: region
+  summary: The private network in one region; subnets split it per AZ and tier.
+
 ui:
   shape: container
   defaultSize: {width: 360, height: 240}

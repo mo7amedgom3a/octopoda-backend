@@ -41,6 +41,8 @@ class SkillContext:
     report: JsonDict = field(default_factory=dict)
     _graph: JsonDict | None = None
     _repository: JsonDict | None = None
+    #: The run's sandbox scan of the head (``skills.scan``), shared by the specialists.
+    _scan: tuple[list[JsonDict], JsonDict] | None = None
 
     async def call(self, name: str, **arguments: Any) -> JsonDict:
         return await self.tools.call(name, **arguments)
@@ -63,10 +65,15 @@ class SkillContext:
             )
         return self._graph
 
-    async def inspect_repository(self, url: str) -> JsonDict:
-        """Inspect the requested public repo once and keep only a compact summary in the report."""
+    def forget_graph(self) -> None:
+        """Drop the cached head (and its scan): the next read sees the architecture as it is now."""
+        self._graph = None
+        self._scan = None
+
+    async def inspect_repository(self, url: str | None = None) -> JsonDict:
+        """Inspect the repo once (the bound one when ``url`` is empty) and keep a compact summary."""
         if self._repository is None:
-            self._repository = await self.call("inspect_github_repository", url=url)
+            self._repository = await self.call("inspect_github_repository", url=url or "")
             if "error" in self._repository:
                 self.report["repositoryError"] = self._repository["error"]
             else:
@@ -82,6 +89,19 @@ class SkillContext:
                     "filesAnalyzed": [item.get("path") for item in self._repository.get("files", [])],
                     "warnings": self._repository.get("warnings", []),
                 }
+                inventory = self._repository.get("inventory") or {}
+                if inventory:
+                    summary["inventory"] = {
+                        "summary": inventory.get("summary"),
+                        "hasTerraform": inventory.get("hasTerraform"),
+                        "stacks": [
+                            {"type": item.get("type"), "root": item.get("root")}
+                            for item in inventory.get("stacks") or []
+                        ][:12],
+                    }
+                if self._repository.get("source") == "bound":
+                    summary["source"] = "bound"
+                    summary["commitSha"] = self._repository.get("commitSha")
                 self.report["repository"] = summary
                 source = {"title": str(summary["fullName"]), "url": str(summary["url"])}
                 if source not in self.sources:

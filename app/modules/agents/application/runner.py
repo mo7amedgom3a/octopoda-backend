@@ -120,6 +120,19 @@ def ticket_to_payload(ticket: RunTicket) -> JsonDict:
     }
 
 
+def _requirements_brief(report: JsonDict) -> JsonDict | None:
+    """What the proposal was sized for (the person's choices), for the live proposal card."""
+    known = report.get("requirements")
+    if not isinstance(known, dict) or not known.get("labels"):
+        return None
+    return {
+        "labels": list(known.get("labels") or [])[:8],
+        "tier": (known.get("sizing") or {}).get("tier"),
+        "assumed": bool(known.get("assumed")),
+        "budgetFit": report.get("budgetFit"),
+    }
+
+
 def ticket_from_payload(payload: JsonDict, *, resume: JsonDict | None = None) -> RunTicket:
     actor = payload["actor"]
     request = payload["request"]
@@ -326,7 +339,7 @@ class AgentRunner:
         stores: Callable[[AsyncSession], RunStores],
         timeout_seconds: float = 120.0,
         step_delay_ms: int = 0,
-        sandbox_quota: int = 2,
+        sandbox_quota: int = 6,
     ) -> None:
         self._sandbox_quota = sandbox_quota
         self._runtime = runtime
@@ -423,7 +436,21 @@ class AgentRunner:
             agent_session.tokens_used += used_in + used_out
             if stores.llm_calls is not None and outcome.llm_calls:
                 await stores.llm_calls.insert_many([_llm_call(run, call) for call in outcome.llm_calls])
+        if outcome is not None and outcome.interrupt is not None and status == AgentRunStatus.INTERRUPTED:
+            # What the person is asked, so the resume API can check their choices against it.
+            run.report = {**(run.report or {}), "interrupt": redact(outcome.interrupt)}
         await stores.runs.update(run)
+        chosen = (outcome.report.get("requirements") if outcome is not None else None) or None
+        if isinstance(chosen, dict) and chosen.get("answers") and not chosen.get("assumed"):
+            # Answered once per session: later runs design to the same requirements.
+            agent_session.state = {
+                **agent_session.state,
+                "requirements": {
+                    key: chosen[key]
+                    for key in ("answers", "labels", "questions", "note", "shift")
+                    if key in chosen
+                },
+            }
         agent_session.status = (
             SessionStatus.WAITING if status == AgentRunStatus.INTERRUPTED else SessionStatus.ACTIVE
         )
@@ -469,6 +496,8 @@ class AgentRunner:
                     "proposalId": encode(IdPrefix.PROPOSAL, run.proposal_id),
                     "costDelta": (run.report or {}).get("cost"),
                     "title": (run.report or {}).get("title"),
+                    "terraform": (run.report or {}).get("terraform"),
+                    "requirements": _requirements_brief(run.report or {}),
                 },
             )
         if status == AgentRunStatus.FAILED:

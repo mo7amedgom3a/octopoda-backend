@@ -141,7 +141,19 @@ def test_intents_route_to_the_right_specialists() -> None:
 
 
 def test_agent_catalog_matches_the_backlog() -> None:
-    assert [spec.code for spec in AGENT_SPECS] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"]
+    assert [spec.code for spec in AGENT_SPECS] == [
+        "A1",
+        "A2",
+        "A3",
+        "A4",
+        "A5",
+        "A6",
+        "A6+",  # assess: A4 + A5 + A8 + A6 over one proposal (git onboarding)
+        "A7",
+        "A8",
+        "A9",
+        "A10",
+    ]
     for spec in AGENT_SPECS:
         assert set(spec.tools) <= TOOL_NAMES, spec.kind
 
@@ -173,8 +185,11 @@ def test_plan_places_resources_under_valid_parents_with_unique_handles() -> None
     assert by_alias["rds"].parent == by_alias["db-subnet-group"].handle
     assert by_alias["s3"].handle == "invoices-bucket"
     assert {edge.intent for edge in edges} == {"reads_writes"}
-    fresh, _ = plan(parse("add a function"), [])
-    assert [decl.alias for decl in fresh] == ["vpc", "subnet", "lambda"]  # builds a network first
+    fresh, links = plan(parse("add a function"), [])
+    assert [decl.alias for decl in fresh] == ["vpc", "subnet", "lambda", "sg"]  # builds a network first
+    sg = fresh[-1]
+    assert sg.parent == fresh[0].handle  # the security group lives in the function's VPC
+    assert (fresh[2].handle, sg.handle, "secured_by") in {(e.source, e.target, e.intent) for e in links}
 
 
 def test_patch_inserts_children_with_indentation_and_tops_before_edges() -> None:

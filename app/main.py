@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.deps import run_auto_scan
+from app.api.deps import run_auto_scan, run_git_export
 from app.api.health import router as health_router
 from app.api.router import build_api_router
 from app.core.cache.redis import close_redis, get_redis, init_redis
@@ -39,13 +39,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.evidence_auto_scan_enabled
         else None
     )
+    git_export = (
+        asyncio.create_task(run_git_export(settings), name="git-export")
+        if settings.git_export_enabled
+        else None
+    )
     try:
         await connect_temporal(settings)
     except Exception as exc:  # noqa: BLE001 - API stays up; /ready reports Temporal as down
         log.warning("temporal.connect_failed", error=str(exc))
     log.info("app.started", environment=settings.environment)
     yield
-    for task in (relay, auto_scan):
+    for task in (relay, auto_scan, git_export):
         if task is not None:
             task.cancel()
             with suppress(asyncio.CancelledError):
@@ -74,6 +79,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        # The browser client reads ETags for conditional GETs; MCP headers stay server-to-server.
+        expose_headers=["ETag"],
     )
     # Added last → outermost, so even CORS/500 responses carry the request id.
     app.add_middleware(RequestIdMiddleware)

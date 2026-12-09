@@ -37,6 +37,9 @@ class FakeOrchestrator:
     async def signal(self, workflow_id: str, signal: Any) -> None:
         return None
 
+    async def engine_connected(self) -> bool:
+        return True
+
     async def write_files(self, workflow_id: str, files: dict[str, str]) -> dict[str, Any]:
         FakeOrchestrator.written.append(files)
         return {"files_written": len(files), "bytes_written": sum(len(c) for c in files.values())}

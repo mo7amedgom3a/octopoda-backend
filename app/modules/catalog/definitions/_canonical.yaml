@@ -170,6 +170,21 @@ canonicalKinds:
     name: Container service
     description: Long-running container service behind a load balancer.
     iconKey: aws/service/containers/amazon-elastic-container-service
+  - id: remote_access_endpoint
+    category: networking
+    name: Remote access endpoint
+    description: Private path for people to reach instances without public IPs.
+    iconKey: aws/service/compute/amazon-ec2
+  - id: private_endpoint
+    category: networking
+    name: Private service endpoint
+    description: Reach a regional service from private subnets without the internet.
+    iconKey: aws/service/networking-content-delivery/amazon-virtual-private-cloud
+  - id: instance_profile
+    category: security
+    name: Instance profile
+    description: Hands an IAM role to an EC2 instance.
+    iconKey: aws/service/security-identity/aws-identity-and-access-management
   - id: virtual_machine
     category: compute
     name: Virtual machine

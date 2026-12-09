@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps import AdminContext, IdentityServiceDep, OrgContext, PrincipalDep
+from app.api.deps import IdentityServiceDep, OrgContext, PrincipalDep
 from app.core.errors import NotFoundError, OctopodaError
 from app.core.ids import IdPrefix, decode, encode
 from app.modules.identity.api.schemas import (
@@ -102,9 +102,9 @@ async def get_org(ctx: OrgContext, service: IdentityServiceDep) -> OrgOut:
     "/orgs/{org}/tokens",
     response_model=TokenPageOut,
     response_model_by_alias=True,
-    summary="List API tokens (never returns secrets or hashes)",
+    summary="List API tokens (admins see the org; everyone else sees their own)",
 )
-async def list_tokens(ctx: AdminContext, service: IdentityServiceDep) -> TokenPageOut:
+async def list_tokens(ctx: OrgContext, service: IdentityServiceDep) -> TokenPageOut:
     tokens = await service.list_tokens(ctx)
     return TokenPageOut(data=[_token_out(token) for token in tokens])
 
@@ -114,11 +114,9 @@ async def list_tokens(ctx: AdminContext, service: IdentityServiceDep) -> TokenPa
     response_model=TokenCreatedOut,
     response_model_by_alias=True,
     status_code=status.HTTP_201_CREATED,
-    summary="Create an API token; the secret is returned exactly once",
+    summary="Create an API token (engineers: their own MCP token); the secret is returned once",
 )
-async def create_token(
-    body: CreateTokenIn, ctx: AdminContext, service: IdentityServiceDep
-) -> TokenCreatedOut:
+async def create_token(body: CreateTokenIn, ctx: OrgContext, service: IdentityServiceDep) -> TokenCreatedOut:
     project_ids = [_public_id(value, IdPrefix.PROJECT) for value in body.project_ids or []]
     issued: IssuedToken = await service.create_token(
         ctx,
@@ -127,6 +125,7 @@ async def create_token(
         scopes=tuple(body.scopes) if body.scopes else None,
         project_ids=project_ids or None,
         expires_at=body.expires_at,
+        disabled_tools=body.disabled_tools,
     )
     created = _token_out(issued.token)
     return TokenCreatedOut(**created.model_dump(), secret=issued.secret)
@@ -136,9 +135,9 @@ async def create_token(
     "/orgs/{org}/tokens/{token_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
-    summary="Revoke an API token (idempotent)",
+    summary="Revoke an API token (admin or the token's creator; idempotent)",
 )
-async def revoke_token(token_id: str, ctx: AdminContext, service: IdentityServiceDep) -> Response:
+async def revoke_token(token_id: str, ctx: OrgContext, service: IdentityServiceDep) -> Response:
     await service.revoke_token(ctx, _public_id(token_id, IdPrefix.TOKEN))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -172,7 +171,9 @@ def _token_out(token: ApiToken) -> TokenOut:
         token_prefix=token.token_prefix,
         scopes=list(token.scopes),
         project_ids=[encode(IdPrefix.PROJECT, project_id) for project_id in token.project_ids or []] or None,
+        disabled_tools=sorted(token.tool_permissions.disabled_tools),
         created_at=token.created_at,
+        created_by=encode(IdPrefix.USER, token.created_by) if token.created_by is not None else None,
         expires_at=token.expires_at,
         revoked_at=token.revoked_at,
         last_used_at=token.last_used_at,

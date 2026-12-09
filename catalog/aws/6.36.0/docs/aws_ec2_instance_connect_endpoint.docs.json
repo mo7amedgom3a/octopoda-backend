@@ -1,0 +1,17 @@
+{
+  "typeKey": "aws_ec2_instance_connect_endpoint",
+  "sourceVersion": "6.36.0",
+  "defaults": {
+    "preserve_client_ip": true
+  },
+  "enums": {
+    "ip_address_type": [
+      "ipv4",
+      "ipv6",
+      "dualstack"
+    ]
+  },
+  "ignoredDefaults": [],
+  "ignoredEnums": [],
+  "unknownDocNames": []
+}

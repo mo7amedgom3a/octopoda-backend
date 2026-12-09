@@ -9,6 +9,7 @@ the plugin cache exist.
 
 import asyncio
 import json
+import shutil
 import tempfile
 import time
 import uuid
@@ -23,10 +24,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.deps import (
     build_audit_port,
+    build_import_accept_port,
     build_plan_importer,
     build_proposal_impact_service,
     build_scan_pipeline,
     build_sync_port,
+    build_version_linker,
     build_warehouse_port,
     get_repo_sync_runner,
 )
@@ -39,7 +42,10 @@ from app.modules.evidence.application.source_scan import OVERRIDE_FILE, SourceSc
 from app.modules.evidence.ports.outbound import CommandResult, SandboxResult, ScanPlan
 from app.modules.git_integration.adapters.evidence_adapter import EvidenceCostReader, EvidenceRepoScanner
 from app.modules.git_integration.adapters.terraform_adapter import TerraformPlanImporter
-from app.modules.git_integration.adapters.warehouse_adapter import WarehouseRepoGraphReader
+from app.modules.git_integration.adapters.warehouse_adapter import (
+    WarehouseImportApplier,
+    WarehouseRepoGraphReader,
+)
 from app.modules.git_integration.application.runner import RepoSyncRunner
 from app.modules.git_integration.infrastructure.mock_source import MockRepoSource
 from app.modules.git_integration.infrastructure.repositories import SqlGitStore
@@ -70,6 +76,7 @@ class FakeRepoSandbox:
 
     def __init__(self, *, plan_ok: bool = True) -> None:
         self.plan_ok = plan_ok
+        self.plan = PLAN  # the `terraform show -json` a test can change ("an edit in git")
         self.seen: list[ScanPlan] = []
 
     async def run(self, plan: ScanPlan) -> SandboxResult:
@@ -88,7 +95,7 @@ class FakeRepoSandbox:
         if self.plan_ok:
             commands += [
                 CommandResult("plan_plan", 0, "Plan: 25 to add", "", False, 1),
-                CommandResult("plan_show", 0, PLAN, "", False, 1),
+                CommandResult("plan_show", 0, self.plan, "", False, 1),
             ]
         else:
             commands.append(CommandResult("plan_plan", 1, "", "Error: Unsupported block type", False, 1))
@@ -99,6 +106,8 @@ SETTINGS = get_settings().model_copy(
     update={
         "evidence_temporal_enabled": False,
         "terraform_temporal_enabled": False,
+        "agents_runtime": "mock",  # onboarding's agent runs never call a model here
+        "agents_durable": False,
         "realtime_enabled": False,
         "artifacts_dir": tempfile.mkdtemp(prefix="git-artifacts-"),
         "r2_endpoint_url": None,
@@ -108,11 +117,14 @@ SETTINGS = get_settings().model_copy(
     }
 )
 SANDBOX = FakeRepoSandbox()
+#: A writable copy of the fixture: a test edits a file to make a new commit.
+REPOS = Path(tempfile.mkdtemp(prefix="git-repos-"))
+shutil.copytree(Path(__file__).resolve().parents[2] / "examples" / "orders-infra", REPOS / "orders-infra")
 
 
 def runner_with(sandbox: FakeRepoSandbox) -> RepoSyncRunner:
     return RepoSyncRunner(
-        source=MockRepoSource(),
+        sources={"mock": MockRepoSource(REPOS)},
         scanner=EvidenceRepoScanner(
             SourceScanner(
                 pipeline=lambda session: build_scan_pipeline(session, SETTINGS),
@@ -127,6 +139,8 @@ def runner_with(sandbox: FakeRepoSandbox) -> RepoSyncRunner:
         costs=lambda session: EvidenceCostReader(build_proposal_impact_service(session, SETTINGS)),
         sync=build_sync_port,
         audit=build_audit_port,
+        applier=lambda session: WarehouseImportApplier(build_import_accept_port(session, SETTINGS)),
+        versions=lambda session: build_version_linker(session, SETTINGS),
     )
 
 
@@ -173,6 +187,13 @@ def _purge_test_data() -> Iterator[None]:
         orgs = "SELECT id FROM identity.organizations WHERE slug LIKE :org_pattern"
         users = "SELECT id FROM identity.users WHERE email LIKE :user_pattern"
         tables = (
+            "git.onboardings",
+            "agents.tool_calls",
+            "agents.llm_calls",
+            "agents.runs",
+            "agents.messages",
+            "agents.sessions",
+            "git.sync_links",
             "git.ci_syncs",
             "git.repositories",
             "evidence.version_watch",
@@ -364,6 +385,204 @@ def test_sync_scans_plans_and_imports_a_proposal(client: TestClient) -> None:
 
     history = client.get(f"/v1/architectures/{tenant['arc']}/git/syncs", headers=tenant["headers"]).json()
     assert [item["id"] for item in history["data"]] == [sync_id]
+
+
+def _onboarded(client: TestClient, tenant: dict[str, Any]) -> dict[str, Any]:
+    deadline = time.monotonic() + 240  # the assessment scans head and proposal in the sandbox
+    body: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        body = client.get(
+            f"/v1/architectures/{tenant['arc']}/git/onboarding", headers=tenant["headers"]
+        ).json()
+        if body.get("status") in {"succeeded", "failed", "waiting"}:
+            return body
+        time.sleep(0.1)
+    raise AssertionError(f"onboarding did not finish: {body}")
+
+
+def test_onboarding_a_terraform_repository_imports_then_assesses(client: TestClient) -> None:
+    tenant = _tenant(client)
+    url = f"/v1/architectures/{tenant['arc']}/git/onboarding"
+    assert client.get(url, headers=tenant["headers"]).status_code == 404  # unbound: none yet
+    assert _connect(client, tenant).status_code == 201
+    key = uuid.uuid4().hex
+    started = client.post(url, headers={**tenant["headers"], "Idempotency-Key": key})
+    assert started.status_code == 202, started.text
+    assert started.json()["id"].startswith("onb_")
+    # a replay (or a second click while it runs) returns the same onboarding
+    again = client.post(url, headers={**tenant["headers"], "Idempotency-Key": uuid.uuid4().hex})
+    assert again.json()["id"] == started.json()["id"]
+
+    body = _onboarded(client, tenant)
+    assert body["status"] == "succeeded", body["report"].get("error")
+    assert body["path"] == "import"
+    assert body["inventory"]["hasTerraform"] is True
+    assert body["syncId"].startswith("job_") and body["proposalId"].startswith("prp_")
+    report = body["report"]
+    assert report["sync"]["coverage"] == {"supported": 23, "generic": 1, "total": 24}
+    assert report["sync"]["autoApply"]["status"] == "held"  # the first import waits for a person
+    assert report["proposal"] == {"id": body["proposalId"]}
+    steps = [step["step"] for step in report["steps"]]
+    assert steps[:3] == ["snapshot", "detect", "import"] and steps[-1] == "report"
+    # the assessment ran as the person (or says why it could not: no model, no sandbox here)
+    assert "review" in report["assessment"] or "skipped" in report["assessment"]
+    assert "architecture" not in report
+    assert "git.onboarding_started" in _audit_actions(client, tenant)
+
+    # nothing was applied: the import proposal is still open for a person to accept
+    proposal = client.get(f"/v1/proposals/{body['proposalId']}", headers=tenant["headers"]).json()
+    assert proposal["status"] == "open"
+
+
+def test_two_way_sync_state_settings_and_push_now(client: TestClient) -> None:
+    tenant = _tenant(client)
+    created = _connect(client, tenant).json()
+    assert created["managedPath"] == "octopoda" and created["autoPush"] and created["autoApply"]
+    assert created["syncBranch"].startswith("octopoda/sync/")
+    state_url = f"/v1/architectures/{tenant['arc']}/git/state"
+
+    before = client.get(state_url, headers=tenant["headers"]).json()
+    assert before["state"] == "unlinked" and before["lastImportedSha"] is None
+
+    # A sync of the default branch moves the import cursor (the repository was read up to it).
+    body = _wait(client, tenant, _sync(client, tenant).json()["id"])
+    assert body["status"] == "succeeded", body["report"].get("error")
+    assert body["report"]["import"]["root"] == "." and body["report"]["roots"] == [
+        {"name": "hand", "root": "."}
+    ]
+    after = client.get(state_url, headers=tenant["headers"]).json()
+    assert after["lastImportedSha"] == body["commitSha"]
+    # The first import of a binding waits for a person: git holds a change the platform does not.
+    assert after["state"] == "git_ahead"
+    assert after["autoApply"]["status"] == "held" and after["autoApply"]["reason"] == "first-import"
+
+    url = f"/v1/architectures/{tenant['arc']}/git/repository"
+    changed = client.patch(
+        url, headers=tenant["headers"], json={"autoApply": False, "managedPath": "platform/"}
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["autoApply"] is False and changed.json()["managedPath"] == "platform"
+    for bad in (".", "../x", "/"):
+        response = client.patch(url, headers=tenant["headers"], json={"managedPath": bad})
+        assert response.status_code == 422, (bad, response.text)
+    assert client.patch(url, headers=tenant["headers"], json={"unknown": 1}).status_code == 422
+
+    pushed = client.post(f"/v1/architectures/{tenant['arc']}/git/exports", headers=tenant["headers"])
+    assert pushed.status_code == 202, pushed.text
+    assert pushed.json()["status"] == "queued"
+
+    actions = {
+        e["action"]
+        for e in client.get(f"/v1/orgs/{tenant['org']['slug']}/audit", headers=tenant["headers"]).json()[
+            "data"
+        ]
+    }
+    assert "git.sync_settings_changed" in actions
+
+
+def _edit_in_git(memory_size: int) -> None:
+    """A new commit (a file changed) whose plan sets the lambda's memory to ``memory_size``."""
+    app = REPOS / "orders-infra" / "app.tf"
+    app.write_text(app.read_text() + f"\n# memory {memory_size}\n")
+    plan = json.loads(PLAN)
+    for change in plan["resource_changes"]:
+        if change["address"] == "aws_lambda_function.orders":
+            change["change"]["after"]["memory_size"] = memory_size
+    SANDBOX.plan = json.dumps(plan)
+
+
+def _lambda(client: TestClient, tenant: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    graph = client.get(f"/v1/architectures/{tenant['arc']}/graph", headers=tenant["headers"]).json()
+    found = [c for c in graph["components"] if c["kind"] == "aws_lambda_function"]
+    assert len(found) == 1, [c["kind"] for c in graph["components"]]
+    return found[0], graph["revision"]
+
+
+def _audit_actions(client: TestClient, tenant: dict[str, Any]) -> set[str]:
+    url = f"/v1/orgs/{tenant['org']['slug']}/audit"
+    return {e["action"] for e in client.get(url, headers=tenant["headers"]).json()["data"]}
+
+
+def _platform_sets_memory(client: TestClient, tenant: dict[str, Any], component_id: str, value: int) -> None:
+    submitted = client.post(
+        f"/v1/architectures/{tenant['arc']}/change-sets",
+        headers={**tenant["headers"], "Idempotency-Key": uuid.uuid4().hex},
+        json={
+            "baseRevision": _lambda(client, tenant)[1],
+            "source": {"component": "canvas"},
+            "ops": [
+                {
+                    "op": "component.update",
+                    "targetId": component_id,
+                    "path": "/overrides/memory_size",
+                    "value": value,
+                }
+            ],
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+
+
+def test_a_clean_merge_is_applied_and_an_overlap_is_a_conflict(client: TestClient) -> None:
+    tenant = _tenant(client)
+    assert _connect(client, tenant).status_code == 201
+    state_url = f"/v1/architectures/{tenant['arc']}/git/state"
+    original = (REPOS / "orders-infra" / "app.tf").read_text()
+    try:
+        # 1. The first import of a binding waits for a person.
+        first = _wait(client, tenant, _sync(client, tenant).json()["id"])
+        assert first["status"] == "succeeded", first["report"].get("error")
+        assert first["report"]["autoApply"]["status"] == "held"
+        assert first["report"]["autoApply"]["reason"] == "first-import"
+        assert client.get(state_url, headers=tenant["headers"]).json()["state"] == "git_ahead"
+        proposal = first["report"]["import"]["proposalId"]
+        accepted = client.post(f"/v1/proposals/{proposal}/accept", headers=tenant["headers"])
+        assert accepted.status_code == 200, accepted.text
+
+        # 2. Nothing changed in git: the reconcile is empty, nothing to apply.
+        again = _wait(client, tenant, _sync(client, tenant).json()["id"])
+        assert again["status"] == "succeeded", again["report"].get("error")
+        assert again["report"]["inSync"] is True, again["report"]["import"]
+        assert "autoApply" not in again["report"]
+
+        # 3. A clean edit in git is applied as the system, and the version remembers the commit.
+        component, _revision = _lambda(client, tenant)
+        assert component["overrides"].get("memory_size") == 1024
+        _edit_in_git(2048)
+        clean = _wait(client, tenant, _sync(client, tenant).json()["id"])
+        assert clean["status"] == "succeeded", clean["report"].get("error")
+        applied = clean["report"]["autoApply"]
+        assert applied["status"] == "applied", applied
+        assert clean["report"]["import"]["reconcile"]["updated"] == 1
+        component, _revision = _lambda(client, tenant)
+        assert component["overrides"]["memory_size"] == 2048
+        versions = client.get(f"/v1/architectures/{tenant['arc']}/versions", headers=tenant["headers"]).json()
+        newest = versions["data"][0]
+        assert newest["id"] == applied["versions"][0]
+        assert newest["sourceCommit"] == clean["commitSha"]
+        state = client.get(state_url, headers=tenant["headers"]).json()
+        assert state["state"] == "in_sync", state
+        proposal_body = client.get(
+            f"/v1/proposals/{applied['proposals'][0]}", headers=tenant["headers"]
+        ).json()
+        assert proposal_body["status"] == "accepted"
+
+        # 4. The platform changes the memory; git changes it too: a conflict, never merged.
+        _platform_sets_memory(client, tenant, component["id"], 512)
+        _edit_in_git(4096)
+        clash = _wait(client, tenant, _sync(client, tenant).json()["id"])
+        assert clash["status"] == "succeeded", clash["report"].get("error")
+        assert clash["report"]["autoApply"]["status"] == "conflict", clash["report"]["autoApply"]
+        assert any("memory_size" in path for path in clash["report"]["autoApply"]["paths"])
+        assert _lambda(client, tenant)[0]["overrides"]["memory_size"] == 512  # the platform's stays
+        pending = clash["report"]["import"]["proposalId"]
+        assert client.get(f"/v1/proposals/{pending}", headers=tenant["headers"]).json()["status"] == "open"
+        assert client.get(state_url, headers=tenant["headers"]).json()["state"] == "diverged"
+
+        assert "git.auto_applied" in _audit_actions(client, tenant)
+    finally:
+        SANDBOX.plan = PLAN
+        (REPOS / "orders-infra" / "app.tf").write_text(original)
 
 
 def test_a_failed_plan_keeps_the_findings_and_fails_the_sync(client: TestClient) -> None:

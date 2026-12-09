@@ -55,7 +55,6 @@ def verdict(report: dict[str, Any]) -> str:
 
 
 def render_comment(report: dict[str, Any], *, architecture: str, links: dict[str, str] | None = None) -> str:
-    links = links or {}
     icon = {"pass": "✅", "warn": "⚠️", "fail": "❌"}.get(str(report.get("verdict")), "•")
     repo = report.get("repository") or {}
     lines = [
@@ -65,69 +64,227 @@ def render_comment(report: dict[str, Any], *, architecture: str, links: dict[str
         f"`{repo.get('fullName', '?')}` @ `{repo.get('branch', '?')}` · "
         f"commit `{str(repo.get('commitSha', ''))[:12]}`",
         "",
+        *_status_lines(report),
+        *_plan_lines(report),
+        *_import_lines(report),
+        *_diff_lines(report),
+        *_cost_lines(report),
+        *_findings_lines(report),
     ]
-    if report.get("status") == "failed":
-        error = report.get("error") or {}
-        lines += [
-            f"**Sync failed** at `{error.get('step', '?')}`: {error.get('message', 'unknown error')}",
-            "",
-        ]
+    agent = report.get("agent") or {}
+    if agent:
+        lines += ["", *_agent_lines(agent)]
+    fix = report.get("fixPr") or {}
+    if fix:
+        lines += ["", *_fix_lines(fix)]
+    applied = report.get("autoApply") or {}
+    if applied.get("status") and applied.get("status") != "off":
+        lines += ["", *_auto_apply_lines(applied)]
+    if links:
+        lines += ["", " · ".join(f"[{label}]({url})" for label, url in links.items())]
+    return "\n".join(lines).rstrip() + "\n"
 
+
+def _auto_apply_lines(applied: dict[str, Any]) -> list[str]:
+    status = applied.get("status")
+    if status == "applied":
+        versions = ", ".join(f"`{item}`" for item in applied.get("versions") or []) or "no new version"
+        return [
+            f"**Applied** automatically ({versions}): the change was clean and touched nothing "
+            "changed on the platform since the last sync."
+        ]
+    reason = str(applied.get("reason") or "")
+    if status == "conflict":
+        paths = ", ".join(f"`{path}`" for path in (applied.get("paths") or [])[:8])
+        return [
+            "**Conflict**: this change overlaps platform edits not yet in git"
+            f"{f' ({paths})' if paths else ''}. "
+            "Resolve it on the platform (accept or reject the proposal) or in git."
+        ]
+    return [f"**Waiting for review**: not applied automatically ({reason}). A person accepts the proposal."]
+
+
+def _status_lines(report: dict[str, Any]) -> list[str]:
+    if report.get("status") != "failed":
+        return []
+    error = report.get("error") or {}
+    return [
+        f"**Sync failed** at `{error.get('step', '?')}`: {error.get('message', 'unknown error')}",
+        "",
+    ]
+
+
+def _plan_lines(report: dict[str, Any]) -> list[str]:
     plan = report.get("plan") or {}
     if plan.get("summary"):
         counts = plan["summary"]
-        lines.append(
-            f"**Plan** +{counts.get('add', 0)} ~{counts.get('change', 0)} -{counts.get('destroy', 0)}"
-        )
-    elif plan.get("error"):
-        lines.append(f"**Plan** unavailable — {plan['error'].get('message', 'plan failed')[:300]}")
+        return [f"**Plan** +{counts.get('add', 0)} ~{counts.get('change', 0)} -{counts.get('destroy', 0)}"]
+    if plan.get("error"):
+        return [f"**Plan** unavailable — {plan['error'].get('message', 'plan failed')[:300]}"]
+    return []
 
+
+def _import_lines(report: dict[str, Any]) -> list[str]:
     imported = report.get("import") or {}
-    if imported:
-        coverage = imported.get("coverage") or {}
-        lines.append(
-            f"**Import** {coverage.get('supported', 0)}/{coverage.get('total', 0)} mapped"
-            + (
-                f", {len(imported['unmapped'])} generic ({', '.join(imported['unmapped'])})"
-                if imported.get("unmapped")
-                else ""
-            )
-            + (f" · proposal `{imported['proposalId']}`" if imported.get("proposalId") else "")
-        )
+    if not imported:
+        return []
+    coverage = imported.get("coverage") or {}
+    generic = (
+        f", {len(imported['unmapped'])} generic ({', '.join(imported['unmapped'])})"
+        if imported.get("unmapped")
+        else ""
+    )
+    proposal = f" · proposal `{imported['proposalId']}`" if imported.get("proposalId") else ""
+    return [f"**Import** {coverage.get('supported', 0)}/{coverage.get('total', 0)} mapped{generic}{proposal}"]
 
+
+def _diff_lines(report: dict[str, Any]) -> list[str]:
     diff = report.get("diff")
-    if diff:
-        lines += ["", "| Components | Count | |", "| --- | ---: | --- |"]
-        for label, key in (("Added", "added"), ("Changed", "changed"), ("Removed", "removed")):
-            handles = diff.get(key) or []
-            shown = ", ".join(f"`{handle}`" for handle in handles[:MAX_HANDLES])
-            if len(handles) > MAX_HANDLES:
-                shown += " …"
-            lines.append(f"| {label} | {len(handles)} | {shown} |")
+    if not diff:
+        return []
+    lines = ["", "| Components | Count | |", "| --- | ---: | --- |"]
+    for label, key in (("Added", "added"), ("Changed", "changed"), ("Removed", "removed")):
+        handles = diff.get(key) or []
+        shown = ", ".join(f"`{handle}`" for handle in handles[:MAX_HANDLES])
+        if len(handles) > MAX_HANDLES:
+            shown += " …"
+        lines.append(f"| {label} | {len(handles)} | {shown} |")
+    return lines
 
+
+def _cost_lines(report: dict[str, Any]) -> list[str]:
     cost = report.get("cost")
-    if cost:
-        delta = int(cost.get("deltaCents", 0))
-        sign = "+" if delta > 0 else ""
-        lines += [
-            "",
-            f"**Cost** {_money(cost.get('currentCents', 0))} → {_money(cost.get('proposedCents', 0))} "
-            f"/ month ({sign}{_money(delta)})",
-        ]
+    if not cost:
+        return []
+    delta = int(cost.get("deltaCents", 0))
+    sign = "+" if delta > 0 else ""
+    return [
+        "",
+        f"**Cost** {_money(cost.get('currentCents', 0))} → {_money(cost.get('proposedCents', 0))} "
+        f"/ month ({sign}{_money(delta)})",
+    ]
 
+
+def _findings_lines(report: dict[str, Any]) -> list[str]:
     findings = report.get("findings") or {}
+    if not findings:
+        return []
     summary = findings.get("summary") or {}
-    if findings:
-        counts = " · ".join(f"{summary.get(level, 0)} {level}" for level in SEVERITIES if summary.get(level))
-        lines += ["", f"**Findings** {summary.get('total', 0)} ({counts or 'none'})"]
-        top = findings.get("top") or []
-        if top:
-            lines += ["", "| Severity | Rule | Where |", "| --- | --- | --- |"]
-            for item in top[:5]:
-                where = f"{item.get('file') or ''}:{item.get('line') or ''}".strip(":")
-                title = str(item.get("title", ""))[:80]
-                lines.append(f"| {item.get('severity')} | `{item.get('ruleId')}` {title} | {where} |")
+    counts = " · ".join(f"{summary.get(level, 0)} {level}" for level in SEVERITIES if summary.get(level))
+    lines = ["", f"**Findings** {summary.get('total', 0)} ({counts or 'none'})"]
+    top = findings.get("top") or []
+    if not top:
+        return lines
+    lines += ["", "| Severity | Rule | Where |", "| --- | --- | --- |"]
+    for item in top[:5]:
+        where = f"{item.get('file') or ''}:{item.get('line') or ''}".strip(":")
+        lines.append(
+            f"| {item.get('severity')} | `{item.get('ruleId')}` {str(item.get('title', ''))[:80]} | {where} |"
+        )
+    return lines
 
+
+def _agent_lines(agent: dict[str, Any]) -> list[str]:
+    status = str(agent.get("status", ""))
+    changes = agent.get("filesChanged") or []
+    if status == "fixed":
+        shown = ", ".join(
+            f"`{item.get('path')}` (+{item.get('added', 0)}/-{item.get('removed', 0)})"
+            for item in changes[:MAX_HANDLES]
+        )
+        return [f"**Agent** fixed the plan in {len(changes)} file(s): {shown}"]
+    if status == "clean":
+        return ["**Agent** checked the checkout: the plan already runs."]
+    if status == "failed":
+        return ["**Agent** could not make the plan run; see the failure below."]
+    if status == "skipped":
+        return [f"**Agent** skipped — {agent.get('summary') or 'no model configured'}".rstrip()]
+    return []
+
+
+def _fix_lines(fix: dict[str, Any]) -> list[str]:
+    if fix.get("opened") and fix.get("url"):
+        return [
+            f"**Fix PR** [#{fix.get('number')}]({fix['url']}) on `{fix.get('branch')}` — review and merge."
+        ]
+    if fix.get("reason"):
+        return [f"**Fix PR** not opened — {fix['reason'][:200]}"]
+    return []
+
+
+FIX_PR_MARKER = "<!-- octopoda:repo-fix -->"
+MAX_FIX_FILES = 20
+
+
+def render_fix_pr(report: dict[str, Any], *, architecture: str, changes: Sequence[dict[str, Any]]) -> str:
+    """The body of the pull request that carries the analyst's corrections."""
+    repo = report.get("repository") or {}
+    lines = [
+        FIX_PR_MARKER,
+        f"### Octopoda · `{architecture}` · Terraform fix",
+        "",
+        f"`{repo.get('fullName', '?')}` @ `{repo.get('branch', '?')}` · "
+        f"commit `{str(repo.get('commitSha', ''))[:12]}`",
+        "",
+        "Octopoda's repository analyst read this checkout in a sandbox and ran a credential-free "
+        "`tofu plan`. It failed, so the fixer made the smallest change that lets the same plan run.",
+        "",
+        "| File | Change |",
+        "| --- | --- |",
+    ]
+    for item in changes[:MAX_FIX_FILES]:
+        lines.append(
+            f"| `{item.get('path')}` | +{item.get('added', 0)} / -{item.get('removed', 0)} "
+            f"({item.get('status', 'modified')}) |"
+        )
+    if len(changes) > MAX_FIX_FILES:
+        lines.append(f"| … {len(changes) - MAX_FIX_FILES} more | |")
+    summary = (report.get("agent") or {}).get("summary")
+    if summary:
+        lines += ["", f"> {str(summary)[:500]}"]
+    lines += [
+        "",
+        "Nothing here is applied by Octopoda: review it and merge it yourself. "
+        "The warehouse change is a separate proposal.",
+    ]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+PROPOSAL_PR_MARKER = "<!-- octopoda:proposal -->"
+
+
+def render_proposal_pr(
+    *,
+    architecture: str,
+    proposal_id: str,
+    title: str,
+    rationale: str | None,
+    files: Sequence[str],
+    links: dict[str, str] | None = None,
+) -> str:
+    """The body of the pull request that carries an accepted proposal to the repository."""
+    links = links or {}
+    lines = [
+        PROPOSAL_PR_MARKER,
+        f"### Octopoda · `{architecture}` · proposal `{proposal_id}`",
+        "",
+        f"**{title}**",
+        "",
+    ]
+    if rationale:
+        lines += [f"> {rationale.strip()[:1200]}", ""]
+    lines += [
+        f"{len(files)} Terraform file(s) change in this repository:",
+        "",
+        *[f"- `{path}`" for path in sorted(files)[:MAX_FIX_FILES]],
+    ]
+    if len(files) > MAX_FIX_FILES:
+        lines.append(f"- … {len(files) - MAX_FIX_FILES} more")
+    lines += [
+        "",
+        "This is the Terraform Octopoda renders for the proposal, committed on a branch. Nothing is",
+        "applied by Octopoda: review it, merge it yourself, and the merge syncs back as a version.",
+    ]
     if links:
         lines += ["", " · ".join(f"[{label}]({url})" for label, url in links.items())]
     return "\n".join(lines).rstrip() + "\n"
@@ -246,12 +403,16 @@ def _canon(value: Any) -> str:
 
 
 __all__ = [
+    "FIX_PR_MARKER",
     "MARKER",
+    "PROPOSAL_PR_MARKER",
     "RANGE_MARKER",
     "component_diff",
     "edge_diff",
     "range_verdict",
     "render_comment",
+    "render_fix_pr",
+    "render_proposal_pr",
     "render_range_comment",
     "verdict",
 ]

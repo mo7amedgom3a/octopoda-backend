@@ -52,6 +52,7 @@ class ApplyResult:
     conflicts: tuple[Conflict, ...] = ()
     error_code: str | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    version_id: UUID | None = None  # the version frozen by this apply (when versions are wired)
 
     @property
     def applied(self) -> bool:

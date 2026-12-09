@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from app.modules.terraform.domain.entities import ExportJob, ImportJob
+from app.modules.terraform.domain.entities import ExportJob, ImportJob, TerraformPlan
 from app.shared.pagination import CursorKey
 
 
@@ -54,4 +54,30 @@ class ExportJobRepository(Protocol):
         ...
 
 
-__all__ = ["ExportJobRepository", "ImportJobRepository"]
+class TerraformPlanRepository(Protocol):
+    async def insert(self, plan: TerraformPlan) -> TerraformPlan: ...
+
+    async def get(self, org_id: UUID, plan_id: UUID) -> TerraformPlan | None: ...
+
+    async def update(self, plan: TerraformPlan) -> TerraformPlan: ...
+
+    async def latest(self, org_id: UUID, architecture_id: UUID) -> TerraformPlan | None:
+        """The newest plan that is not superseded (a draft, else the approved one)."""
+        ...
+
+    async def approved(self, org_id: UUID, architecture_id: UUID) -> TerraformPlan | None:
+        """The approved plan in force, if any (at most one per architecture)."""
+        ...
+
+    async def supersede_others(
+        self, org_id: UUID, architecture_id: UUID, keep: UUID, *, drafts_only: bool = False
+    ) -> int:
+        """Mark the architecture's other open plans superseded (only drafts with ``drafts_only``)."""
+        ...
+
+    async def find(self, org_id: UUID, architecture_id: UUID, *, limit: int) -> list[TerraformPlan]:
+        """Newest first."""
+        ...
+
+
+__all__ = ["ExportJobRepository", "ImportJobRepository", "TerraformPlanRepository"]

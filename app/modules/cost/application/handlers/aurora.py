@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from app.modules.cost.application.handlers.base import config_num, config_str
+from app.modules.cost.application.handlers.base import config_str
 from app.modules.cost.application.scope import PricingScope
 from app.modules.cost.domain.inputs import ServiceSpec
 from app.modules.cost.domain.value_objects import HOURS_PER_MONTH, CostCategory

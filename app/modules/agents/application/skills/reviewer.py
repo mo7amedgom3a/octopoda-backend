@@ -94,6 +94,10 @@ async def gate(ctx: SkillContext, drafts: list[Draft]) -> list[dict[str, Any]]:
     return [op for op, _ in pairs]
 
 
+#: The warehouse refuses a proposal whose base is stale *and* overlaps edits made since.
+STALE_REVISION = "OCTO_WH_409_STALE_REVISION"
+
+
 async def submit(
     ctx: SkillContext, drafts: list[Draft], ops: list[dict[str, Any]], *, title: str, agent: str
 ) -> str | None:
@@ -109,10 +113,26 @@ async def submit(
         "propose_changes", title=title[:200], rationale=rationale, ops=ops, baseRevision=base
     )
     if "error" in created:
+        error = created["error"]
+        if error.get("code") == STALE_REVISION:
+            details = error.get("details") or {}
+            ctx.report["sync"] = {
+                **(ctx.report.get("sync") or {}),
+                "state": "conflict",
+                "fromRevision": base,
+                "toRevision": details.get("currentRevision"),
+                "paths": list(details.get("paths") or [])[:20],
+            }
         review = ctx.report.setdefault("review", {"ok": False, "reasons": []})
-        review.setdefault("reasons", []).append(created["error"].get("message", "proposal failed"))
+        review.setdefault("reasons", []).append(error.get("message", "proposal failed"))
         review["ok"] = False
         return None
+    sync = ctx.report.get("sync") or {}
+    if sync.get("state") == "moved":
+        # The warehouse carried the change onto the new head (nothing it touches had changed).
+        sync["state"] = "rebased"
+    elif sync.get("state") == "conflict":
+        sync["state"] = "redesigned"  # the run designed again on the new head, and that one landed
     proposal_id = str(created["proposalId"])
     impact = await ctx.call("get_proposal_impact", proposalId=proposal_id)
     if "deltaCents" in impact:
@@ -120,6 +140,15 @@ async def submit(
             "currentCents": impact["currentCents"],
             "proposedCents": impact["proposedCents"],
             "deltaCents": impact["deltaCents"],
+        }
+    code = await ctx.call("diff_terraform", proposalId=proposal_id)
+    if "changes" in code:
+        changes = list(code["changes"])
+        ctx.report["terraform"] = {
+            "files": len(changes),
+            "added": sum(int(item.get("added", 0)) for item in changes),
+            "removed": sum(int(item.get("removed", 0)) for item in changes),
+            "changes": changes[:50],
         }
     ctx.report["title"] = title[:200]
     ctx.report["ops"] = len(ops)

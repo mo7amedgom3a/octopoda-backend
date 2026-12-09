@@ -13,7 +13,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
@@ -21,7 +21,23 @@ from app.core.errors import NotFoundError
 from app.core.ids import IdPrefix, encode
 from app.modules.terraform.application import hcl
 from app.modules.terraform.application.hcl import Body, Raw
+from app.modules.terraform.application.layout import (
+    LAYOUT_MODULES,
+    LAYOUTS,
+    Block,
+    assemble,
+    module_address,
+)
 from app.modules.terraform.application.policy import ERROR_NOT_FOUND
+from app.modules.terraform.application.spec_render import (
+    ExtraOutput,
+    package_files,
+    secret_variable,
+    spec_variables,
+    variables_file,
+    versions_file,
+)
+from app.modules.terraform.domain.generation_spec import TerraformGenerationSpec
 from app.modules.terraform.ports.inbound import HclDiagnosticDTO, HclModuleDTO
 from app.modules.terraform.ports.outbound import (
     CatalogKinds,
@@ -40,12 +56,14 @@ UNCOMPILED = "OCTO_TF_400_UNCOMPILED_EDGE"
 UNKNOWN_ATTRIBUTE = "OCTO_TF_400_UNKNOWN_ATTRIBUTE"
 MISSING_PARENT = "OCTO_TF_400_MISSING_PARENT"
 MISSING_ATTRIBUTE = "OCTO_TF_400_MISSING_ATTRIBUTE"
+SPEC_BINDING = "OCTO_TF_400_SPEC_BINDING"
 
 #: Companion kind → (owner attribute, referenced attribute of the companion).
 _COMPANION_ATTRIBUTE: dict[str, tuple[str, str]] = {
     "aws_iam_role": ("role", "arn"),
     "aws_db_subnet_group": ("db_subnet_group_name", "name"),
     "aws_db_parameter_group": ("parameter_group_name", "name"),
+    "aws_iam_instance_profile": ("iam_instance_profile", "name"),
 }
 
 #: Owners whose IAM role companion is not called ``role``.
@@ -55,6 +73,8 @@ _COMPANION_ATTRIBUTE_BY_OWNER: dict[str, tuple[str, str]] = {
     "aws_bedrockagent_knowledge_base": ("role_arn", "arn"),
     "aws_bedrockagentcore_agent_runtime": ("role_arn", "arn"),
     "aws_bedrockagentcore_gateway": ("role_arn", "arn"),
+    # An instance profile names its role (not its ARN).
+    "aws_iam_instance_profile": ("role", "name"),
 }
 
 #: Owner kind → where its security groups live.
@@ -65,6 +85,8 @@ _SECURITY_GROUP_ATTRIBUTE: dict[str, str] = {
     "aws_lb": "security_groups",
     "aws_instance": "vpc_security_group_ids",
     "aws_ecs_service": "network_configuration.security_groups",
+    "aws_ec2_instance_connect_endpoint": "security_group_ids",
+    "aws_vpc_endpoint": "security_group_ids",
 }
 
 #: Edge compile kinds this renderer implements; the rest produce a warning diagnostic.
@@ -106,7 +128,15 @@ _REFERENCE_COMPONENT: dict[str, tuple[str, str]] = {
     "task_definition": ("aws_ecs_task_definition", "arn"),
     "allocation_id": ("aws_eip", "id"),
     "kms_key_id": ("aws_kms_key", "arn"),
+    # A security-group reference: "allow the app's group", never a CIDR inside the VPC.
+    "source_security_group_id": ("aws_security_group", "id"),
+    "iam_instance_profile": ("aws_iam_instance_profile", "name"),
     "customer_encryption_key_arn": ("aws_kms_key", "arn"),
+}
+
+#: Where one kind's reference attribute points elsewhere than the default above.
+_REFERENCE_BY_OWNER: dict[tuple[str, str], tuple[str, str]] = {
+    ("aws_iam_instance_profile", "role"): ("aws_iam_role", "name"),  # a profile names its role
 }
 
 #: What a Lambda needs to consume an SQS queue when the edge carries no explicit actions.
@@ -136,7 +166,6 @@ _REFERENCE_ATTRIBUTE: dict[str, str] = {
     "aws_iam_role": "arn",
 }
 
-_PROVIDER_VERSION = "~> 6.36"
 _SLUG = re.compile(r"[^a-z0-9]+")
 
 
@@ -182,6 +211,8 @@ class _Rendered:
     iam: dict[UUID, set[str]] = field(default_factory=dict)
     addresses: dict[str, UUID] = field(default_factory=dict)
     extras: list[_Extra] = field(default_factory=list)
+    #: Every resource in render order; the module layout places these, the flat one ignores them.
+    blocks: list[Block] = field(default_factory=list)
     components: int = 0
 
     def warn(self, code: str, message: str, *, address: str | None = None) -> None:
@@ -190,15 +221,54 @@ class _Rendered:
         )
 
 
+def owned_by_folder(snapshot: VersionSnapshot, folder: str) -> VersionSnapshot:
+    """The snapshot without components another Terraform root defines (and their connections).
+
+    A component is someone else's when a ``terraform`` source ref places it in a root other than
+    ``folder`` (a ref without a root predates the two-way sync and came from the bound root)."""
+    target = folder.strip().strip("/") or "."
+
+    def foreign(document: Mapping[str, Any]) -> bool:
+        return any(
+            isinstance(ref, Mapping)
+            and ref.get("type") == "terraform"
+            and ref.get("address")
+            and (str(ref.get("root") or "").strip().strip("/") or None) != target
+            for ref in document.get("sourceRefs") or []
+        )
+
+    dropped = {item.subject_id for item in snapshot.components if foreign(item.document)}
+    if not dropped:
+        return snapshot
+    return replace(
+        snapshot,
+        components=[item for item in snapshot.components if item.subject_id not in dropped],
+        connections=[
+            item
+            for item in snapshot.connections
+            if str(item.document.get("fromId")) not in {str(x) for x in dropped}
+            and str(item.document.get("toId")) not in {str(x) for x in dropped}
+        ],
+    )
+
+
 class TerraformExporter:
     """``TerraformPort`` (+ ``DraftRenderPort``): render a version or a draft, no side effects."""
 
     def __init__(
-        self, snapshots: VersionSnapshots, kinds: CatalogKinds, drafts: DraftGraphs | None = None
+        self,
+        snapshots: VersionSnapshots,
+        kinds: CatalogKinds,
+        drafts: DraftGraphs | None = None,
+        *,
+        layout: str = LAYOUT_MODULES,
     ) -> None:
+        if layout not in LAYOUTS:
+            raise ValueError(f"unknown Terraform layout: {layout}")
         self._snapshots = snapshots
         self._kinds = kinds
         self._drafts = drafts
+        self._layout = layout
 
     async def render(
         self,
@@ -207,39 +277,101 @@ class TerraformExporter:
         version_id: UUID,
         *,
         target: str = "terraform",
+        layout: str | None = None,
+        spec: TerraformGenerationSpec | None = None,
+        managed_root: str | None = None,
     ) -> HclModuleDTO | None:
+        """``managed_root``: render only what that folder owns (git's two-way sync) — components
+        imported from another Terraform root are that code's, and are left out. ``None`` when
+        nothing is left."""
         if target not in {"terraform", "opentofu"}:
             return None
         snapshot = await self._snapshots.snapshot(org_id, architecture_id, version_id)
         if snapshot is None:
             raise NotFoundError("Version not found", code=ERROR_NOT_FOUND)
-        return await self._render_snapshot(org_id, snapshot)
+        if managed_root is not None:
+            snapshot = owned_by_folder(snapshot, managed_root)
+            if not snapshot.components:
+                return None
+        return await self._render_snapshot(org_id, snapshot, layout or self._layout, spec)
 
     async def render_draft(
-        self, org_id: UUID, architecture_id: UUID, proposal_id: UUID | None = None
+        self,
+        org_id: UUID,
+        architecture_id: UUID,
+        proposal_id: UUID | None = None,
+        *,
+        layout: str | None = None,
+        ops: Sequence[dict[str, Any]] | None = None,
+        spec: TerraformGenerationSpec | None = None,
     ) -> HclModuleDTO | None:
-        """``DraftRenderPort``: the live head or a proposal's resulting graph (no ``moved``)."""
+        """``DraftRenderPort``: the live head, a proposal's resulting graph, or the graph ``ops``
+        would produce on the head (an agent's draft before it is proposed). No ``moved``."""
         if self._drafts is None:
             return None
-        if proposal_id is None:
+        if ops is not None:
+            snapshot = await self._drafts.ops(org_id, architecture_id, ops)
+        elif proposal_id is None:
             snapshot = await self._drafts.head(org_id, architecture_id)
         else:
             snapshot = await self._drafts.proposal(org_id, proposal_id)
         if snapshot is None or snapshot.architecture_id != architecture_id:
             return None
-        return await self._render_snapshot(org_id, snapshot)
+        return await self._render_snapshot(org_id, snapshot, layout or self._layout, spec)
 
-    async def _render_snapshot(self, org_id: UUID, snapshot: VersionSnapshot) -> HclModuleDTO:
+    async def _render_snapshot(
+        self,
+        org_id: UUID,
+        snapshot: VersionSnapshot,
+        layout: str = LAYOUT_MODULES,
+        spec: TerraformGenerationSpec | None = None,
+    ) -> HclModuleDTO:
+        if layout not in LAYOUTS:
+            raise ValueError(f"unknown Terraform layout: {layout}")
+        spec = spec or TerraformGenerationSpec()
         components, edges = _graph(snapshot)
         rules = await self._kinds.many({component.kind for component in components.values()})
-        rendered = _render(components, edges, rules)
-        moved = await self._moved(org_id, snapshot, components, rules)
-        if moved:
-            rendered.files["moved.tf"] = hcl.document(moved)
-        rendered.files["versions.tf"] = _versions_file()
-        if rendered.variables:
-            rendered.files["variables.tf"] = _variables_file(rendered.variables)
-        files = {path: content for path, content in sorted(rendered.files.items())}
+        rendered = _render(components, edges, rules, binds=_bindings(spec, components))
+        modular = layout == LAYOUT_MODULES
+        moved = await self._moved(org_id, snapshot, components, rules, modular=modular)
+        addresses = dict(rendered.addresses)
+        by_handle = {component.handle: component for component in components.values()}
+        outputs = _spec_outputs(spec, by_handle, rendered)
+        if modular:
+            tree = assemble(
+                rendered.blocks,
+                sensitive=rendered.variables,
+                versions=versions_file(spec.versions),
+                root_versions=versions_file(spec.versions, spec.backend),
+                moved=moved,
+                variables=spec_variables(spec),
+                outputs=outputs,
+                domains={
+                    by_handle[handle].address: domain
+                    for handle, domain in spec.module_overrides.items()
+                    if handle in by_handle
+                },
+                common_tags=spec.locals.common_tags,
+            )
+            files = tree.files
+            for code, message in tree.warnings:
+                rendered.warn(code, message)
+            addresses = {tree.qualified.get(address, address): cid for address, cid in addresses.items()}
+            _relocate_diagnostics(rendered, tree.qualified)
+        else:
+            if moved:
+                rendered.files["moved.tf"] = hcl.document(moved)
+            rendered.files["versions.tf"] = versions_file(spec.versions, spec.backend)
+            declared = [
+                *(secret_variable(name, path) for name, path in sorted(rendered.variables.items())),
+                *spec_variables(spec),
+            ]
+            if declared:
+                rendered.files["variables.tf"] = variables_file(declared)
+            if outputs:
+                rendered.files["outputs.tf"] = _flat_outputs(outputs)
+            files = {path: content for path, content in sorted(rendered.files.items())}
+        files = dict(sorted({**files, **package_files(spec)}.items()))
         diagnostics = sorted(
             rendered.diagnostics, key=lambda item: (item.code, item.address or "", item.message)
         )
@@ -250,7 +382,8 @@ class TerraformExporter:
             bundle_hash=_bundle_hash(files),
             components=rendered.components,
             diagnostics=diagnostics,
-            addresses=dict(rendered.addresses),
+            addresses=addresses,
+            graph_revision=snapshot.graph_revision,
         )
 
     async def _moved(
@@ -259,6 +392,8 @@ class TerraformExporter:
         snapshot: VersionSnapshot,
         current: Mapping[UUID, _Component],
         rules: Mapping[str, KindRule | None],
+        *,
+        modular: bool = False,
     ) -> list[str]:
         """Emit ``moved`` for a component whose address changed and whose identity did not."""
         parent_id = snapshot.parent_version_id
@@ -276,11 +411,12 @@ class TerraformExporter:
                 continue
             if before.address == after.address or after.kind not in rules:
                 continue
+            source, target = before.address, after.address
+            if modular:
+                source = module_address(before.kind, source)
+                target = module_address(after.kind, target)
             lines.extend(
-                hcl.block(
-                    "moved",
-                    Body().attribute("from", Raw(before.address)).attribute("to", Raw(after.address)),
-                )
+                hcl.block("moved", Body().attribute("from", Raw(source)).attribute("to", Raw(target)))
             )
             lines.append("")
         return lines
@@ -332,6 +468,8 @@ def _render(
     components: Mapping[UUID, _Component],
     edges: Sequence[_Edge],
     rules: Mapping[str, KindRule | None],
+    *,
+    binds: Mapping[UUID, Sequence[tuple[str, str]]] | None = None,
 ) -> _Rendered:
     rendered = _Rendered()
     for component in components.values():
@@ -357,7 +495,9 @@ def _render(
                 UNRENDERABLE, f"{component.handle}: catalog kind is missing", address=component.address
             )
             continue
-        body = _component_body(component, components, rule, rules, edges, rendered)
+        body = _component_body(
+            component, components, rule, rules, edges, rendered, (binds or {}).get(component_id, ())
+        )
         _emit(rendered, component, body)
     for extra in rendered.extras:
         _emit_extra(rendered, extra)
@@ -365,14 +505,29 @@ def _render(
     return rendered
 
 
-def _component_body(  # noqa: PLR0912, PLR0917 - a renderer helper takes the context it reads
+def _component_body(  # noqa: PLR0917 - a renderer helper takes the context it reads
     component: _Component,
     components: Mapping[UUID, _Component],
     rule: KindRule,
     rules: Mapping[str, KindRule | None],
     edges: Sequence[_Edge],
     rendered: _Rendered,
+    binds: Sequence[tuple[str, str]] = (),
 ) -> Body:
+    config = _component_config(component, components, rule, rules, edges, rendered, binds)
+    return _body(config, _properties(rule))
+
+
+def _component_config(  # noqa: PLR0912, PLR0915, PLR0917 - a renderer helper takes the context it reads
+    component: _Component,
+    components: Mapping[UUID, _Component],
+    rule: KindRule,
+    rules: Mapping[str, KindRule | None],
+    edges: Sequence[_Edge],
+    rendered: _Rendered,
+    binds: Sequence[tuple[str, str]] = (),
+) -> dict[str, Any]:
+    """The resource's arguments, references included (``Raw``), before they become HCL."""
     properties = _properties(rule)
     config = _effective_config(component, rule, properties, rendered)
     if component.kind == "aws_apigatewayv2_api":
@@ -430,10 +585,11 @@ def _component_body(  # noqa: PLR0912, PLR0917 - a renderer helper takes the con
         # at deploy time; the convention is `<handle>.zip` in the module directory.
         config["filename"] = f"{_slug(component.handle)}.zip"
     _resolve_references(component, components, config)
+    _apply_binds(component, properties, config, binds, rendered)
     _apply_redacted(component, properties, config, rendered)
     _apply_edges(component, components, rule, properties, config, edges, rendered)
     _apply_tags(component, properties, config)
-    return _body(config, properties)
+    return config
 
 
 def _apply_s3_defaults(
@@ -525,10 +681,124 @@ def _apply_companions(
             if path:
                 _append_path(config, properties, path, Raw(f"{candidate.address}.id"))
             continue
+        if candidate.parent_id == component.id:
+            # A child companion (a VPC's gateway, a load balancer's listener) references its owner
+            # already; making the owner wait for it as well would be a cycle.
+            continue
         # A companion without an argument link still has to exist before its owner.
         depends = config.setdefault("depends_on", [])
         if isinstance(depends, list):
             depends.append(Raw(candidate.address))
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedComponent:
+    """What ``spec_check`` needs to know about one component as the exporter renders it."""
+
+    handle: str
+    kind: str
+    address: str
+    rule: KindRule
+    config: dict[str, Any]
+    redacted: tuple[str, ...]
+
+
+async def component_configs(snapshot: VersionSnapshot, kinds: CatalogKinds) -> dict[str, RenderedComponent]:
+    """handle → the component's arguments as rendered without a spec (references are ``Raw``)."""
+    components, edges = _graph(snapshot)
+    rules = await kinds.many({component.kind for component in components.values()})
+    scratch = _Rendered()
+    found: dict[str, RenderedComponent] = {}
+    for component in components.values():
+        rule = rules.get(component.kind)
+        if component.kind == GENERIC_KIND or component.kind in GROUP_KINDS or rule is None:
+            continue
+        config = _component_config(component, components, rule, rules, edges, scratch)
+        found[component.handle] = RenderedComponent(
+            handle=component.handle,
+            kind=component.kind,
+            address=component.address,
+            rule=rule,
+            config=config,
+            redacted=tuple(_redacted_paths(component)),
+        )
+    return found
+
+
+def _apply_binds(
+    component: _Component,
+    properties: Mapping[str, Any],
+    config: dict[str, Any],
+    binds: Sequence[tuple[str, str]],
+    rendered: _Rendered,
+) -> None:
+    """A generation spec's variables replace the literal values they bind.
+
+    Runs after references are resolved and before redaction and edges, so a value the graph wires
+    (a parent id, an edge's target) always wins over a binding; ``spec_check`` rejects those.
+    """
+    for path, name in binds:
+        parts = path.split(".")
+        if any(part.isdigit() and part != "0" for part in parts):
+            rendered.warn(
+                SPEC_BINDING,
+                f"{component.handle}: {path} binds a list item other than the first",
+                address=component.address,
+            )
+            continue
+        _set_path(
+            config, properties, ".".join(part for part in parts if not part.isdigit()), Raw(f"var.{name}")
+        )
+
+
+def _bindings(
+    spec: TerraformGenerationSpec, components: Mapping[UUID, _Component]
+) -> dict[UUID, list[tuple[str, str]]]:
+    """Component id → [(attribute path, variable name)] from the spec's ``binds``."""
+    by_handle = {component.handle: component.id for component in components.values()}
+    binds: dict[UUID, list[tuple[str, str]]] = {}
+    for variable in spec.variables:
+        for binding in variable.binds:
+            component_id = by_handle.get(binding.component)
+            if component_id is not None:
+                binds.setdefault(component_id, []).append((binding.attr, variable.name))
+    return binds
+
+
+def _spec_outputs(
+    spec: TerraformGenerationSpec, by_handle: Mapping[str, _Component], rendered: _Rendered
+) -> list[ExtraOutput]:
+    outputs: list[ExtraOutput] = []
+    for output in spec.outputs:
+        component = by_handle.get(output.component)
+        if component is None or component.address not in rendered.addresses:
+            rendered.warn(SPEC_BINDING, f"output {output.name}: {output.component} is not rendered")
+            continue
+        outputs.append(
+            ExtraOutput(
+                name=output.name,
+                description=output.description,
+                address=component.address,
+                attr=output.attr,
+                sensitive=output.sensitive,
+            )
+        )
+    return outputs
+
+
+def _flat_outputs(outputs: Sequence[ExtraOutput]) -> str:
+    lines: list[str] = []
+    for output in sorted(outputs, key=lambda item: item.name):
+        body = (
+            hcl.Body()
+            .attribute("description", output.description)
+            .attribute("value", Raw(f"{output.address}.{output.attr}"))
+        )
+        if output.sensitive:
+            body.attribute("sensitive", True)
+        lines.extend(hcl.block("output", body, labels=[output.name]))
+        lines.append("")
+    return hcl.document(lines)
 
 
 def _apply_redacted(
@@ -732,6 +1002,7 @@ def _emit(rendered: _Rendered, component: _Component, body: Body) -> None:
     header = hcl.comment(
         f"octopoda: component={encode(IdPrefix.COMPONENT, component.id)} kind={component.kind}"
     )
+    rendered.blocks.append(Block(component.kind, component.handle, body, header))
     rendered.components += 1
     rendered.addresses[component.address] = component.id
     filename = _filename(component.kind)
@@ -743,6 +1014,7 @@ def _emit(rendered: _Rendered, component: _Component, body: Body) -> None:
 def _emit_extra(rendered: _Rendered, extra: _Extra) -> None:
     lines = hcl.block("resource", extra.body, labels=[extra.kind, extra.name])
     header = hcl.comment(extra.comment) if extra.comment else None
+    rendered.blocks.append(Block(extra.kind, extra.name, extra.body, header))
     chunk = hcl.document([header, *lines] if header else lines)
     filename = _filename(extra.kind)
     existing = rendered.files.get(filename)
@@ -784,6 +1056,7 @@ def _emit_iam(rendered: _Rendered, renderable: Mapping[UUID, _Component]) -> Non
         )
         chunks.extend(hcl.block("resource", body, labels=["aws_iam_role_policy", handle]))
         chunks.append("")
+        rendered.blocks.append(Block("aws_iam_role_policy", handle, body))
     if chunks:
         rendered.files["iam.tf"] = hcl.document(chunks)
 
@@ -1407,7 +1680,8 @@ def _resolve_references(
     `aws_iam_role.notifications-exec-role.arn`. The importer's data already has the same shape.
     """
     by_handle = {item.handle: item for item in components.values()}
-    for attribute, (kind, target_attribute) in _REFERENCE_COMPONENT.items():
+    for attribute, default in _REFERENCE_COMPONENT.items():
+        kind, target_attribute = _REFERENCE_BY_OWNER.get((component.kind, attribute), default)
         value = config.get(attribute)
         if not isinstance(value, str):
             continue
@@ -1540,34 +1814,17 @@ def _filename(kind: str) -> str:
     return f"{kind.removeprefix('aws_')}.tf"
 
 
-def _versions_file() -> str:
-    return (
-        "terraform {\n"
-        '  required_version = ">= 1.6"\n'
-        "\n"
-        "  required_providers {\n"
-        "    aws = {\n"
-        '      source  = "hashicorp/aws"\n'
-        f'      version = "{_PROVIDER_VERSION}"\n'
-        "    }\n"
-        "  }\n"
-        "}\n"
-    )
-
-
-def _variables_file(variables: Mapping[str, str]) -> str:
-    lines: list[str] = []
-    for name in sorted(variables):
-        lines.extend(
-            [
-                f'variable "{name}" {{',
-                "  type      = string",
-                "  sensitive = true",
-                "}",
-                "",
-            ]
-        )
-    return hcl.document(lines)
+def _relocate_diagnostics(rendered: _Rendered, qualified: Mapping[str, str]) -> None:
+    """Point diagnostics at module-qualified addresses and the file each resource now lives in."""
+    moved: list[HclDiagnosticDTO] = []
+    for item in rendered.diagnostics:
+        address = qualified.get(item.address or "")
+        if address is None:
+            moved.append(item)
+            continue
+        domain = address.split(".", 2)[1]
+        moved.append(replace(item, address=address, file=f"modules/{domain}/main.tf"))
+    rendered.diagnostics = moved
 
 
 def _bundle_hash(files: Mapping[str, str]) -> str:
@@ -1575,4 +1832,4 @@ def _bundle_hash(files: Mapping[str, str]) -> str:
     return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-__all__ = ["TerraformExporter"]
+__all__ = ["RenderedComponent", "TerraformExporter", "component_configs"]

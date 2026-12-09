@@ -33,6 +33,7 @@ lint: ## Ruff + mypy + import contracts
 	uv run ruff format --check .
 	uv run mypy app
 	uv run lint-imports
+	uv run python -m scripts.validate_skills
 
 format: ## Format code
 	uv run ruff format .

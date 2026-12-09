@@ -166,4 +166,5 @@ class KindQueries:
                 for connection in record.connections
             ],
             json_schema=record.json_schema,
+            network=dict(record.ui_hints.get("network") or {}),
         )

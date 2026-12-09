@@ -17,10 +17,15 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.core.config import get_settings
+from app.core.ids import IdPrefix, decode, encode
 from app.main import create_app
+from app.modules.terraform.domain.entities import TerraformPlan
+from app.modules.terraform.domain.generation_spec import TerraformGenerationSpec
+from app.modules.terraform.infrastructure.repositories import SqlTerraformPlanRepository
+from app.shared.vocabulary import ActorRef, ActorType
 
 PLAN = Path(__file__).resolve().parents[2] / "examples" / "orders-infra" / "plan.json"
 PLUGIN_DIR = os.path.expanduser("~/.terraform.d/plugin-cache")
@@ -86,6 +91,7 @@ def _purge_test_data() -> Iterator[None]:
         statements = (
             f"DELETE FROM terraform.file_ownership WHERE org_id IN ({orgs})",
             f"DELETE FROM terraform.export_jobs WHERE org_id IN ({orgs})",
+            f"DELETE FROM terraform.plans WHERE org_id IN ({orgs})",
             f"DELETE FROM terraform.import_jobs WHERE org_id IN ({orgs})",
             f"DELETE FROM warehouse.conflicts WHERE org_id IN ({orgs})",
             f"DELETE FROM warehouse.proposals WHERE org_id IN ({orgs})",
@@ -207,7 +213,7 @@ def test_export_produces_a_validated_zip(client: TestClient, tenant: dict[str, A
     assert artifact.status_code == 200, artifact.text
     assert artifact.headers["content-type"].startswith("application/zip")
     names = set(zipfile.ZipFile(io.BytesIO(artifact.content)).namelist())
-    assert {"versions.tf", "vpc.tf", "lambda_function.tf"} <= names
+    assert {"versions.tf", "main.tf", "modules/network/main.tf", "modules/compute/main.tf"} <= names
 
 
 def test_the_export_is_deterministic(client: TestClient, tenant: dict[str, Any]) -> None:
@@ -275,9 +281,43 @@ def test_preview_returns_the_module_files(client: TestClient, tenant: dict[str, 
     assert body["versionId"] == fixture["version"]
     assert body["target"] == "terraform" and body["bundleHash"]
     paths = {item["path"] for item in body["files"]}
-    assert {"versions.tf", "vpc.tf", "lambda_function.tf"} <= paths
+    assert body["layout"] == "modules"
+    assert {"main.tf", "providers.tf", "versions.tf", "modules/network/main.tf"} <= paths
+    assert "modules/compute/main.tf" in paths
     assert all(item["language"] == "hcl" and item["content"] for item in body["files"])
     assert isinstance(body["diagnostics"], list)
+
+    flat = client.get(
+        f"/v1/architectures/{fixture['arc']}/versions/{fixture['version']}/terraform",
+        headers=tenant["headers"],
+        params={"layout": "flat"},
+    )
+    assert flat.status_code == 200, flat.text
+    assert {"versions.tf", "vpc.tf", "lambda_function.tf"} <= {item["path"] for item in flat.json()["files"]}
+
+
+def test_live_terraform_follows_the_head(client: TestClient, tenant: dict[str, Any]) -> None:
+    fixture = _imported(client, tenant)
+    res = client.get(f"/v1/architectures/{fixture['arc']}/terraform", headers=tenant["headers"])
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["versionId"] == fixture["arc"]
+    assert body["revision"] >= 1
+    paths = {item["path"] for item in body["files"]}
+    assert {"main.tf", "modules/compute/main.tf"} <= paths
+    # The live head equals the version it just froze.
+    version = client.get(
+        f"/v1/architectures/{fixture['arc']}/versions/{fixture['version']}/terraform",
+        headers=tenant["headers"],
+    ).json()
+    assert body["bundleHash"] == version["bundleHash"]
+
+    missing = client.get(
+        f"/v1/architectures/{fixture['arc']}/terraform",
+        headers=tenant["headers"],
+        params={"proposal": "prp_00000000000000000000000000"},
+    )
+    assert missing.status_code == 404
 
 
 def test_import_and_export_history_are_architecture_scoped(
@@ -355,3 +395,91 @@ def test_preview_is_tenant_scoped(client: TestClient, tenant: dict[str, Any]) ->
         headers={"Authorization": f"Bearer {other['accessToken']}"},
     )
     assert res.status_code == 404
+
+
+def test_quick_checks_read_the_live_graph(client: TestClient, tenant: dict[str, Any]) -> None:
+    fixture = _imported(client, tenant)
+    res = client.get(f"/v1/architectures/{fixture['arc']}/checks", headers=tenant["headers"])
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["architectureId"] == fixture["arc"]
+    assert body["revision"] >= 1
+    assert body["checks"], "the imported orders fixture has findings a quick check sees"
+    first = body["checks"][0]
+    assert first["componentId"].startswith("cmp_") and first["source"] == "quick"
+    assert sum(body["counts"].values()) == len(body["checks"])
+
+    other = client.post(
+        "/v1/auth/dev-token", json={"email": f"dev+other{uuid.uuid4().hex[:8]}@octopoda.local"}
+    ).json()
+    hidden = client.get(
+        f"/v1/architectures/{fixture['arc']}/checks",
+        headers={"Authorization": f"Bearer {other['accessToken']}"},
+    )
+    assert hidden.status_code == 404
+
+
+def _seed_draft(tenant: dict[str, Any], arc: str, spec: dict[str, Any]) -> str:
+    """A draft plan as the planner agent would save it (the API has no "create" route)."""
+    plan = TerraformPlan(
+        org_id=decode(tenant["org"]["id"], IdPrefix.ORGANIZATION),
+        architecture_id=decode(arc, IdPrefix.ARCHITECTURE),
+        base_revision=1,
+        spec=TerraformGenerationSpec.model_validate(spec),
+        created_by=ActorRef(type=ActorType.SYSTEM, id="test"),
+    )
+
+    async def insert() -> None:
+        engine = create_async_engine(get_settings().database_url)
+        try:
+            async with AsyncSession(engine) as session, session.begin():
+                await SqlTerraformPlanRepository(session).insert(plan)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(insert())
+    return encode(IdPrefix.TERRAFORM_PLAN, plan.id)
+
+
+def test_an_approved_plan_shapes_the_live_view_and_exports(
+    client: TestClient, tenant: dict[str, Any]
+) -> None:
+    fixture = _imported(client, tenant)
+    arc = fixture["arc"]
+    live = client.get(f"/v1/architectures/{arc}/terraform", headers=tenant["headers"]).json()
+    assert live["reviewed"] is False
+    assert live["planId"] is None
+
+    plan_id = _seed_draft(
+        tenant,
+        arc,
+        {
+            "locals": {"common_tags": {"Project": "orders", "ManagedBy": "terraform"}},
+            "readme": "# Orders\n\nReviewed module.",
+        },
+    )
+    listed = client.get(f"/v1/architectures/{arc}/terraform-plans", headers=tenant["headers"])
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["latest"]["status"] == "draft"
+    approved = client.post(
+        f"/v1/architectures/{arc}/terraform-plans/{plan_id}/approve", headers=tenant["headers"]
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+
+    reviewed = client.get(f"/v1/architectures/{arc}/terraform", headers=tenant["headers"]).json()
+    assert reviewed["reviewed"] is True
+    assert reviewed["planId"] == plan_id
+    assert reviewed["planStale"] is False
+    files = {item["path"]: item["content"] for item in reviewed["files"]}
+    assert "README.md" in files
+    assert "default_tags" in files["providers.tf"]
+    assert reviewed["bundleHash"] != live["bundleHash"]
+
+    started = _start_export(client, tenant, arc=arc, version=fixture["version"])
+    assert started.status_code == 202, started.text
+    body = _wait_export(client, tenant, started.json()["id"])
+    assert body["status"] == "succeeded", body
+    assert any(item["code"] == "OCTO_TF_200_PLAN" for item in body["diagnostics"])
+    artifact = client.get(f"/v1/exports/{started.json()['id']}/artifact", headers=tenant["headers"])
+    assert "README.md" in zipfile.ZipFile(io.BytesIO(artifact.content)).namelist()

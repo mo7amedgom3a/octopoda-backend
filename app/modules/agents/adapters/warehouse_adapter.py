@@ -16,7 +16,26 @@ class WarehouseGraphBackend:
 
     async def graph(self, org_id: UUID, architecture_id: UUID) -> JsonDict | None:
         graph = await self._warehouse.get_graph(org_id, architecture_id)
-        return _graph(graph) if graph is not None else None
+        if graph is None:
+            return None
+        found = _graph(graph)
+        # What other runs prepared and nobody decided yet: an agent must not redo (or contradict)
+        # a pending proposal without saying so.
+        found["openProposals"] = [
+            {**item, "id": str(item["id"])}
+            for item in await self._warehouse.open_proposals(org_id, architecture_id, limit=5)
+        ]
+        return found
+
+    async def proposal_graph(self, org_id: UUID, architecture_id: UUID, proposal_id: UUID) -> JsonDict | None:
+        preview = await self._warehouse.proposal_preview(org_id, proposal_id)
+        if preview is None or preview.architecture_id != architecture_id:
+            return None
+        return {
+            **_graph(preview.graph),
+            "proposalId": str(proposal_id),
+            "baseRevision": preview.base_revision,
+        }
 
     async def validate(self, org_id: UUID, architecture_id: UUID, ops: Sequence[JsonDict]) -> JsonDict:
         try:

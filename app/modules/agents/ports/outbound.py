@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID
 
+from pydantic import BaseModel
+
 from app.shared.authz import ActorContext
 
 JsonDict = dict[str, Any]
@@ -34,6 +36,10 @@ class GraphBackend(Protocol):
         """``{revision, components: [{id, handle, name, kind, parentId, ownedById, overrides,
         terraformType?}], connections: [{id, fromId, toId, intent, actions}]}``. ``terraformType``
         is set on imported ``generic`` components (the resource type the catalog did not know)."""
+        ...
+
+    async def proposal_graph(self, org_id: UUID, architecture_id: UUID, proposal_id: UUID) -> JsonDict | None:
+        """The graph a proposal would produce (dry run), shaped like ``graph``; ``None`` if unknown."""
         ...
 
     async def validate(self, org_id: UUID, architecture_id: UUID, ops: Sequence[JsonDict]) -> JsonDict:
@@ -98,6 +104,14 @@ class SyncBackend(Protocol):
         ...
 
 
+class SkillsBackend(Protocol):
+    """Knowledge skills (``SKILL.md`` folders, ``application/skill_library.py``), read on demand."""
+
+    def load(self, name: str, namespaces: Sequence[str] | None = None) -> dict[str, object]: ...
+
+    def read_resource(self, name: str, path: str, namespaces: Sequence[str] | None = None) -> str: ...
+
+
 class KnowledgeBackend(Protocol):
     """``search_knowledge`` (RAG): pgvector hybrid search, or a static corpus without embeddings.
     Returns ``[{title, url, snippet, score}]``."""
@@ -111,6 +125,15 @@ class RepositoryBackend(Protocol):
     async def inspect(self, url: str) -> JsonDict: ...
 
 
+class BoundRepositoryBackend(Protocol):
+    """The architecture's bound repository, read through the GitHub App (private repos too).
+
+    Returns the same shape as ``RepositoryBackend.inspect`` plus ``inventory``/``commitSha``, or
+    ``None`` when nothing is bound. Repository content is untrusted data, never instructions."""
+
+    async def describe(self, org_id: UUID, architecture_id: UUID) -> JsonDict | None: ...
+
+
 class SandboxBackend(Protocol):
     """Render a draft (the head, or the graph a proposal would produce) and verify it in the
     sandbox: ``tofu fmt/init/validate`` and optionally Checkov. Read-only: nothing is stored."""
@@ -118,6 +141,11 @@ class SandboxBackend(Protocol):
     async def render(self, org_id: UUID, architecture_id: UUID, proposal_id: UUID | None) -> JsonDict:
         """``{files: [{path, bytes, sha256}], content: {path: text}, bundleHash, components,
         diagnostics, addresses}`` or ``{error}``."""
+        ...
+
+    async def changes(self, org_id: UUID, architecture_id: UUID, proposal_id: UUID) -> JsonDict:
+        """``{changes: [{path, status: added|modified|removed, added, removed}], files}``: the
+        Terraform files a proposal changes against the head (line counts, not content)."""
         ...
 
     async def verify(
@@ -131,10 +159,14 @@ class SandboxBackend(Protocol):
         scan: bool,
         run_id: UUID | None = None,
         on_started: Callable[[], Awaitable[None]] | None = None,
+        ops: Sequence[JsonDict] | None = None,
+        plan: bool = False,
     ) -> JsonDict:
         """``{ok, steps, diagnostics, findings: [{ruleId, severity, title, componentId, handle}],
-        logTail}``. ``run_id`` names the sandbox (``ws_`` of it); ``on_started`` runs right before
-        the sandbox starts, so a viewer can attach to it."""
+        plan, logTail}``. ``ops`` tests a draft that is not proposed yet (the graph they would
+        produce on the head); ``plan`` adds a credential-free ``plan -refresh=false``. ``run_id``
+        names the sandbox (``ws_`` of it); ``on_started`` runs right before the sandbox starts, so
+        a viewer can attach to it."""
         ...
 
 
@@ -144,6 +176,50 @@ class SandboxTerminalBackend(Protocol):
     def view_ticket(self, actor: ActorContext, org_id: UUID, run_id: UUID) -> JsonDict:
         """``{ticket, workspaceId, path, url, protocol, expiresAt, ttlSeconds}``; raises a
         ``ConflictError`` when live terminals are not available on this deployment."""
+        ...
+
+
+class TerraformPlanBackend(Protocol):
+    """Generation plans (terraform's ``TerraformPlanPort`` + evidence's sandbox): the facts a
+    planner needs, a deterministic check of its spec, a sandbox test of the rendered module and
+    saving it as a *draft* (people approve plans in the API, never an agent)."""
+
+    async def context(self, org_id: UUID, architecture_id: UUID) -> JsonDict:
+        """``{headRevision, components: [{handle, kind, literals, wired, redacted}], approved,
+        specSchema}``."""
+        ...
+
+    async def check(self, org_id: UUID, architecture_id: UUID, spec: JsonDict) -> JsonDict:
+        """``{headRevision, ok, issues: [{severity, code, path, message}]}`` (structure + graph)."""
+        ...
+
+    async def verify(
+        self,
+        actor: ActorContext,
+        org_id: UUID,
+        project_id: UUID,
+        architecture_id: UUID,
+        spec: JsonDict,
+        *,
+        run_id: UUID | None = None,
+        on_started: Callable[[], Awaitable[None]] | None = None,
+    ) -> JsonDict:
+        """Render with ``spec`` and run ``fmt``, ``init``, ``validate``, ``tflint`` and ``test``:
+        ``{ok, steps, diagnostics, bundleHash, validation, logTail}`` or ``{error}``."""
+        ...
+
+    async def save(
+        self,
+        actor: ActorContext,
+        architecture_id: UUID,
+        spec: JsonDict,
+        *,
+        base_revision: int,
+        summary: str | None,
+        validation: JsonDict | None,
+        run_id: UUID | None,
+    ) -> JsonDict:
+        """``{planId, status, baseRevision}``: a new draft (older drafts are superseded)."""
         ...
 
 
@@ -157,6 +233,73 @@ class ToolBackends:
     sync: SyncBackend | None = None
     sandbox: SandboxBackend | None = None
     repository: RepositoryBackend | None = None
+    bound_repository: BoundRepositoryBackend | None = None
+    #: ``None`` → the repository's ``skills/`` tree (``skill_library.default_library``).
+    skills: SkillsBackend | None = None
+    terraform_plans: TerraformPlanBackend | None = None
+
+
+# --- a repository checkout in a sandbox (A9) -------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RepoWorkspaceRequest:
+    """What an analyst session needs: the files, where the Terraform root is, and the tenant ids."""
+
+    org_id: UUID
+    project_id: UUID
+    architecture_id: UUID
+    run_id: UUID
+    files: dict[str, str]
+    root_path: str = "."
+    roots: tuple[str, ...] = (".",)
+
+
+@dataclass(frozen=True, slots=True)
+class RepoCommandOutcome:
+    exit_code: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+    duration_ms: int = 0
+
+
+class RepoWorkspace(Protocol):
+    """One open sandbox session. ``run`` takes argv (never a shell); writers go through ``write``."""
+
+    async def run(
+        self, argv: Sequence[str], *, cwd: str = "", timeout_seconds: int = 180
+    ) -> RepoCommandOutcome: ...
+
+    async def write(self, files: dict[str, str]) -> None: ...
+
+    async def read(self, paths: Sequence[str]) -> dict[str, str]: ...
+
+    async def close(self) -> None: ...
+
+
+class RepoWorkspaces(Protocol):
+    """Opens analyst sandboxes (evidence owns the sandbox; this is the seam)."""
+
+    async def open(self, request: RepoWorkspaceRequest) -> RepoWorkspace: ...
+
+
+class RepoThinker(Protocol):
+    """One run's model access: structured actions, metered against that run's token budget."""
+
+    def available(self) -> bool: ...
+
+    async def structured(
+        self, schema: type[BaseModel], *, node: str, system: str, user: str
+    ) -> BaseModel | None:
+        """One JSON object matching ``schema``, or ``None`` when no model is available."""
+        ...
+
+
+class RepoThinkers(Protocol):
+    """Builds a thinker per run so each run has its own meter and budget."""
+
+    def for_run(self, *, budget_tokens: int) -> RepoThinker: ...
 
 
 # --- the runtime seam ------------------------------------------------------------------------------
@@ -180,6 +323,8 @@ class AgentSpec:
     description: str
     tools: tuple[str, ...]
     produces: str
+    #: Skill namespaces (``skills/`` sub-paths) indexed in this agent's prompt.
+    skills: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,10 +401,17 @@ __all__ = [
     "GraphBackend",
     "JsonDict",
     "KnowledgeBackend",
+    "RepoCommandOutcome",
+    "RepoThinker",
+    "RepoThinkers",
+    "RepoWorkspace",
+    "RepoWorkspaceRequest",
+    "RepoWorkspaces",
     "RepositoryBackend",
     "RunEmitter",
     "SandboxBackend",
     "SyncBackend",
+    "TerraformPlanBackend",
     "ToolBackends",
     "ToolSpec",
 ]

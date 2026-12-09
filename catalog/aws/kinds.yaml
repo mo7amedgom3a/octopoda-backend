@@ -142,3 +142,10 @@ kinds:
     role: helper
   - typeKey: aws_s3_bucket_policy
     role: helper
+  # --- private access paths (placement: how people reach private resources) ---------------
+  - typeKey: aws_ec2_instance_connect_endpoint
+    role: helper
+  - typeKey: aws_vpc_endpoint
+    role: helper
+  - typeKey: aws_iam_instance_profile
+    role: helper

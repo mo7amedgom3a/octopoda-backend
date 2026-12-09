@@ -341,3 +341,98 @@ def test_expired_token_is_401(client: TestClient) -> None:
     res = client.get("/v1/me", headers=_auth(secret))
     assert res.status_code == 401
     assert "expired" in res.json()["error"]["message"].lower()
+
+
+# --- self-serve MCP tokens (engineers connect their own agents) -------------------------------
+
+
+def test_engineer_mints_their_own_mcp_token(client: TestClient) -> None:
+    owner = _dev_sign_in(client)
+    engineer = _dev_sign_in(client)
+    org = _new_org(client, owner["accessToken"])
+    _add_membership(org["id"], engineer["actor"]["id"], "engineer")
+
+    created = client.post(
+        f"/v1/orgs/{org['slug']}/tokens",
+        json={"name": "claude-code", "kind": "mcp"},
+        headers=_auth(engineer["accessToken"]),
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["scopes"] == ["arch:read", "arch:propose", "evidence:read"]
+    assert body["createdBy"] == engineer["actor"]["id"]
+    assert body["kind"] == "mcp"
+
+    me = client.get("/v1/me", headers=_auth(body["secret"]))
+    assert me.status_code == 200
+    assert me.json()["actor"]["type"] == "agent"
+
+    ci = client.post(
+        f"/v1/orgs/{org['slug']}/tokens",
+        json={"name": "actions", "kind": "ci"},
+        headers=_auth(engineer["accessToken"]),
+    )
+    assert ci.status_code == 403
+    assert ci.json()["error"]["code"] == "OCTO_ID_403_TOKEN_KIND"
+
+    owner_token = client.post(
+        f"/v1/orgs/{org['slug']}/tokens",
+        json={"name": "actions", "kind": "ci"},
+        headers=_auth(owner["accessToken"]),
+    )
+    assert owner_token.status_code == 201
+
+    own = client.get(f"/v1/orgs/{org['slug']}/tokens", headers=_auth(engineer["accessToken"]))
+    assert [item["name"] for item in own.json()["data"]] == ["claude-code"]
+    everything = client.get(f"/v1/orgs/{org['slug']}/tokens", headers=_auth(owner["accessToken"]))
+    assert {item["name"] for item in everything.json()["data"]} == {"claude-code", "actions"}
+
+    foreign = client.delete(
+        f"/v1/orgs/{org['slug']}/tokens/{owner_token.json()['id']}",
+        headers=_auth(engineer["accessToken"]),
+    )
+    assert foreign.status_code == 404
+    assert foreign.json()["error"]["code"] == "OCTO_ID_404_TOKEN_NOT_FOUND"
+
+    revoked = client.delete(
+        f"/v1/orgs/{org['slug']}/tokens/{body['id']}",
+        headers=_auth(engineer["accessToken"]),
+    )
+    assert revoked.status_code == 204
+    assert client.get("/v1/me", headers=_auth(body["secret"])).status_code == 401
+
+
+def test_viewer_cannot_mint_an_mcp_token(client: TestClient) -> None:
+    owner = _dev_sign_in(client)
+    viewer = _dev_sign_in(client)
+    org = _new_org(client, owner["accessToken"])
+    _add_membership(org["id"], viewer["actor"]["id"], "viewer")
+
+    response = client.post(
+        f"/v1/orgs/{org['slug']}/tokens",
+        json={"name": "nope", "kind": "mcp"},
+        headers=_auth(viewer["accessToken"]),
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "OCTO_ID_403_ROLE_REQUIRED"
+
+
+def test_token_can_disable_specific_tools(client: TestClient) -> None:
+    dev = _dev_sign_in(client)
+    org = dev["organization"]["slug"]
+    created = client.post(
+        f"/v1/orgs/{org}/tokens",
+        json={
+            "name": "read-only-scan",
+            "kind": "mcp",
+            "scopes": ["arch:read", "evidence:read"],
+            "disabledTools": ["sandbox_scan", "sandbox_validate"],
+        },
+        headers=_auth(dev["accessToken"]),
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["disabledTools"] == ["sandbox_scan", "sandbox_validate"]
+
+    listed = client.get(f"/v1/orgs/{org}/tokens", headers=_auth(dev["accessToken"])).json()["data"]
+    row = next(item for item in listed if item["id"] == created.json()["id"])
+    assert row["disabledTools"] == ["sandbox_scan", "sandbox_validate"]

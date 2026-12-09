@@ -4,7 +4,7 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 
@@ -68,6 +68,8 @@ class KindSummaryOut(ApiModel):
     icon_key: str | None
     icon_url: str | None
     required_attrs: list[str]
+    #: Where it lives: global | region | vpc | subnet.
+    network_scope: str | None = None
     shape: str | None = None
     default_size: dict[str, int] | None = None
     color: dict[str, str] | None = None
@@ -89,6 +91,8 @@ class KindOut(KindSummaryOut):
     companions: list[str]
     connections: list[KindConnectionOut]
     json_schema: dict[str, Any] | None
+    #: Placement knowledge: ``{scope, summary, reach, questions: [{id, prompt, when, options}]}``.
+    network: dict[str, Any] = Field(default_factory=dict)
 
 
 class KindPageOut(ApiModel):

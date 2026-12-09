@@ -14,8 +14,9 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
+from app.modules.agents.application import requirements as reqs
 from app.modules.agents.application.catalog import AGENT_SPECS, NAMES, proposal_title, route
-from app.modules.agents.application.skills import advisor, classifier, cost, iac, security
+from app.modules.agents.application.skills import advisor, assess, classifier, cost, iac, security, tf_plan
 from app.modules.agents.application.skills.answers import describe, review_only, summary_text
 from app.modules.agents.application.skills.base import Draft, SkillContext
 from app.modules.agents.application.skills.intent import Intent, parse
@@ -62,6 +63,15 @@ SPECIALISTS: dict[str, Specialist] = {
 }
 
 
+async def _assess(ctx: SkillContext) -> None:
+    proposal = (ctx.request.context or {}).get("proposalId")
+    if not proposal:
+        await ctx.say("Pass a proposal to assess.")
+        return
+    report = await assess.assess(ctx, str(proposal))
+    await ctx.say(assess.describe(report))
+
+
 class MockRuntime:
     name = "mock"
     model = MODEL
@@ -78,6 +88,12 @@ class MockRuntime:
             proposal = await plan_and_propose(ctx, intent, steps=route(intent))
         elif request.agent == "reviewer":
             proposal = await review_only(ctx)
+        elif request.agent == assess.AGENT:
+            await _assess(ctx)  # report only (repository onboarding)
+            proposal = None
+        elif request.agent == tf_plan.AGENT:
+            await tf_plan.plan(ctx)  # the baseline plan, saved as a draft (no proposal)
+            proposal = None
         else:
             proposal = await plan_and_propose(ctx, intent, steps=[request.agent], lead=request.agent)
         reply = "".join(ctx.reply).strip()
@@ -90,6 +106,8 @@ async def plan_and_propose(
     await ctx.step("plan", lead, steps=steps)
     if lead == "planner":
         await ctx.say("Plan: " + " → ".join(NAMES[step] for step in steps) + " → Reviewer.\n\n")
+    if intent.repository_url is not None and "iac" in steps and not ctx.report.get("requirements"):
+        await reqs.assume(ctx)
     drafts: list[Draft] = []
     for step in steps:
         if lead == "planner":
@@ -99,6 +117,8 @@ async def plan_and_propose(
     ctx.report["agents"] = {draft.agent: draft.data for draft in drafts if draft.data}
     title = proposal_title(lead, intent.text)
     proposal = await finalize(ctx, drafts, title=title, agent=lead)
+    if proposal is not None:
+        reqs.record_budget_fit(ctx.report)
     await ctx.say(summary_text(drafts, proposal, ctx.report))
     return proposal
 

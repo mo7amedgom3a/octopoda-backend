@@ -8,9 +8,13 @@ from typing import Any
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
+from temporalio.api.enums.v1 import TaskQueueType
+from temporalio.api.taskqueue.v1 import TaskQueue
+from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
 from temporalio.client import Client, WorkflowUpdateFailedError
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
+from temporalio.service import RPCError
 
 from app.core.config import Settings
 from app.core.errors import ConflictError
@@ -57,6 +61,21 @@ class TemporalWorkspaceOrchestrator:
 
     async def signal(self, workflow_id: str, signal: WorkspaceSignal) -> None:
         await self._client.get_workflow_handle(workflow_id).signal(signal.value)
+
+    async def engine_connected(self) -> bool:
+        """A node worker polled the execution activity queue recently (Temporal keeps pollers for
+        about a minute). An RPC failure is not proof of absence: the start goes ahead."""
+        try:
+            described = await self._client.workflow_service.describe_task_queue(
+                DescribeTaskQueueRequest(
+                    namespace=self._client.namespace,
+                    task_queue=TaskQueue(name=self._settings.execution_task_queue),
+                    task_queue_type=TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY,
+                )
+            )
+        except RPCError:
+            return True
+        return len(described.pollers) > 0
 
     async def write_files(self, workflow_id: str, files: dict[str, str]) -> dict[str, Any]:
         # An Update (not a signal) so the caller learns whether the node wrote them.

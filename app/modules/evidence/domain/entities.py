@@ -152,11 +152,13 @@ class CostLine(Entity):
 
 
 class ScanPolicy(Entity):
-    """Per-project evidence automation (opt-in): scan each new version once edits go quiet."""
+    """Per-project evidence automation: scan each new version once edits go quiet.
+
+    On by default (a project with no saved policy is scanned); a project can opt out."""
 
     org_id: UUID
     project_id: UUID
-    auto_scan: bool = False
+    auto_scan: bool = True
     updated_by: ActorRef | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)

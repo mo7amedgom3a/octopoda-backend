@@ -51,3 +51,6 @@ class AgentKind(StrEnum):
     REVIEWER = "reviewer"  # A6 gate: validation, blast radius, destructive ops
     ADVISOR = "advisor"  # A8 reliability: DLQ, multi-AZ, backups
     CLASSIFIER = "classifier"  # A7: proposes catalog kinds for imported `generic` components
+    REPO = "repo"  # A9: reads a bound repository in a sandbox, plans it and fixes what blocks the plan
+    TERRAFORM = "terraform"  # A10: writes the Terraform generation plan a person approves
+    ASSESS = "assess"  # onboarding: security, cost, reliability and review of a proposal (report only)

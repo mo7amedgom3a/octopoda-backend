@@ -19,6 +19,7 @@ from app.api.deps import (
     ProjectContext,
     ProposalContext,
     ProposalImpactServiceDep,
+    QuickCheckServiceDep,
     ReadServiceDep,
     RunContext,
     RunServiceDep,
@@ -145,6 +146,28 @@ async def findings_delta(
         head_ref=to_ref,
     )
     return schemas.FindingsDeltaOut.of(base, head, delta)
+
+
+@router.get(
+    "/architectures/{architecture}/checks",
+    response_model=schemas.QuickChecksOut,
+    response_model_by_alias=True,
+    summary="Quick security checks on the live graph (or a proposal's graph); instant, not stored",
+)
+async def quick_checks(
+    ctx: ArchitectureContext,
+    service: QuickCheckServiceDep,
+    proposal: Annotated[str | None, Query(description="Check this proposal's result (`prp_…`)")] = None,
+) -> schemas.QuickChecksOut:
+    if proposal is None:
+        report = await service.head(ctx.actor, ctx.architecture.id)
+    else:
+        try:
+            proposal_id = decode(proposal, IdPrefix.PROPOSAL)
+        except ValueError as exc:
+            raise NotFoundError("Proposal not found", code=ERROR_NOT_FOUND) from exc
+        report = await service.proposal(ctx.actor, ctx.architecture.id, proposal_id)
+    return schemas.QuickChecksOut.of(report)
 
 
 @router.get(

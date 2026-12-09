@@ -16,6 +16,56 @@ placement:
   allowedParents:
     - {kind: aws_subnet, via: subnet_id, required: true}
 
+
+network:
+  summary: Lives in one subnet (one AZ). Private subnets keep it off the internet; public subnets give it a public IP.
+  reach: Other services reach it through a security-group reference on its port; people through SSM, an Instance Connect Endpoint or a bastion.
+  questions:
+    - id: tier
+      prompt: Should the instance be public or private?
+      why: Decides whether it is reachable from the internet at all.
+      options:
+        - id: private
+          label: Private subnet (recommended)
+          effect: No public IP. Only resources inside the VPC can reach it; you connect with Session Manager or an Instance Connect Endpoint, and it needs a NAT gateway (or VPC endpoints) to reach the internet.
+          recommended: true
+        - id: public
+          label: Public subnet
+          effect: Gets a public IP in a subnet routed to an internet gateway. Anything its security group allows is open to the internet; prefer a load balancer in front of a web server.
+    - id: access
+      prompt: A private instance can't be reached from outside the VPC. How will you connect to it?
+      why: Without a path in, a private instance can only be managed by automation.
+      when: {tier: private}
+      options:
+        - id: ssm
+          label: Systems Manager Session Manager (recommended)
+          effect: No inbound port at all. Adds an IAM instance profile with AmazonSSMManagedInstanceCore and, when the VPC has no NAT gateway, VPC endpoints for ssm, ssmmessages and ec2messages. Sessions are logged.
+          recommended: true
+        - id: eic
+          label: EC2 Instance Connect Endpoint
+          effect: Adds an Instance Connect Endpoint in the subnet; SSH (22) is allowed only from the endpoint's security group. IAM-authorised SSH with no public IP and no bastion.
+        - id: bastion
+          label: Bastion host
+          effect: Adds a small public bastion; SSH (22) to the instance only from the bastion's security group. One more internet-facing server to patch.
+        - id: none
+          label: No interactive access
+          effect: Nothing to connect with; the instance is configured by user data or automation only.
+    - id: inbound
+      prompt: What may reach the public instance from the internet?
+      why: A public IP alone opens nothing; the security group decides.
+      when: {tier: public}
+      options:
+        - id: web
+          label: Web traffic (HTTP 80, HTTPS 443)
+          effect: Opens 80 and 443 to 0.0.0.0/0. Everything else stays closed; manage it with Session Manager.
+          recommended: true
+        - id: ssh-admin
+          label: SSH (22) from an admin IP range
+          effect: Opens 22 to one CIDR you replace with your office or VPN range. Never use 0.0.0.0/0 for SSH.
+        - id: none
+          label: Nothing inbound
+          effect: Public IP for outbound only; manage it with Session Manager.
+
 ui:
   shape: node
   defaultSize: {width: 200, height: 72}
@@ -32,6 +82,11 @@ schema:
 
 connections:
   outbound:
+    # The security-group rule (the database allows the client's group) is written by placement.
+    - to: aws_db_instance
+      intents: [reads_writes, reads_from]
+    - to: aws_rds_cluster
+      intents: [reads_writes, reads_from]
     - to: aws_security_group
       intents: [secured_by]
       compiles: [sg_attachment]

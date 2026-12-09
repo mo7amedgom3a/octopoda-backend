@@ -2,16 +2,21 @@
 
 The cost engine is pure and offline once its SKUs are loaded; evidence only converts a version
 snapshot into its input shape and maps the result back. No Infracost, no pricing API call.
+
+The architecture's saved usage assumptions (profile, workload, per-component usage applied from a
+cost scenario) are used too, so a stored snapshot prices the same workload as the live estimate.
 """
 
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from app.core.ids import IdPrefix, encode
 from app.modules.cost.ports.inbound import (
     ConnectionSpec,
     CostInput,
     CostPort,
     ServiceSpec,
+    UsageAssumptions,
     UsageProfileName,
 )
 from app.modules.evidence.ports.outbound import (
@@ -41,9 +46,16 @@ def _intent(value: str) -> Intent:
         return Intent.ROUTES_TO
 
 
-def cost_input(graph: VersionGraph, *, provider: Provider, region: str) -> CostInput:
+def cost_input(
+    graph: VersionGraph,
+    *,
+    provider: Provider,
+    region: str,
+    assumptions: UsageAssumptions | None = None,
+) -> CostInput:
     """Version snapshot → engine input. Ids stay UUID strings so lines map straight back."""
     known = {component.id for component in graph.components}
+    usage = assumptions.service_usage if assumptions else {}
     services = tuple(
         ServiceSpec(
             id=str(component.id),
@@ -52,6 +64,7 @@ def cost_input(graph: VersionGraph, *, provider: Provider, region: str) -> CostI
             parent_id=str(component.parent_id) if component.parent_id in known else None,
             owner_id=str(component.owner_id) if component.owner_id in known else None,
             config=dict(component.overrides),
+            usage=dict(usage.get(encode(IdPrefix.COMPONENT, component.id)) or {}),
         )
         for component in graph.components
     )
@@ -71,7 +84,8 @@ def cost_input(graph: VersionGraph, *, provider: Provider, region: str) -> CostI
         connections=connections,
         default_region=region,
         provider=provider,
-        profile=DEFAULT_PROFILE,
+        profile=assumptions.profile if assumptions else DEFAULT_PROFILE,
+        usage_overrides=dict(assumptions.usage_overrides) if assumptions else {},
     )
 
 
@@ -80,7 +94,10 @@ class CostPricer:
         self._cost = cost
 
     async def estimate(self, graph: VersionGraph, *, provider: Provider, region: str) -> PricedEstimate:
-        result = await self._cost.estimate(cost_input(graph, provider=provider, region=region))
+        assumptions = await self._cost.usage_assumptions(graph.architecture_id)
+        result = await self._cost.estimate(
+            cost_input(graph, provider=provider, region=region, assumptions=assumptions)
+        )
         return PricedEstimate(
             lines=tuple(
                 PricedLine(

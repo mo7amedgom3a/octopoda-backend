@@ -11,6 +11,7 @@ _WORDS = {
     "dlq": r"\b(dlq|dead[- ]?letter|retr(?:y|ies))\b",
     "bucket": r"\b(buckets?|s3|storage|files?|uploads?|images?|invoices?|objects?)\b",
     "database": r"\b(databases?|db|postgres\w*|rds|mysql|sql)\b",
+    "server": r"\b(ec2|instances?|servers?|vms?|virtual machines?|bastion|jump ?box)\b",
 }
 _PRODUCTION = re.compile(
     r"\b(production|prod|production[- ]ready|\d+k?\s*rps|scal\w+|highly available|ha|resilien\w*)\b"

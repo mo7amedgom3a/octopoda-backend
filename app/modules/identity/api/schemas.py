@@ -79,7 +79,11 @@ class TokenOut(ApiModel):
     token_prefix: str
     scopes: list[str]
     project_ids: list[str] | None = None
+    #: Tool names switched off on this token (an empty list means every scoped tool is available).
+    disabled_tools: list[str] = Field(default_factory=list)
     created_at: datetime
+    #: The person who minted it (``usr_…``); ``None`` for pre-migration tokens.
+    created_by: str | None = None
     expires_at: datetime | None = None
     revoked_at: datetime | None = None
     last_used_at: datetime | None = None
@@ -100,3 +104,5 @@ class CreateTokenIn(ApiModel):
     scopes: list[Scope] | None = None
     project_ids: list[str] | None = None
     expires_at: datetime | None = None
+    #: Optional per-tool switches (e.g. ["sandbox_scan", "propose_changes"]).
+    disabled_tools: list[str] | None = Field(default=None, max_length=50)

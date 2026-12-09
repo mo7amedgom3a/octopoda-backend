@@ -127,7 +127,7 @@ def _snapshot(ops: list[dict[str, Any]]) -> VersionSnapshot:
     )
 
 
-async def _render(path: Path, workdir: Path):
+async def _render(path: Path, workdir: Path, layout: str = "flat"):
     source = await asyncio.to_thread(path.read_text, encoding="utf-8")
     document, parse_diagnostics = parse(source)
     resolved, diagnostics = check(document, kind_index(), architecture_name=path.stem)
@@ -137,7 +137,7 @@ async def _render(path: Path, workdir: Path):
     compiled = compile_document(document, resolved, GraphModel([]))
     assert compiled.diagnostics == [], [item.message for item in compiled.diagnostics]
     snapshot = _snapshot(compiled.ops)
-    exporter = TerraformExporter(_Snapshots(snapshot), _Kinds(terraform_factories.rules()))
+    exporter = TerraformExporter(_Snapshots(snapshot), _Kinds(terraform_factories.rules()), layout=layout)
     module = await exporter.render(ORG, ARCH, VERSION)
     assert module is not None
     assert [item for item in module.diagnostics if item.level == "error"] == []
@@ -249,13 +249,14 @@ async def test_octopoda_platform_reference_architecture(tmp_path) -> None:
     assert 'resource "aws_dynamodb_table"' in text
     assert 'resource "aws_sqs_queue"' in text
     assert 'resource "aws_cloudwatch_event_rule"' in text
-    assert "aws_apigatewayv2_integration.platform-api-platform-api-fn-integration.id" in module.files[
-        "apigatewayv2_route.tf"
-    ]
+    assert (
+        "aws_apigatewayv2_integration.platform-api-platform-api-fn-integration.id"
+        in module.files["apigatewayv2_route.tf"]
+    )
     # CloudFront serves the S3 web app and uses the ACM certificate; Route 53 aliases it.
-    assert "aws_s3_bucket.platform-web.bucket_regional_domain_name" in module.files[
-        "cloudfront_distribution.tf"
-    ]
+    assert (
+        "aws_s3_bucket.platform-web.bucket_regional_domain_name" in module.files["cloudfront_distribution.tf"]
+    )
     assert "aws_acm_certificate.platform-cert.arn" in module.files["cloudfront_distribution.tf"]
     assert "aws_cloudfront_distribution.platform-cdn" in module.files["route53_record.tf"]
     # AgentCore and Bedrock are logical containers: no Terraform resource of their own, children
@@ -264,9 +265,7 @@ async def test_octopoda_platform_reference_architecture(tmp_path) -> None:
     assert 'resource "aws_bedrock"' not in text
     assert "platform-runtime" in module.files["bedrockagentcore_agent_runtime.tf"]
     assert "platform-tools-target" in module.files["bedrockagentcore_gateway_target.tf"]
-    assert "aws_lambda_function.platform-tools.arn" in module.files[
-        "bedrockagentcore_gateway_target.tf"
-    ]
+    assert "aws_lambda_function.platform-tools.arn" in module.files["bedrockagentcore_gateway_target.tf"]
     assert "platform-agent" in module.files["bedrockagent_agent.tf"]
     assert "platform-kb" in module.files["bedrockagent_knowledge_base.tf"]
     assert "platform-vectors-index" in module.files["bedrockagent_knowledge_base.tf"]
@@ -282,9 +281,10 @@ async def test_octopoda_architecture_uses_lambda_agentcore_and_rds(tmp_path) -> 
     # The application database is RDS, not DynamoDB.
     assert 'resource "aws_db_instance"' in text
     assert "aws_db_subnet_group.octopoda-db-subnets.name" in module.files["db_instance.tf"]
-    assert "aws_subnet.octopoda-private-a.id, aws_subnet.octopoda-private-b.id" in module.files[
-        "db_subnet_group.tf"
-    ]
+    assert (
+        "aws_subnet.octopoda-private-a.id, aws_subnet.octopoda-private-b.id"
+        in module.files["db_subnet_group.tf"]
+    )
     assert "aws_db_parameter_group.octopoda-db-params.name" in module.files["db_instance.tf"]
     assert "aws_dynamodb_table" not in text
     # Sandboxes are EC2; there is no ECS service/task.
@@ -297,21 +297,21 @@ async def test_octopoda_architecture_uses_lambda_agentcore_and_rds(tmp_path) -> 
     assert "aws_subnet.octopoda-private-a.id" in module.files["lambda_function.tf"]
     assert "aws_security_group.octopoda-db-sg.id" in module.files["lambda_function.tf"]
     assert 'resource "aws_apigatewayv2_api"' in text
-    assert "aws_lambda_function.octopoda-tools.arn" in module.files[
-        "bedrockagentcore_gateway_target.tf"
-    ]
-    assert "aws_ecr_repository.octopoda-agent-image.repository_url" in module.files[
-        "bedrockagentcore_agent_runtime.tf"
-    ]
+    assert "aws_lambda_function.octopoda-tools.arn" in module.files["bedrockagentcore_gateway_target.tf"]
+    assert (
+        "aws_ecr_repository.octopoda-agent-image.repository_url"
+        in module.files["bedrockagentcore_agent_runtime.tf"]
+    )
     assert 'resource "aws_agentcore"' not in text
     assert 'resource "aws_bedrock"' not in text
     # AgentCore is the agent host; Bedrock supplies models, guardrails and retrieval.
     assert "aws_bedrockagent_agent" not in text
     # Shared data plane: S3 artifacts/docs and the S3 Vectors index.
     assert 'resource "aws_s3_bucket"' in text
-    assert "aws_s3vectors_index.octopoda-vectors-index.index_arn" in module.files[
-        "bedrockagent_knowledge_base.tf"
-    ]
+    assert (
+        "aws_s3vectors_index.octopoda-vectors-index.index_arn"
+        in module.files["bedrockagent_knowledge_base.tf"]
+    )
 
 
 @pytest.mark.skipif(not DAR.is_file(), reason="Dar Al-Oud fixture is missing")
@@ -337,7 +337,21 @@ async def test_dar_al_oud_store_uses_public_s3_lambda_and_aurora(tmp_path) -> No
     assert 'resource "aws_db_instance"' not in text
     assert "db.serverless" in module.files["rds_cluster_instance.tf"]
     assert "serverlessv2_scaling_configuration" in module.files["rds_cluster.tf"]
-    assert "aws_subnet.dar-private-a.id, aws_subnet.dar-private-b.id" in module.files[
-        "db_subnet_group.tf"
-    ]
+    assert "aws_subnet.dar-private-a.id, aws_subnet.dar-private-b.id" in module.files["db_subnet_group.tf"]
     assert "aws_kms_key.dar-key.arn" in module.files["rds_cluster.tf"]
+
+
+@pytest.mark.parametrize("fixture", [CLOUD, AI, PLATFORM], ids=["cloud", "ai", "platform"])
+async def test_reference_architecture_module_layout(fixture: Path, tmp_path) -> None:
+    """The root + domain-module tree of each reference architecture passes fmt + validate."""
+    if not await asyncio.to_thread(fixture.is_file):
+        pytest.skip("fixture is missing")
+    module = await _render(fixture, tmp_path / fixture.stem, layout="modules")
+
+    assert {"main.tf", "providers.tf", "variables.tf", "versions.tf"} <= set(module.files)
+    assert any(path.startswith("modules/") for path in module.files)
+    # Every rendered resource lives in a module, and its address says which one.
+    assert all(address.startswith("module.") for address in module.addresses)
+    for path, content in module.files.items():
+        if path.startswith("modules/") and path.endswith("main.tf"):
+            assert 'resource "' in content

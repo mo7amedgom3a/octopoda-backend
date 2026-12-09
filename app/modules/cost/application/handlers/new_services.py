@@ -179,12 +179,31 @@ def price_secrets(service: ServiceSpec, scope: PricingScope) -> None:
     )
 
 
+def _running_tasks(service: ServiceSpec, scope: PricingScope) -> Decimal | None:
+    """Sum of ``desired_count`` over the ECS services that run this task definition, or ``None``.
+
+    A service names its task definition by handle (``task_definition = "orders-task"``), by the
+    task's family, or by id; the cost input carries the handle as the service name.
+    """
+    names = {service.id, service.handle, service.name, str(service.config.get("family") or "")} - {""}
+    total: Decimal | None = None
+    for ecs in scope.graph.of_type("aws_ecs_service"):
+        if str(ecs.config.get("task_definition") or "") not in names:
+            continue
+        desired = config_num(ecs, "desired_count")
+        total = (total or Decimal(0)) + Decimal(str(desired if desired is not None else 1))
+    return total
+
+
 def price_ecs_task(service: ServiceSpec, scope: PricingScope) -> None:
     cpu = Decimal(str(config_num(service, "cpu") or 256))
     memory = Decimal(str(config_num(service, "memory") or 512))
-    vcpu = cpu / 1024
-    gb = memory / 1024
-    scope.assume("Each ECS task definition is priced as one continuously running Fargate task.")
+    tasks = _running_tasks(service, scope)
+    if tasks is None:
+        tasks = Decimal(1)
+        scope.assume("A task definition no ECS service runs is priced as one always-on Fargate task.")
+    vcpu = cpu / 1024 * tasks
+    gb = memory / 1024 * tasks
     scope.charge(
         service,
         label="Fargate vCPU hours",
@@ -193,7 +212,7 @@ def price_ecs_task(service: ServiceSpec, scope: PricingScope) -> None:
         sku_code="vcpu.hours",
         quantity=HOURS_PER_MONTH,
         multiplier=vcpu,
-        explain=lambda f: f"{f} ({vcpu} vCPU)",
+        explain=lambda f: f"{f} ({vcpu} vCPU across {tasks} task(s))",
     )
     scope.charge(
         service,
@@ -203,7 +222,7 @@ def price_ecs_task(service: ServiceSpec, scope: PricingScope) -> None:
         sku_code="gb.hours",
         quantity=HOURS_PER_MONTH,
         multiplier=gb,
-        explain=lambda f: f"{f} ({gb} GB)",
+        explain=lambda f: f"{f} ({gb} GB across {tasks} task(s))",
     )
 
 

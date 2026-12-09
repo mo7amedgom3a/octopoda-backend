@@ -102,6 +102,11 @@ class AgentResumeIn(ApiModel):
         default=None, max_length=8000, description="the answer to the agent's question"
     )
     approve: bool | None = Field(default=None, description="for an approval interrupt: go ahead or not")
+    answers: dict[str, str | list[str]] | None = Field(
+        default=None,
+        description="for a choices interrupt: question id → the chosen option id(s)",
+    )
+    note: str | None = Field(default=None, max_length=1000, description="optional context with the choices")
 
 
 class AgentSessionOut(ApiModel):

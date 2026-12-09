@@ -37,22 +37,27 @@ RULES = {
 }
 
 
+def _type(address: str) -> str:
+    """`module.data.aws_s3_bucket.x` (module tree) or `aws_s3_bucket.x` → `aws_s3_bucket`."""
+    return next((part for part in address.split(".") if part.startswith("aws_")), "")
+
+
 class FakeSandbox:
     """Checkov findings derived from the rendered addresses, so they map onto real components."""
 
     async def run(self, plan: Any) -> SandboxResult:
         checks = [
             {
-                "check_id": RULES[address.split(".")[0]][0],
+                "check_id": RULES[_type(address)][0],
                 "check_name": f"Rule for {address}",
-                "severity": RULES[address.split(".")[0]][1],
+                "severity": RULES[_type(address)][1],
                 "resource": address,
                 "file_path": "main.tf",
                 "file_line_range": [1, 5],
                 "check_type": "terraform",
             }
             for address in plan.addresses
-            if address.split(".")[0] in RULES
+            if _type(address) in RULES
         ]
         return SandboxResult(
             commands=(
@@ -129,6 +134,7 @@ def _purge() -> Iterator[None]:
         orgs = "SELECT id FROM identity.organizations WHERE slug LIKE 'agt-%'"
         users = "SELECT id FROM identity.users WHERE email LIKE 'dev+agt%@octopoda.local'"
         tables = (
+            "terraform.plans",
             "agents.tool_calls",
             "agents.messages",
             "agents.runs",
@@ -303,9 +309,25 @@ def test_catalog_lists_the_agents_and_has_no_apply_tool(client: TestClient) -> N
     tenant = _tenant(client)
     catalog = client.get("/v1/agents", headers=_auth(tenant["token"])).json()
     assert catalog["runtime"] == "mock"
-    assert [agent["code"] for agent in catalog["agents"]] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"]
+    assert [agent["code"] for agent in catalog["agents"]] == [
+        "A1",
+        "A2",
+        "A3",
+        "A4",
+        "A5",
+        "A6",
+        "A6+",  # assess (git onboarding): report only, no writes
+        "A7",
+        "A8",
+        "A9",
+        "A10",
+    ]
     tools = {tool["name"]: tool for tool in catalog["tools"]}
-    assert [name for name, tool in tools.items() if tool["writes"]] == ["propose_changes"]
+    # The only writes: a proposal (a person accepts it) and a draft generation plan (a person approves it).
+    assert [name for name, tool in tools.items() if tool["writes"]] == [
+        "propose_changes",
+        "save_terraform_plan",
+    ]
     assert not any("apply" in name or "delete" in name for name in tools)
     assert "agent.proposal" in catalog["streamEvents"]
 
@@ -567,3 +589,33 @@ def test_a_running_sandbox_check_gets_a_view_ticket(client: TestClient) -> None:
         assert len(terminals.asked) == 1
     finally:
         client.app.dependency_overrides.pop(get_agent_sandbox_terminal, None)  # type: ignore[attr-defined]
+
+
+def test_the_terraform_planner_drafts_a_plan_people_approve(client: TestClient) -> None:
+    tenant = _tenant(client)
+    session = _session(client, tenant)
+    built = _ask(client, tenant, session, "Add an S3 bucket for invoices", agent="iac")
+    assert built["proposalId"], built
+    _accept(client, tenant, built["proposalId"])
+
+    planned = _ask(client, tenant, session, "Plan the Terraform", agent="terraform")
+    assert planned["status"] == "succeeded", planned
+    assert planned["proposalId"] is None
+    tools = [call["tool"] for call in planned["toolCalls"]]
+    assert tools[:2] == ["terraform_plan_context", "check_terraform_spec"]
+    assert tools[-1] == "save_terraform_plan"
+    plan_id = planned["report"]["terraformPlan"]["planId"]
+    assert plan_id.startswith("tfp_")
+
+    headers = _auth(tenant["token"])
+    plans = client.get(f"/v1/architectures/{tenant['arc']}/terraform-plans", headers=headers).json()
+    assert plans["latest"]["id"] == plan_id and plans["latest"]["status"] == "draft"
+    assert plans["latest"]["createdBy"]["type"] == "agent"
+    assert plans["approved"] is None
+    approved = client.post(
+        f"/v1/architectures/{tenant['arc']}/terraform-plans/{plan_id}/approve", headers=headers
+    )
+    assert approved.status_code == 200, approved.text
+    live = client.get(f"/v1/architectures/{tenant['arc']}/terraform", headers=headers).json()
+    assert live["reviewed"] is True and live["planId"] == plan_id
+    assert "README.md" in {item["path"] for item in live["files"]}

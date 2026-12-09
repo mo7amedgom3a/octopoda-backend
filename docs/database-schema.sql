@@ -157,6 +157,61 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: checkpoint_blobs; Type: TABLE; Schema: agents; Owner: -
+--
+
+CREATE TABLE agents.checkpoint_blobs (
+    thread_id text NOT NULL,
+    checkpoint_ns text DEFAULT ''::text NOT NULL,
+    channel text NOT NULL,
+    version text NOT NULL,
+    type text NOT NULL,
+    blob bytea
+);
+
+
+--
+-- Name: checkpoint_migrations; Type: TABLE; Schema: agents; Owner: -
+--
+
+CREATE TABLE agents.checkpoint_migrations (
+    v integer NOT NULL
+);
+
+
+--
+-- Name: checkpoint_writes; Type: TABLE; Schema: agents; Owner: -
+--
+
+CREATE TABLE agents.checkpoint_writes (
+    thread_id text NOT NULL,
+    checkpoint_ns text DEFAULT ''::text NOT NULL,
+    checkpoint_id text NOT NULL,
+    task_id text NOT NULL,
+    idx integer NOT NULL,
+    channel text NOT NULL,
+    type text,
+    blob bytea NOT NULL,
+    task_path text DEFAULT ''::text NOT NULL
+);
+
+
+--
+-- Name: checkpoints; Type: TABLE; Schema: agents; Owner: -
+--
+
+CREATE TABLE agents.checkpoints (
+    thread_id text NOT NULL,
+    checkpoint_ns text DEFAULT ''::text NOT NULL,
+    checkpoint_id text NOT NULL,
+    parent_checkpoint_id text,
+    type text,
+    checkpoint jsonb NOT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb NOT NULL
+);
+
+
+--
 -- Name: knowledge_chunks; Type: TABLE; Schema: agents; Owner: -
 --
 
@@ -169,7 +224,28 @@ CREATE TABLE agents.knowledge_chunks (
     region character varying(32),
     content text NOT NULL,
     metadata jsonb NOT NULL,
-    embedding public.vector(1536) NOT NULL,
+    embedding public.vector(1024),
+    created_at timestamp with time zone NOT NULL,
+    title text NOT NULL,
+    content_hash character varying(64) NOT NULL
+);
+
+
+--
+-- Name: llm_calls; Type: TABLE; Schema: agents; Owner: -
+--
+
+CREATE TABLE agents.llm_calls (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    agent character varying(32) NOT NULL,
+    node character varying(64) NOT NULL,
+    model character varying(128) NOT NULL,
+    input_tokens integer NOT NULL,
+    output_tokens integer NOT NULL,
+    latency_ms integer NOT NULL,
+    cost_micros bigint NOT NULL,
     created_at timestamp with time zone NOT NULL
 );
 
@@ -208,7 +284,8 @@ CREATE TABLE agents.runs (
     started_at timestamp with time zone NOT NULL,
     finished_at timestamp with time zone,
     agent character varying(32) NOT NULL,
-    report jsonb
+    report jsonb,
+    last_seq integer NOT NULL
 );
 
 
@@ -678,6 +755,21 @@ CREATE TABLE cost.skus (
 
 
 --
+-- Name: usage_assumptions; Type: TABLE; Schema: cost; Owner: -
+--
+
+CREATE TABLE cost.usage_assumptions (
+    architecture_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    profile character varying(16) NOT NULL,
+    usage_overrides jsonb NOT NULL,
+    service_usage jsonb NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
+
+
+--
 -- Name: cost_estimates; Type: TABLE; Schema: evidence; Owner: -
 --
 
@@ -908,7 +1000,8 @@ CREATE TABLE execution.workspaces (
     ready_at timestamp with time zone,
     deleted_at timestamp with time zone,
     created_at timestamp with time zone NOT NULL,
-    updated_at timestamp with time zone NOT NULL
+    updated_at timestamp with time zone NOT NULL,
+    architecture_id uuid
 );
 
 
@@ -929,6 +1022,23 @@ CREATE TABLE git.ci_syncs (
     report jsonb,
     verdict character varying(32),
     created_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: installations; Type: TABLE; Schema: git; Owner: -
+--
+
+CREATE TABLE git.installations (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    provider character varying(32) NOT NULL,
+    external_id character varying(64) NOT NULL,
+    account_login text NOT NULL,
+    account_type character varying(32) NOT NULL,
+    status character varying(32) NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL
 );
 
 
@@ -968,7 +1078,9 @@ CREATE TABLE git.pull_requests (
     opened_at timestamp with time zone,
     merged_at timestamp with time zone,
     created_at timestamp with time zone NOT NULL,
-    updated_at timestamp with time zone NOT NULL
+    updated_at timestamp with time zone NOT NULL,
+    ci_sync_id uuid,
+    base_branch text NOT NULL
 );
 
 
@@ -989,7 +1101,10 @@ CREATE TABLE git.repositories (
     disconnected_at timestamp with time zone,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
-    architecture_id uuid
+    architecture_id uuid,
+    installation_id uuid,
+    root_paths jsonb,
+    branches jsonb
 );
 
 
@@ -1338,6 +1453,28 @@ CREATE TABLE terraform.import_jobs (
 
 
 --
+-- Name: plans; Type: TABLE; Schema: terraform; Owner: -
+--
+
+CREATE TABLE terraform.plans (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    architecture_id uuid NOT NULL,
+    base_revision integer NOT NULL,
+    spec jsonb NOT NULL,
+    status character varying(16) NOT NULL,
+    summary text,
+    validation jsonb,
+    run_id uuid,
+    created_by jsonb NOT NULL,
+    approved_by jsonb,
+    approved_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
+
+
+--
 -- Name: share_links; Type: TABLE; Schema: versions; Owner: -
 --
 
@@ -1629,11 +1766,51 @@ CREATE TABLE warehouse.revisions (
 
 
 --
+-- Name: checkpoint_blobs checkpoint_blobs_pkey; Type: CONSTRAINT; Schema: agents; Owner: -
+--
+
+ALTER TABLE ONLY agents.checkpoint_blobs
+    ADD CONSTRAINT checkpoint_blobs_pkey PRIMARY KEY (thread_id, checkpoint_ns, channel, version);
+
+
+--
+-- Name: checkpoint_migrations checkpoint_migrations_pkey; Type: CONSTRAINT; Schema: agents; Owner: -
+--
+
+ALTER TABLE ONLY agents.checkpoint_migrations
+    ADD CONSTRAINT checkpoint_migrations_pkey PRIMARY KEY (v);
+
+
+--
+-- Name: checkpoint_writes checkpoint_writes_pkey; Type: CONSTRAINT; Schema: agents; Owner: -
+--
+
+ALTER TABLE ONLY agents.checkpoint_writes
+    ADD CONSTRAINT checkpoint_writes_pkey PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx);
+
+
+--
+-- Name: checkpoints checkpoints_pkey; Type: CONSTRAINT; Schema: agents; Owner: -
+--
+
+ALTER TABLE ONLY agents.checkpoints
+    ADD CONSTRAINT checkpoints_pkey PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id);
+
+
+--
 -- Name: knowledge_chunks pk_knowledge_chunks; Type: CONSTRAINT; Schema: agents; Owner: -
 --
 
 ALTER TABLE ONLY agents.knowledge_chunks
     ADD CONSTRAINT pk_knowledge_chunks PRIMARY KEY (id);
+
+
+--
+-- Name: llm_calls pk_llm_calls; Type: CONSTRAINT; Schema: agents; Owner: -
+--
+
+ALTER TABLE ONLY agents.llm_calls
+    ADD CONSTRAINT pk_llm_calls PRIMARY KEY (id);
 
 
 --
@@ -1885,6 +2062,14 @@ ALTER TABLE ONLY cost.skus
 
 
 --
+-- Name: usage_assumptions pk_usage_assumptions; Type: CONSTRAINT; Schema: cost; Owner: -
+--
+
+ALTER TABLE ONLY cost.usage_assumptions
+    ADD CONSTRAINT pk_usage_assumptions PRIMARY KEY (architecture_id);
+
+
+--
 -- Name: cost_estimates pk_cost_estimates; Type: CONSTRAINT; Schema: evidence; Owner: -
 --
 
@@ -1986,6 +2171,14 @@ ALTER TABLE ONLY execution.workspaces
 
 ALTER TABLE ONLY git.ci_syncs
     ADD CONSTRAINT pk_ci_syncs PRIMARY KEY (id);
+
+
+--
+-- Name: installations pk_installations; Type: CONSTRAINT; Schema: git; Owner: -
+--
+
+ALTER TABLE ONLY git.installations
+    ADD CONSTRAINT pk_installations PRIMARY KEY (id);
 
 
 --
@@ -2157,6 +2350,14 @@ ALTER TABLE ONLY terraform.import_jobs
 
 
 --
+-- Name: plans pk_plans; Type: CONSTRAINT; Schema: terraform; Owner: -
+--
+
+ALTER TABLE ONLY terraform.plans
+    ADD CONSTRAINT pk_plans PRIMARY KEY (id);
+
+
+--
 -- Name: share_links pk_share_links; Type: CONSTRAINT; Schema: versions; Owner: -
 --
 
@@ -2261,6 +2462,27 @@ ALTER TABLE ONLY warehouse.revisions
 
 
 --
+-- Name: checkpoint_blobs_thread_id_idx; Type: INDEX; Schema: agents; Owner: -
+--
+
+CREATE INDEX checkpoint_blobs_thread_id_idx ON agents.checkpoint_blobs USING btree (thread_id);
+
+
+--
+-- Name: checkpoint_writes_thread_id_idx; Type: INDEX; Schema: agents; Owner: -
+--
+
+CREATE INDEX checkpoint_writes_thread_id_idx ON agents.checkpoint_writes USING btree (thread_id);
+
+
+--
+-- Name: checkpoints_thread_id_idx; Type: INDEX; Schema: agents; Owner: -
+--
+
+CREATE INDEX checkpoints_thread_id_idx ON agents.checkpoints USING btree (thread_id);
+
+
+--
 -- Name: ix_knowledge_chunks_corpus_service_region; Type: INDEX; Schema: agents; Owner: -
 --
 
@@ -2279,6 +2501,27 @@ CREATE INDEX ix_knowledge_chunks_embedding ON agents.knowledge_chunks USING hnsw
 --
 
 CREATE INDEX ix_knowledge_chunks_org_id_corpus ON agents.knowledge_chunks USING btree (org_id, corpus);
+
+
+--
+-- Name: ix_knowledge_chunks_tsv; Type: INDEX; Schema: agents; Owner: -
+--
+
+CREATE INDEX ix_knowledge_chunks_tsv ON agents.knowledge_chunks USING gin (((setweight(to_tsvector('english'::regconfig, COALESCE(title, ''::text)), 'A'::"char") || setweight(to_tsvector('english'::regconfig, COALESCE(content, ''::text)), 'B'::"char"))));
+
+
+--
+-- Name: ix_llm_calls_org_id_created_at; Type: INDEX; Schema: agents; Owner: -
+--
+
+CREATE INDEX ix_llm_calls_org_id_created_at ON agents.llm_calls USING btree (org_id, created_at);
+
+
+--
+-- Name: ix_llm_calls_run_id; Type: INDEX; Schema: agents; Owner: -
+--
+
+CREATE INDEX ix_llm_calls_run_id ON agents.llm_calls USING btree (run_id);
 
 
 --
@@ -2335,6 +2578,13 @@ CREATE INDEX ix_tool_calls_run_id ON agents.tool_calls USING btree (run_id);
 --
 
 CREATE INDEX ix_tool_calls_session_id ON agents.tool_calls USING btree (session_id);
+
+
+--
+-- Name: uq_knowledge_chunks_org_id_corpus_source_uri_content_hash; Type: INDEX; Schema: agents; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_knowledge_chunks_org_id_corpus_source_uri_content_hash ON agents.knowledge_chunks USING btree (org_id, corpus, source_uri, content_hash) NULLS NOT DISTINCT;
 
 
 --
@@ -2548,6 +2798,13 @@ CREATE INDEX ix_skus_provider_region ON cost.skus USING btree (provider, region)
 
 
 --
+-- Name: ix_usage_assumptions_org_id; Type: INDEX; Schema: cost; Owner: -
+--
+
+CREATE INDEX ix_usage_assumptions_org_id ON cost.usage_assumptions USING btree (org_id);
+
+
+--
 -- Name: uq_price_sources_provider_kind_name; Type: INDEX; Schema: cost; Owner: -
 --
 
@@ -2744,6 +3001,13 @@ CREATE INDEX ix_terminal_tickets_org_id_workspace_id_issued_at ON execution.term
 
 
 --
+-- Name: ix_workspaces_org_id_architecture_id_created_at; Type: INDEX; Schema: execution; Owner: -
+--
+
+CREATE INDEX ix_workspaces_org_id_architecture_id_created_at ON execution.workspaces USING btree (org_id, architecture_id, created_at);
+
+
+--
 -- Name: ix_workspaces_org_id_project_id_created_at; Type: INDEX; Schema: execution; Owner: -
 --
 
@@ -2786,10 +3050,24 @@ CREATE INDEX ix_ci_syncs_repository_id_commit_sha ON git.ci_syncs USING btree (r
 
 
 --
+-- Name: ix_installations_org_id_status; Type: INDEX; Schema: git; Owner: -
+--
+
+CREATE INDEX ix_installations_org_id_status ON git.installations USING btree (org_id, status);
+
+
+--
 -- Name: ix_pr_comments_org_id_repository_id_pr_number; Type: INDEX; Schema: git; Owner: -
 --
 
 CREATE INDEX ix_pr_comments_org_id_repository_id_pr_number ON git.pr_comments USING btree (org_id, repository_id, pr_number);
+
+
+--
+-- Name: ix_pull_requests_ci_sync_id; Type: INDEX; Schema: git; Owner: -
+--
+
+CREATE INDEX ix_pull_requests_ci_sync_id ON git.pull_requests USING btree (ci_sync_id);
 
 
 --
@@ -2807,17 +3085,17 @@ CREATE INDEX ix_pull_requests_proposal_id ON git.pull_requests USING btree (prop
 
 
 --
--- Name: ix_pull_requests_repository_id_number; Type: INDEX; Schema: git; Owner: -
---
-
-CREATE INDEX ix_pull_requests_repository_id_number ON git.pull_requests USING btree (repository_id, number);
-
-
---
 -- Name: ix_repositories_org_id_architecture_id; Type: INDEX; Schema: git; Owner: -
 --
 
 CREATE INDEX ix_repositories_org_id_architecture_id ON git.repositories USING btree (org_id, architecture_id);
+
+
+--
+-- Name: ix_repositories_org_id_full_name; Type: INDEX; Schema: git; Owner: -
+--
+
+CREATE INDEX ix_repositories_org_id_full_name ON git.repositories USING btree (org_id, full_name);
 
 
 --
@@ -2832,6 +3110,27 @@ CREATE INDEX ix_repositories_org_id_project_id ON git.repositories USING btree (
 --
 
 CREATE INDEX ix_webhook_deliveries_org_id_received_at ON git.webhook_deliveries USING btree (org_id, received_at);
+
+
+--
+-- Name: uq_installations_provider_external_id; Type: INDEX; Schema: git; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_installations_provider_external_id ON git.installations USING btree (provider, external_id);
+
+
+--
+-- Name: uq_pr_comments_repository_id_pr_number; Type: INDEX; Schema: git; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_pr_comments_repository_id_pr_number ON git.pr_comments USING btree (repository_id, pr_number);
+
+
+--
+-- Name: uq_pull_requests_repository_id_number; Type: INDEX; Schema: git; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_pull_requests_repository_id_number ON git.pull_requests USING btree (repository_id, number);
 
 
 --
@@ -3035,6 +3334,20 @@ CREATE INDEX ix_import_jobs_architecture_id_commit_sha ON terraform.import_jobs 
 --
 
 CREATE INDEX ix_import_jobs_org_id_architecture_id_created_at ON terraform.import_jobs USING btree (org_id, architecture_id, created_at);
+
+
+--
+-- Name: ix_plans_architecture_id_status; Type: INDEX; Schema: terraform; Owner: -
+--
+
+CREATE INDEX ix_plans_architecture_id_status ON terraform.plans USING btree (architecture_id, status);
+
+
+--
+-- Name: ix_plans_org_id_architecture_id_created_at; Type: INDEX; Schema: terraform; Owner: -
+--
+
+CREATE INDEX ix_plans_org_id_architecture_id_created_at ON terraform.plans USING btree (org_id, architecture_id, created_at);
 
 
 --

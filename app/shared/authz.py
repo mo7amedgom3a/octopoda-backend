@@ -108,6 +108,8 @@ class Principal:
     token_id: UUID | None = None
     token_org_id: UUID | None = None
     project_ids: list[UUID] | None = None
+    #: Tools switched off on this token (``identity.api_tokens.tool_permissions``).
+    disabled_tools: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)

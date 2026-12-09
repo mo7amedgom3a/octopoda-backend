@@ -166,6 +166,26 @@ def contract_responder(messages: list[BaseMessage], tools: bool) -> AIMessage:  
                 }
             )
         )
+    if "preparing to design a workload" in system:
+        return AIMessage(
+            content=json.dumps(
+                {
+                    "findings": "A scripted reading of the repository.",
+                    "questions": [
+                        {"id": "users", "prompt": "How many shoppers visit in a month?", "options": []},
+                        {
+                            "id": "payments",
+                            "prompt": "Should customers pay online?",
+                            "options": [
+                                {"id": "on_delivery", "label": "Cash on delivery"},
+                                {"id": "online", "label": "Online card payments"},
+                            ],
+                            "recommended": "on_delivery",
+                        },
+                    ],
+                }
+            )
+        )
     if "deterministic analysis below found candidate changes" in system:
         return AIMessage(content=json.dumps({"keep": list(range(100)), "advice": []}))
     if "A7 import classifier" in system:
